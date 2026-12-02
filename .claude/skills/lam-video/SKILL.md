@@ -1,7 +1,7 @@
 ---
 name: Làm video
-description: "Điều phối làm video: chọn pipeline (paperdesign/Remotion/Lemo/OpenMontage/Ommi), brief rồi render."
-description_en: "Orchestrate video: pick pipeline (paperdesign/Remotion/Lemo/OpenMontage/Ommi), brief then render."
+description: "Điều phối làm video: chọn pipeline (paperdesign/Bang/Huashu/Manim/Remotion/Lemo…), brief rồi render."
+description_en: "Orchestrate video: pick pipeline (paperdesign/Bang/Huashu/Manim/Remotion/Lemo…), brief then render."
 group: "Video & Motion"
 ---
 
@@ -82,6 +82,10 @@ Chọn ĐÚNG MỘT pipeline chính theo catalog. Báo user vì sao chọn. Nế
 - `remotion-topic-explainer` → nạp **`remotion-topic-explainer`**: ensure template CuongIT, project trong `exports/video/<slug>/`, TTS Edge, render 9:16 50-60s.
 - `lemo-opuscar` → nạp **`lemo-opuscar`**: ensure sparse library, treatment trước demo, project trong `exports/video/<slug>/`.
 - `openmontage` → nạp **`openmontage`**: studio agentic ngoài Javis (AGPL - clone host/VPS, không vendor). Doctor rồi làm trong `$OPENMONTAGE_HOME`.
+- `bang-motion` → nạp **`bang-motion`**: motion graphic HTML/CSS/GSAP (opener/promo/explainer).
+- `huashu-art-motion` → nạp **`huashu-art-motion`**: nghệ thuật động bằng code + QA/deliver.
+- `huashu-design` → nạp **`huashu-design`**: prototype/deck/infographic/motion HTML (3 hướng trước).
+- `manim-video` → nạp **`manim-video`**: Manim CE toán/thuật toán (cần manim+LaTeX+ffmpeg).
 - `ommistudio` / `html-video` → hướng dẫn hoặc gọi OmmiStudio/nexu html-video (cần Node, Playwright, ffmpeg). Ghi brief + template + brand tokens rõ ràng.
 - Không đủ điều kiện render → xuất Manual pack: beat map + image prompts + motion prompts + VO script để user dán generator khác.
 

@@ -1,5 +1,9 @@
 # Nhật ký cập nhật
 
+## [0.56.107] - 2026-12-02
+### Mới
+- **Skill video/thiết kế hệ thống:** thêm `bang-motion`, `huashu-art-motion`, `huashu-design` (MIT); chuẩn hoá `manim-video`; `lam-video` route thêm các pipeline này. Có trên mọi máy sau cập nhật image.
+
 ## [0.56.106] - 2026-11-14
 ### Sửa
 - **Đĩa chậm không khóa cả máy.** Các chỗ đọc đĩa trên vòng lặp chính (settings, catalog MCP, chữ ký gói, token hub, kho bot/kênh, thư mục brain, probe sức khoẻ) lấy từ bộ nhớ và chỉ chờ đĩa tối đa một nhịp ngắn. `~/.npm` và `~/.cache` nằm trên volume, nên sau cập nhật các nguồn MCP không tải lại cùng lúc. Vòng làm nóng lúc khởi động mở 3 phiên MCP một lượt.

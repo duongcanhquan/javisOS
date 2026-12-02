@@ -14,6 +14,10 @@ Chọn **một** pipeline chính. Có thể kết hợp phụ (vd motion-anythin
 | `html-video` | HTML → MP4 | [OmmiStudio](https://github.com/duongcanhquan/OmmiStudio) + [nexu html-video](https://github.com/nexu-io/html-video) | Template sẵn, brand pack, short marketing HTML kinetic | Node 20+, pnpm setup, Playwright Chromium, ffmpeg |
 | `motion-css` | CSS kinetic | [motion-anything](https://github.com/nexu-io/motion-anything) (qua OmmiStudio) | Chữ/kinetic typography nhúng HTML hoặc video | Cùng stack html-video |
 | `html-still` | HTML → ảnh/PDF | [html-anything](https://github.com/nexu-io/html-anything) | Thumbnail, slide, poster tĩnh (không phải video) | OmmiStudio / nexu |
+| `bang-motion` | Bang Motion | skill `bang-motion` ([bang-motion](https://github.com/bangtutorial/bang-motion), MIT) | Opener/promo/bumper/kinetic type/explainer HTML như video (không slide) | CLI+Bash, browser; xuất MP4 qua scripts skill |
+| `huashu-art-motion` | Huashu Art Motion | skill `huashu-art-motion` ([huashu-art-motion](https://github.com/alchaincyf/huashu-art-motion), MIT) | Nghệ thuật động / explainer style code, storyboard+QA | Python, ffmpeg; script trong skill root |
+| `huashu-design` | Huashu Design | skill `huashu-design` ([huashu-design](https://github.com/alchaincyf/huashu-design), MIT) | Prototype/deck/infographic/Xiaohongshu/App Store/motion HTML (3 hướng trước) | Browser; script skill; không phải app production |
+| `manim-video` | Manim CE | skill `manim-video` (Hermes, MIT) | Video toán/thuật toán kiểu 3Blue1Brown | Python 3.10+, manim, LaTeX, ffmpeg |
 | `manual` | Prompt-pack | Không render | Chưa có API/key/binary; user tự gen bên ngoài | Không |
 
 ## Luật chọn nhanh
@@ -26,9 +30,13 @@ Chọn **một** pipeline chính. Có thể kết hợp phụ (vd motion-anythin
 5. User nói **topic explainer / Remotion CuongIT / video dọc kiến thức 50-60s** → `remotion-topic-explainer` (ensure template vendor; TTS Edge mặc định).
 6. User nói **Lemo / Opuscar / phim style code / không model video / Impasto / Ukiyo-e / Satellite Briefing** → `lemo-opuscar` (sparse clone vendor; treatment trước demo).
 7. User nói **OpenMontage / Monty / studio video agentic / 12 pipeline** → `openmontage` (clone host; không copy AGPL vào Javis).
-8. User nói **Ommi / LYON Studio / template HTML / brand pack** → `html-video` (+ `motion-css` nếu cần chữ kinetic).
-9. Chỉ cần **ảnh/slide** → `html-still`, đừng mở pipeline video.
-10. Thiếu key/binary bắt buộc → `manual` + nêu rõ thiếu gì; hoặc đổi pipeline còn chạy được.
+8. User nói **Bang Motion / opener HTML / promo GSAP / kinetic typography web / bumper** → `bang-motion`.
+9. User nói **Huashu art / nghệ thuật động / 36 style / hoa thuc art-motion** → `huashu-art-motion`.
+10. User nói **Huashu design / prototype HTML / deck PPTX / Xiaohongshu / App Store shot** → `huashu-design` (luôn 3 hướng trước).
+11. User nói **Manim / 3Blue1Brown / toán hoạt hình** → `manim-video`.
+12. User nói **Ommi / LYON Studio / template HTML / brand pack** → `html-video` (+ `motion-css` nếu cần chữ kinetic).
+13. Chỉ cần **ảnh/slide** → `html-still`, đừng mở pipeline video.
+14. Thiếu key/binary bắt buộc → `manual` + nêu rõ thiếu gì; hoặc đổi pipeline còn chạy được.
 
 ## OmmiStudio (repo của chủ)
 
