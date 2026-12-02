@@ -653,6 +653,7 @@ def strip_control_blocks(text: str) -> str:
 
     JAVIS_ASK -> thay bằng câu hỏi + danh sách đánh số. Khối khác -> bỏ hẳn.
     Khối sai cú pháp cũng bị bỏ: một khối hỏng KHÔNG được phép nuốt mất câu trả lời.
+    Cũng gỡ glitch token (rác cờ bạc/khiêu dâm chữ Hán tokenizer GPT-4o) trước khi gửi kênh.
     """
     def _sub(m):
         if m.group(1) == "ASK":
@@ -661,4 +662,10 @@ def strip_control_blocks(text: str) -> str:
         return ""
 
     out = _CTRL_RE.sub(_sub, text or "")
-    return re.sub(r"\n{3,}", "\n\n", out).strip()
+    out = re.sub(r"\n{3,}", "\n\n", out).strip()
+    try:
+        import glitch_tokens
+        out = glitch_tokens.strip(out)
+    except Exception:
+        pass
+    return out

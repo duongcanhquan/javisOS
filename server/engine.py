@@ -952,7 +952,7 @@ def _ollama_native_to_openai(data: dict) -> dict:
 # người dùng và chỉ hiện ra như một lỗi chung chung. `opus-5` và `sonnet-5` đã sót đúng như
 # vậy: khớp theo chuỗi con nên "claude-opus-5" không dính mục "opus-4-8" nào cả.
 _ADAPTIVE_THINKING = ("opus-5", "opus-4-8", "opus-4-7", "opus-4-6", "opus-4-5",
-                      "sonnet-5", "sonnet-4-6", "fable-5", "mythos-5")
+                      "sonnet-5", "sonnet-4-6", "fable-5", "mythos-5", "haiku-5")
 
 
 # Thang độ sâu suy nghĩ của Javis, sáu nấc.
@@ -1015,6 +1015,66 @@ def _anthropic_reasoning(model, reasoning):
     budget = {"low": 2000, "medium": 6000, "high": 12000,
               "xhigh": 20000, "ultra": 32000}.get(reasoning, 6000)
     return {"thinking": {"type": "enabled", "budget_tokens": budget}, "max_tokens": budget + 8000}
+
+
+# Preserved thinking (Claude Opus 5.5, Sonnet 5.5, Fable 5.1 and later, Mythos): a thinking block's
+# signature is bound to everything before it. Editing earlier tool results invalidates later
+# thinking blocks; the API then answers 400 "bound to a different conversation". Two rails
+# (ported from upstream 2026-12-02):
+#   - with adaptive thinking, ask the API to drop such blocks (`drop_block` beta);
+#   - on that 400 (or a gateway without the beta), strip thinking from history and retry once.
+THINKING_BINDING_BETA = "thinking-binding-controls-2026-08-01"
+_THINKING_ALWAYS_ON = ("opus-5", "sonnet-5", "fable-5", "mythos-5", "haiku-5")
+_THINKING_BINDING_OFF: set = set()
+
+
+def _binding_refused(status, text) -> bool:
+    """A 400 about the drop_block request itself (endpoint/account without the beta)."""
+    low = (text or "").lower()
+    return status == 400 and ("block_binding" in low or THINKING_BINDING_BETA in low) \
+        and "bound to a different conversation" not in low
+
+
+def _anthropic_thinking_binding(payload: dict, model, compat: bool = False) -> str:
+    """Ask the API to drop thinking blocks bound to an older history. Mutates payload; returns beta or ''."""
+    if compat:
+        return ""
+    thinking = payload.get("thinking")
+    if thinking is None and any(k in (model or "").lower() for k in _THINKING_ALWAYS_ON):
+        thinking = {"type": "adaptive"}
+    if not isinstance(thinking, dict) or thinking.get("type") != "adaptive":
+        return ""
+    payload["thinking"] = {**thinking, "block_binding": {"prefix_mismatch_behavior": "drop_block"}}
+    return THINKING_BINDING_BETA
+
+
+def _with_beta(headers: dict, beta: str) -> dict:
+    if not beta:
+        return headers
+    current = headers.get("anthropic-beta")
+    return {**headers, "anthropic-beta": f"{current},{beta}" if current else beta}
+
+
+def _thinking_bound_elsewhere(status, text) -> bool:
+    low = (text or "").lower()
+    return status == 400 and "thinking" in low and (
+        "bound to a different conversation" in low
+        or "invalid `signature`" in low
+        or "invalid signature" in low)
+
+
+def _strip_thinking(conv) -> int:
+    """Remove thinking/redacted_thinking from assistant turns; keep text and tool_use. Returns count removed."""
+    removed = 0
+    for m in conv:
+        content = m.get("content") if m.get("role") == "assistant" else None
+        if not isinstance(content, list):
+            continue
+        kept = [b for b in content if not (isinstance(b, dict) and b.get("type") in ("thinking", "redacted_thinking"))]
+        if kept and len(kept) != len(content):
+            removed += len(content) - len(kept)
+            m["content"] = kept
+    return removed
 
 
 def _openai_is_reasoning(model):
@@ -1294,6 +1354,8 @@ async def anthropic_stream(api_key, model, messages, reasoning="off"):
     if sys_txt:
         payload["system"] = sys_txt
     _apply_anthropic_cache(payload)   # system + 3 msg cuối được cache → giảm ~75% input cost
+    if "anthropic" not in _THINKING_BINDING_OFF:
+        headers = _with_beta(headers, _anthropic_thinking_binding(payload, model))
     try:
         timeout = httpx.Timeout(120.0, connect=15.0)
         async with httpx.AsyncClient(timeout=timeout) as client:
@@ -2612,11 +2674,22 @@ async def anthropic_chat_with_mcp(api_key, model, messages, reasoning, mcp_tools
             payload.update(extras or {})
             if sys_txt:
                 payload["system"] = [{"type": "text", "text": sys_txt, "cache_control": {"type": "ephemeral"}}]
+            hdr = headers
+            if "anthropic" not in _THINKING_BINDING_OFF:
+                hdr = _with_beta(headers, _anthropic_thinking_binding(payload, model))
             try:
-                r = await client.post(_u("anthropic-api", ANTHROPIC_URL), headers=headers, json=payload)
+                r = await client.post(_u("anthropic-api", ANTHROPIC_URL), headers=hdr, json=payload)
             except Exception as e:
                 yield ev_loi_exc("Anthropic lỗi", e)
                 return
+            if "anthropic" not in _THINKING_BINDING_OFF and _binding_refused(r.status_code, r.text) \
+                    and "block_binding" in json.dumps(payload.get("thinking") or {}):
+                _THINKING_BINDING_OFF.add("anthropic")
+                print(f"[thinking] Anthropic refused block_binding, continuing without it: {(r.text or '')[:160]}",
+                      file=sys.stderr)
+                continue
+            if _thinking_bound_elsewhere(r.status_code, r.text) and _strip_thinking(conv):
+                continue   # thinking block no longer matches history: drop them, retry round
             if r.status_code == 400 and extras and "thinking" in (r.text or "").lower():
                 extras = {}   # thinking không tương thích payload/tool này → bỏ thinking, thử lại
                 continue

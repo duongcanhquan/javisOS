@@ -1,5 +1,10 @@
 # Nhật ký cập nhật
 
+## [0.56.108] - 2026-12-02
+### Sửa
+- **Anthropic API không còn đứt giữa vòng tool** vì chữ ký thinking lệch lịch sử: nhờ API bỏ block lệch (`drop_block`), hoặc tự gỡ thinking rồi gửi lại một lần.
+- **Lọc rác chữ Hán (cờ bạc/spam tokenizer GPT-4o)** trước khi gửi Telegram/Zalo/bot và trước khi lưu hội thoại - không còn tình huống bot trả tên app cờ bạc ở cuối câu ngắn.
+
 ## [0.56.107] - 2026-12-02
 ### Mới
 - **Skill video/thiết kế hệ thống:** thêm `bang-motion`, `huashu-art-motion`, `huashu-design` (MIT); chuẩn hoá `manim-video`; `lam-video` route thêm các pipeline này. Có trên mọi máy sau cập nhật image.

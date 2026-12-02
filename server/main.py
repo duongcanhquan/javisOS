@@ -118,6 +118,7 @@ import model_limits           # hạn mức GỢI Ý theo provider, để khai q
 import model_router           # Phase 12: chọn model theo từng bước, lọc năng lực trước
 import model_routing          # Thứ tự dùng / nhiều key / nghỉ hết lượt (port upstream 0.350)
 import signin_loss            # thẻ gói mất đăng nhập thì lượt sau chuyển model khác (port upstream 0.551.1)
+import glitch_tokens          # gỡ token rác chữ Hán (cờ bạc/spam) khỏi câu bot trước khi gửi khách
 import plan_accounts          # Nhiều tài khoản gói Claude/Codex/Grok (0.353)
 import workflow_graph          # Phase 10: workflow -> capability graph (thuần dữ liệu)
 import workflow_runtime        # Phase 10: chạy graph có checkpoint/resume
@@ -18358,6 +18359,15 @@ async def _bot_doc_stream(stream, *, progress, runtime_trace, prov, api_model):
     except Exception as e:
         print(f"[bot {prov}] {type(e).__name__}: {e}", file=__import__('sys').stderr)
         loi.append(str(e))
+    junk = glitch_tokens.found(out)
+    if junk:
+        # 2026-11-30: bot Zalo từng kết thúc câu ngắn bằng "彩神争霸电脑版" (tên app cờ bạc =
+        # một token GPT-4o). Gỡ ở đây để lịch sử bot không giữ; câu chỉ còn rác = lỗi lượt.
+        print(f"[bot {prov} {actual_model}] removed glitch token(s) from the answer: {junk}",
+              file=sys.stderr)
+        out = glitch_tokens.strip(out)
+        if not out:
+            loi.insert(0, f"The model ({actual_model}) answered only with junk tokens: {' '.join(junk)[:80]}")
     return out, loi
 
 
