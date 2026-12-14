@@ -1,4 +1,4 @@
-# bump: 2026-12-14T03:57Z portal-auth-61112620432
+# bump: 2026-12-14T04:10Z portal-auth-real-endpoint-61112620432
 name: Probe SV portal auth once
 
 on:
@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
-      - name: Find portal auth + fee gate docs on VPS
+      - name: Hit sinhvien student-auth (no secret dump)
         uses: appleboy/ssh-action@v1.2.0
         with:
           host: ${{ secrets.VPS_HOST }}
@@ -29,43 +29,46 @@ jobs:
           script: |
             set -euo pipefail
             echo "=== $(date -u) ==="
-            echo "=== search brains for sinhvien portal / login ==="
-            rg -n -i --max-count 2 \
-              'sinhvien\.vietmycollege|cổng sinh viên|cong sinh vien|portal sinhvien|student portal|đăng nhập.*portal|paymentStatus|chưa thanh toán' \
-              /var/lib/docker/volumes/javis-thunga_javis-brains/_data \
-              /var/lib/docker/volumes/javis-quan_javis-brains/_data \
-              /var/lib/docker/volumes/javis-manager_javis-brains/_data \
-              2>/dev/null | head -100 || true
-            echo "=== public portal login page + api smoke ==="
-            curl -sS -D /tmp/h -o /tmp/b --max-time 20 https://sinhvien.vietmycollege.com/login || true
-            head -20 /tmp/h || true
-            rg -o '/_next/static/chunks/[^\" ]+\.js' /tmp/b | head -15 || true
-            # try common auth endpoints without credentials
-            for u in \
-              https://sinhvien.vietmycollege.com/api/auth/session \
-              https://sinhvien.vietmycollege.com/api/auth/providers \
-              https://sinhvien.vietmycollege.com/api/auth/csrf \
-              https://api.vietmycollege.com/api/v1/public/student-info/list; do
-              code=$(curl -sS -o /tmp/x -w '%{http_code}' --max-time 15 "$u" || echo fail)
-              echo "GET $u -> $code"
-              head -c 180 /tmp/x; echo
-            done
-            echo "=== try login POST shapes (expect 4xx, capture message) ==="
-            EMAIL='Ha12620432@caodangvietmyhanoi.edu.vn'
+            AUTH='https://sinhvien.vietmycollege.com/api/public/student-auth'
             MSSV='61112620432'
-            for path in /api/auth/callback/credentials /api/auth/signin /api/login /api/v1/auth/login /api/student/login /api/v1/public/auth/login; do
-              for body in \
-                "{\"email\":\"$EMAIL\",\"password\":\"Apc@123\"}" \
-                "{\"username\":\"$MSSV\",\"password\":\"Apc@123\"}" \
-                "{\"studentCode\":\"$MSSV\",\"password\":\"apc@12345\"}" \
-                "{\"email\":\"$EMAIL\",\"password\":\"apc@12345\"}"; do
-                code=$(curl -sS -o /tmp/lr -w '%{http_code}' --max-time 15 -X POST "https://sinhvien.vietmycollege.com$path" \
-                  -H 'Content-Type: application/json' -H 'Accept: application/json' -d "$body" || echo fail)
-                # only print interesting non-404/405
-                if [ "$code" != "404" ] && [ "$code" != "405" ] && [ "$code" != "000fail" ]; then
-                  echo "POST $path code=$code body=$body"
-                  head -c 300 /tmp/lr; echo
-                fi
-              done
-            done
-            echo PORTAL_AUTH_DONE
+            EMAIL='Ha12620432@caodangvietmyhanoi.edu.vn'
+            # Default portal password per NEW-VIETMY STUDENT_DEFAULT_LOGIN_PASSWORD.
+            # Do NOT spray many passwords (rate limit 429).
+            python3 - <<'PY'
+            import json, urllib.request, urllib.error
+            url = "https://sinhvien.vietmycollege.com/api/public/student-auth"
+            cases = [
+              ("61112620432", "123"),
+              ("Ha12620432@caodangvietmyhanoi.edu.vn", "123"),
+              ("99999999999", "123"),
+            ]
+            print("NOTE: fee/paymentStatus is NOT checked in studentAuthLogin.")
+            print("NOTE: login gate only TrangThai -> 403 Bảo lưu / không hiệu lực.")
+            print("NOTE: wrong pass or missing Users/SinhVien row -> 401 same message.")
+            print("NOTE: default 123 works only if row exists AND no PasswordHashV2.")
+            for user, pw in cases:
+              body = json.dumps({"action": "login", "mssvOrEmail": user, "password": pw}).encode()
+              req = urllib.request.Request(
+                url, data=body, headers={"Content-Type": "application/json"}, method="POST"
+              )
+              try:
+                with urllib.request.urlopen(req, timeout=25) as resp:
+                  raw = resp.read().decode()
+                  code = resp.status
+              except urllib.error.HTTPError as e:
+                raw = e.read().decode()
+                code = e.code
+              except Exception as e:
+                print("USER", user, "ERR", type(e).__name__, str(e)[:120])
+                continue
+              try:
+                data = json.loads(raw)
+              except Exception:
+                data = {"raw": raw[:200]}
+              # never print tokens
+              if isinstance(data, dict) and data.get("customToken"):
+                data = dict(data)
+                data["customToken"] = "***"
+              print("USER", user, "HTTP", code, "RESP", json.dumps(data, ensure_ascii=False)[:300])
+            print("PORTAL_AUTH_DONE")
+            PY
