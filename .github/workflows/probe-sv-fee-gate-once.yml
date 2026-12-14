@@ -1,0 +1,106 @@
+# bump: 2026-12-14T03:48Z fee-gate-check
+name: Probe SV fee gate once
+
+on:
+  push:
+    paths:
+      - ".github/workflows/probe-sv-fee-gate-once.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: vps-ssh
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Search fee/login gate docs + sample peers
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          command_timeout: 10m
+          script: |
+            set -euo pipefail
+            echo "=== $(date -u) ==="
+            echo "=== grep brains for fee/login block language ==="
+            rg -n -i --max-count 3 \
+              'chưa thanh toán|paymentStatus|học phí.*(chặn|khóa|đăng nhập|login)|đăng nhập.*(học phí|thanh toán)|block.*tuition|tuition.*block|fee.*(lock|block)|lock.*fee' \
+              /var/lib/docker/volumes/javis-thunga_javis-brains/_data \
+              /var/lib/docker/volumes/javis-quan_javis-brains/_data \
+              /var/lib/docker/volumes/javis-manager_javis-brains/_data \
+              2>/dev/null | head -80 || true
+            echo "=== compare paid vs unpaid peers in same class DK26-01 ==="
+            python3 - <<'PY'
+            import json, re, urllib.request, collections
+            plugin = "/var/lib/docker/volumes/javis-thunga_javis-brains/_data/Brain Default/plugins/cms-sinh-vien/plugin.py"
+            src = open(plugin, encoding="utf-8").read()
+            key = re.search(r'API_KEY\s*=\s*"([^"]+)"', src).group(1)
+            url = "https://api.vietmycollege.com/api/v1/public/student-info/list"
+
+            def q(keyword=None, page=1, pageSize=100, **extra):
+                body = {"page": page, "pageSize": pageSize}
+                if keyword is not None:
+                    body["keyword"] = keyword
+                body.update(extra)
+                req = urllib.request.Request(
+                    url,
+                    data=json.dumps(body).encode(),
+                    headers={"X-Api-Key": key, "Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=40) as resp:
+                    raw = json.loads(resp.read().decode())
+                return raw.get("data") or {}
+
+            # target student
+            t = q(keyword="61112620432", pageSize=5)
+            items = t.get("items") or []
+            print("TARGET", json.dumps(items[0] if items else {}, ensure_ascii=False)[:800])
+
+            # sample many students and count paymentStatus
+            ctr = collections.Counter()
+            samples = {"Chưa thanh toán": [], "Đã thanh toán": [], "other": []}
+            seen = 0
+            for page in range(1, 6):
+                d = q(page=page, pageSize=100)
+                its = d.get("items") or []
+                if not its:
+                    break
+                for it in its:
+                    seen += 1
+                    ps = (it.get("paymentStatus") or "").strip() or "(empty)"
+                    ctr[ps] += 1
+                    bucket = ps if ps in samples else "other"
+                    if len(samples[bucket]) < 3:
+                        samples[bucket].append({
+                            "studentCode": it.get("studentCode"),
+                            "status": it.get("status"),
+                            "careerClassStatus": it.get("careerClassStatus"),
+                            "paymentStatus": ps,
+                            "class": it.get("careerClassName") or it.get("className"),
+                        })
+            print("SCANNED", seen)
+            print("PAYMENT_COUNTS", dict(ctr))
+            print("SAMPLES", json.dumps(samples, ensure_ascii=False))
+
+            # class peers DK26
+            d2 = q(keyword="DK26-01", pageSize=50)
+            peers = d2.get("items") or []
+            print("DK26_KEYWORD_TOTAL", d2.get("total"), "n", len(peers))
+            pctr = collections.Counter((it.get("paymentStatus") or "(empty)") for it in peers)
+            print("DK26_PAYMENT_COUNTS", dict(pctr))
+            unpaid = [it for it in peers if "Chưa" in (it.get("paymentStatus") or "")]
+            paid = [it for it in peers if "Đã" in (it.get("paymentStatus") or "")]
+            print("DK26_UNPAID_N", len(unpaid), "PAID_N", len(paid))
+            for label, arr in (("unpaid", unpaid[:5]), ("paid", paid[:5])):
+                for it in arr:
+                    print(label, it.get("studentCode"), it.get("status"), it.get("careerClassStatus"), it.get("paymentStatus"))
+            print("FEE_GATE_DONE")
+            PY
