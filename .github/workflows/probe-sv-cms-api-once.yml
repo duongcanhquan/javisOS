@@ -1,0 +1,104 @@
+# bump: 2026-12-14T03:45Z cms-api-61112620432
+name: Probe SV CMS API once
+
+on:
+  push:
+    paths:
+      - ".github/workflows/probe-sv-cms-api-once.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: vps-ssh
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Read CMS docs + query MSSV
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          command_timeout: 12m
+          script: |
+            set -euo pipefail
+            MSSV=61112620432
+            echo "=== $(date -u) ==="
+            BASE=/var/lib/docker/volumes/javis-thunga_javis-brains/_data/Brain\ Default
+            echo "=== API wiki/fact/source (no secrets) ==="
+            for f in \
+              "$BASE/wiki/API He Thong CMS Sinh Vien.md" \
+              "$BASE/memory/facts/api-cms-sinh-vien.md" \
+              "$BASE/sources/api-cms-sinh-vien-vietmy.md"; do
+              echo "---- $f ----"
+              if [ -f "$f" ]; then
+                # redact likely secrets
+                sed -E 's/(api[_-]?key|token|password|secret|Authorization)([\"=: ]+)[^[:space:]\"]+/\1\2***REDACTED***/Ig' "$f" | head -120
+              else
+                echo missing
+              fi
+            done
+            echo "=== plugin cms-sinh-vien ==="
+            ls -la "$BASE/plugins/cms-sinh-vien" 2>/dev/null || true
+            for f in "$BASE/plugins/cms-sinh-vien"/*; do
+              [ -f "$f" ] || continue
+              echo "---- $f ----"
+              sed -E 's/(api[_-]?key|token|password|secret|Authorization)([\"=: ]+)[^[:space:]\"]+/\1\2***REDACTED***/Ig' "$f" | head -160
+            done
+            echo "=== also check quan APC brain for CMS connection fact ==="
+            find /var/lib/docker/volumes/javis-quan_javis-brains/_data -iname '*cms*' 2>/dev/null | head -30 || true
+            find /var/lib/docker/volumes/javis-manager_javis-brains/_data -iname '*cms*' 2>/dev/null | head -30 || true
+            echo "=== run lookup via thunga container if plugin/tool exists ==="
+            docker exec javis-thunga sh -lc '
+              set +e
+              MSSV=61112620432
+              find /brains -iname "*cms*" 2>/dev/null | head -40
+              # try python plugin
+              if [ -f "/brains/Brain Default/plugins/cms-sinh-vien/plugin.py" ]; then
+                python - <<PY
+            import importlib.util, os, json, sys
+            p="/brains/Brain Default/plugins/cms-sinh-vien/plugin.py"
+            spec=importlib.util.spec_from_file_location("cms", p)
+            m=importlib.util.module_from_spec(spec)
+            try:
+              spec.loader.exec_module(m)
+              print("plugin_loaded", [x for x in dir(m) if not x.startswith("_")])
+            except Exception as e:
+              print("plugin_load_err", type(e).__name__, e)
+            PY
+              fi
+            ' || true
+            echo "=== docker exec thunga call common endpoints from docs without printing secrets ==="
+            docker exec javis-thunga python - <<'PY' || true
+            import os,re,json,urllib.request
+            mssv="61112620432"
+            roots=[
+              "/brains/Brain Default/wiki/API He Thong CMS Sinh Vien.md",
+              "/brains/Brain Default/memory/facts/api-cms-sinh-vien.md",
+              "/brains/Brain Default/sources/api-cms-sinh-vien-vietmy.md",
+              "/brains/Brain Default/plugins/cms-sinh-vien/plugin.py",
+              "/brains/Brain Default/plugins/cms-sinh-vien/plugin.yaml",
+            ]
+            text=""
+            for p in roots:
+              if os.path.isfile(p):
+                text += "\n"+open(p,encoding="utf-8",errors="ignore").read()
+            urls=sorted(set(re.findall(r"https?://[^\s\)\]\"']+", text)))
+            print("urls_found", len(urls))
+            for u in urls[:30]:
+              print("URL", re.sub(r"(key|token)=([^&\s]+)","\\1=***", u, flags=re.I))
+            # Find base host candidates
+            bases=sorted(set(re.findall(r"https?://[a-zA-Z0-9._:-]+", text)))
+            print("bases", bases[:20])
+            # Try env inside container
+            for k,v in sorted(os.environ.items()):
+              if re.search(r"cms|vietmy|sinh", k, re.I):
+                print("ENV", k, "***" if v else "")
+            PY
+            echo CMS_API_PROBE_DONE
