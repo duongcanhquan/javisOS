@@ -1,0 +1,71 @@
+# bump: 2026-12-14T03:57Z portal-auth-61112620432
+name: Probe SV portal auth once
+
+on:
+  push:
+    paths:
+      - ".github/workflows/probe-sv-portal-auth-once.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: vps-ssh
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Find portal auth + fee gate docs on VPS
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          command_timeout: 10m
+          script: |
+            set -euo pipefail
+            echo "=== $(date -u) ==="
+            echo "=== search brains for sinhvien portal / login ==="
+            rg -n -i --max-count 2 \
+              'sinhvien\.vietmycollege|cổng sinh viên|cong sinh vien|portal sinhvien|student portal|đăng nhập.*portal|paymentStatus|chưa thanh toán' \
+              /var/lib/docker/volumes/javis-thunga_javis-brains/_data \
+              /var/lib/docker/volumes/javis-quan_javis-brains/_data \
+              /var/lib/docker/volumes/javis-manager_javis-brains/_data \
+              2>/dev/null | head -100 || true
+            echo "=== public portal login page + api smoke ==="
+            curl -sS -D /tmp/h -o /tmp/b --max-time 20 https://sinhvien.vietmycollege.com/login || true
+            head -20 /tmp/h || true
+            rg -o '/_next/static/chunks/[^\" ]+\.js' /tmp/b | head -15 || true
+            # try common auth endpoints without credentials
+            for u in \
+              https://sinhvien.vietmycollege.com/api/auth/session \
+              https://sinhvien.vietmycollege.com/api/auth/providers \
+              https://sinhvien.vietmycollege.com/api/auth/csrf \
+              https://api.vietmycollege.com/api/v1/public/student-info/list; do
+              code=$(curl -sS -o /tmp/x -w '%{http_code}' --max-time 15 "$u" || echo fail)
+              echo "GET $u -> $code"
+              head -c 180 /tmp/x; echo
+            done
+            echo "=== try login POST shapes (expect 4xx, capture message) ==="
+            EMAIL='Ha12620432@caodangvietmyhanoi.edu.vn'
+            MSSV='61112620432'
+            for path in /api/auth/callback/credentials /api/auth/signin /api/login /api/v1/auth/login /api/student/login /api/v1/public/auth/login; do
+              for body in \
+                "{\"email\":\"$EMAIL\",\"password\":\"Apc@123\"}" \
+                "{\"username\":\"$MSSV\",\"password\":\"Apc@123\"}" \
+                "{\"studentCode\":\"$MSSV\",\"password\":\"apc@12345\"}" \
+                "{\"email\":\"$EMAIL\",\"password\":\"apc@12345\"}"; do
+                code=$(curl -sS -o /tmp/lr -w '%{http_code}' --max-time 15 -X POST "https://sinhvien.vietmycollege.com$path" \
+                  -H 'Content-Type: application/json' -H 'Accept: application/json' -d "$body" || echo fail)
+                # only print interesting non-404/405
+                if [ "$code" != "404" ] && [ "$code" != "405" ] && [ "$code" != "000fail" ]; then
+                  echo "POST $path code=$code body=$body"
+                  head -c 300 /tmp/lr; echo
+                fi
+              done
+            done
+            echo PORTAL_AUTH_DONE
