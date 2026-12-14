@@ -1,5 +1,5 @@
 # Jump từ standalone → kiểm tra VPS VietMy College
-# bump: 2026-11-19T03:57Z vietmy-jump-oneline
+# bump: 2026-12-14T03:36Z vietmy-jump-fresh
 name: Probe vietmy via standalone
 
 on:
