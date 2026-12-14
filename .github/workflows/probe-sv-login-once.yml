@@ -1,0 +1,90 @@
+# bump: 2026-12-14T03:40Z sv-61112620432
+name: Probe SV login once
+
+on:
+  push:
+    paths:
+      - ".github/workflows/probe-sv-login-once.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: vps-ssh
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Lookup student on Vietnix
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          command_timeout: 12m
+          script: |
+            set -euo pipefail
+            MSSV=61112620432
+            echo "=== $(date -u) MSSV=$MSSV ==="
+            echo "=== find CMS scripts / memory on host ==="
+            for root in /var/lib/docker/volumes /data /root /home; do
+              [ -d "$root" ] || continue
+              find "$root" -maxdepth 6 \( -iname '*cms*' -o -iname '*sinh*vien*' -o -iname '*mssv*' \) 2>/dev/null | head -40 || true
+            done
+            echo "=== docker volumes brains ==="
+            docker volume ls -q | grep -E 'brains|javis' | head -40 || true
+            echo "=== search in manager/quan brains ==="
+            for c in javis-manager javis-quan javis; do
+              docker inspect "$c" >/dev/null 2>&1 || continue
+              echo "---- $c ----"
+              docker exec "$c" sh -lc "ls /brains 2>/dev/null; ls /app/brains 2>/dev/null; find /brains /app -maxdepth 4 \( -iname '*cms*' -o -iname '*sinh*' \) 2>/dev/null | head -30" || true
+            done
+            echo "=== grep MSSV in likely mounts ==="
+            for c in javis-manager javis-quan; do
+              docker exec "$c" sh -lc "grep -Rsn '$MSSV' /brains /app/data /data 2>/dev/null | head -40" || true
+            done
+            echo "=== try common lookup scripts ==="
+            for c in javis-manager javis-quan; do
+              docker exec "$c" sh -lc '
+                set +e
+                find /brains -iname "*.py" 2>/dev/null | xargs grep -l -i "cms\|mssv\|sinh.vien" 2>/dev/null | head -20
+                find /brains -iname "*cms*" 2>/dev/null | head -20
+                find /brains/Brain*/memory -iname "*cms*" 2>/dev/null | head -20
+                find /brains -iname "MEMORY.md" 2>/dev/null | head -10
+              ' || true
+            done
+            echo "=== python quick search memory facts ==="
+            docker exec javis-manager python - <<'PY' || true
+            import os,re
+            mssv="61112620432"
+            roots=[]
+            for base in ("/brains","/app"):
+              if os.path.isdir(base):
+                for dp,dns,fns in os.walk(base):
+                  if any(x in dp.lower() for x in ("node_modules",".git","__pycache__","attachments","exports")):
+                    continue
+                  for fn in fns:
+                    if fn.endswith((".md",".json",".py",".txt",".csv")):
+                      roots.append(os.path.join(dp,fn))
+            hits=[]
+            for p in roots[:5000]:
+              try:
+                with open(p,"r",encoding="utf-8",errors="ignore") as f:
+                  t=f.read()
+              except Exception:
+                continue
+              if mssv in t or "cms" in p.lower() or "sinh" in p.lower():
+                if mssv in t:
+                  hits.append(("MSSV",p))
+                elif re.search(r"cms|sinh.?vien|mssv", p, re.I):
+                  if len(hits)<30 and ("cms" in p.lower() or "sinh" in p.lower() or "mssv" in p.lower()):
+                    hits.append(("PATH",p))
+            print("files_scanned",len(roots),"hits",len(hits))
+            for kind,p in hits[:40]:
+              print(kind,p)
+            PY
+            echo SV_PROBE_DONE
