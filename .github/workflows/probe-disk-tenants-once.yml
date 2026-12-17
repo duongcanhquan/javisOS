@@ -1,0 +1,100 @@
+# One-shot: rà disk + tenant guard còn sót
+name: Probe disk tenants once
+on:
+  workflow_dispatch:
+concurrency:
+  group: vps-ssh
+  cancel-in-progress: false
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Disk + tenants audit
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          command_timeout: 20m
+          script: |
+            set +e
+            echo "=== DF ==="
+            df -h / | head -2
+            echo "=== DOCKER DF ==="
+            docker system df
+            echo "=== CONTAINERS (all javis*) ==="
+            docker ps -a --format 'table {{.Names}}\t{{.Status}}\t{{.Size}}' | head -80
+            echo "=== NAMES with guard ==="
+            docker ps -a --format '{{.Names}}' | grep -i guard || echo none
+            echo "=== VOLUMES with guard ==="
+            docker volume ls -q | grep -i guard || echo none
+            echo "=== COMPOSE projects / labels hint ==="
+            docker ps -a --format '{{.Names}} {{.Label "com.docker.compose.project"}} {{.Label "com.docker.compose.service"}}' | grep -iE 'guard|manager|quan' || true
+
+            echo "=== LEDGER slugs (all) ==="
+            docker exec javis-manager python - <<'PY'
+            import sys, json
+            sys.path.insert(0, "/app/server")
+            import org_tenants as ot
+            rows = []
+            for t in ot.load().get("tenants") or []:
+                s = str(t.get("slug") or "")
+                rows.append({
+                    "slug": s,
+                    "protected": bool(t.get("protected")),
+                    "paused": bool(t.get("paused")),
+                    "deleted": ot.is_soft_deleted(t),
+                    "container": t.get("container"),
+                    "domain": t.get("domain"),
+                })
+            rows.sort(key=lambda x: x["slug"])
+            print("count", len(rows))
+            for r in rows:
+                print(json.dumps(r, ensure_ascii=False))
+            guards = [r for r in rows if "guard" in r["slug"]]
+            print("GUARD_IN_LEDGER", len(guards), [g["slug"] for g in guards])
+            PY
+
+            echo "=== TOP volumes by size ==="
+            du -sh /var/lib/docker/volumes/*/ 2>/dev/null | sort -h | tail -40
+
+            echo "=== TOP dirs under /var/lib/docker ==="
+            du -sh /var/lib/docker/*/ 2>/dev/null | sort -h | tail -20
+
+            echo "=== Overlay / images / build cache ==="
+            docker system df -v 2>/dev/null | head -120
+
+            echo "=== Host large dirs (top) ==="
+            du -xhd1 / 2>/dev/null | sort -h | tail -20
+            du -xhd1 /var 2>/dev/null | sort -h | tail -15
+            du -xhd1 /var/lib 2>/dev/null | sort -h | tail -15
+
+            echo "=== journal / logs / apt / tmp ==="
+            journalctl --disk-usage 2>/dev/null || true
+            du -sh /var/log /var/cache/apt /tmp /var/tmp 2>/dev/null
+
+            echo "=== Per-tenant data+brains (approx) ==="
+            for v in /var/lib/docker/volumes/javis-*_javis-data /var/lib/docker/volumes/javis-*_javis-brains /var/lib/docker/volumes/javis_javis-data /var/lib/docker/volumes/javis_javis-brains; do
+              [ -d "$v" ] || continue
+              du -sh "$v" 2>/dev/null
+            done | sort -h
+
+            echo "=== Inside largest brains/data (depth 2) ==="
+            for v in \
+              /var/lib/docker/volumes/javis-maihuong_javis-brains \
+              /var/lib/docker/volumes/javis_javis-data \
+              /var/lib/docker/volumes/javis_javis-brains \
+              /var/lib/docker/volumes/javis-manager_javis-data \
+              /var/lib/docker/volumes/javis-tuan_javis-data \
+              /var/lib/docker/volumes/javis-quan-guard_javis-data \
+              /var/lib/docker/volumes/javis-quan-guard_javis-brains \
+              /var/lib/docker/volumes/javis-manager-guard_javis-data
+            do
+              [ -d "$v/_data" ] || continue
+              echo "-- $v --"
+              du -sh "$v/_data"/* "$v/_data"/.* 2>/dev/null | sort -h | tail -20
+            done
+
+            echo PROBE_DONE
+            exit 0
