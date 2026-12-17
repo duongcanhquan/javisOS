@@ -13,109 +13,116 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - name: Build patch bundle
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          from pathlib import Path
-          import gzip, base64
-          raw = Path("server/org_tenants.py").read_bytes()
-          b64 = base64.b64encode(gzip.compress(raw)).decode()
-          out = Path("scripts/fix-guard-bundle.sh")
-          out.write_text(
-              "#!/usr/bin/env bash\nset +e\n"
-              "echo '=== DF TRUOC ==='\n"
-              "df -h / | head -2\n"
-              "B64='" + b64 + "'\n"
-              "python3 - <<'PY2'\n"
-              "import base64,gzip,pathlib\n"
-              "p=pathlib.Path('/tmp/org_tenants.py')\n"
-              "p.write_bytes(gzip.decompress(base64.b64decode('''" + b64 + "''')))\n"
-              "print('wrote', p, 'bytes', p.stat().st_size)\n"
-              "PY2\n"
-              "docker cp /tmp/org_tenants.py javis-manager:/app/server/org_tenants.py || exit 1\n"
-              "docker exec javis-manager python - <<'PY'\n"
-              "import sys\n"
-              "sys.path.insert(0,'/app/server')\n"
-              "import importlib\n"
-              "import org_tenants as ot\n"
-              "importlib.reload(ot)\n"
-              "got=ot.slugs_from_infra(['javis-quan-guard','javis-manager-guard','javis-lananh'],['javis-quan-guard_javis-brains','javis-lananh_javis-brains'])\n"
-              "print('VERIFY_SLUGS', got)\n"
-              "assert got==['lananh'], got\n"
-              "print('VERIFY_OK')\n"
-              "import org_docker as od\n"
-              "for slug in ('manager-guard','quan-guard'):\n"
-              "    rec=ot.get(slug)\n"
-              "    print('rec', slug, bool(rec))\n"
-              "    if not rec: continue\n"
-              "    try:\n"
-              "        od.destroy(slug); print('DESTROYED', slug)\n"
-              "    except Exception as e:\n"
-              "        print('DESTROY_ERR', slug, e)\n"
-              "        try: ot.remove(slug); print('LEDGER_RM', slug)\n"
-              "        except Exception as e2: print('LEDGER_ERR', slug, e2)\n"
-              "left=[str(t.get('slug')) for t in ot.load().get('tenants') or [] if 'guard' in str(t.get('slug') or '')]\n"
-              "print('GUARD_LEFT', left)\n"
-              "if left: raise SystemExit(2)\n"
-              "PY\n"
-              "for name in javis-manager-guard javis-quan-guard; do\n"
-              "  img=$(docker inspect -f '{{.Config.Image}}' \"$name\" 2>/dev/null || true)\n"
-              "  echo \"CT $name img=$img\"\n"
-              "  case \"$img\" in\n"
-              "    *javisos*|*javis-os*) docker rm -f \"$name\" && echo \"RM_FAKE_TENANT $name\" ;;\n"
-              "    *) echo \"KEEP_REAL_GUARD $name\" ;;\n"
-              "  esac\n"
-              "done\n"
-              "for v in $(docker volume ls -q | grep -E 'javis-(manager-guard|quan-guard)_' || true); do\n"
-              "  docker volume rm -f \"$v\" && echo \"RM_VOL $v\" || echo \"VOL_FAIL $v\"\n"
-              "done\n"
-              "echo '=== SCRUB gemini/cache ==='\n"
-              "while IFS= read -r v; do\n"
-              "  [ -n \"$v\" ] || continue\n"
-              "  root=\"/var/lib/docker/volumes/$v/_data\"\n"
-              "  [ -d \"$root\" ] || continue\n"
-              "  for sub in home/.cache home/.npm root/.cache root/.npm state/tmp state/.staging leanctx_sandbox; do\n"
-              "    p=\"$root/$sub\"\n"
-              "    if [ -e \"$p\" ]; then sz=$(du -sh \"$p\" 2>/dev/null | awk '{print $1}'); rm -rf \"$p\" && echo \"RM $sz $v/$sub\"; fi\n"
-              "  done\n"
-              "  g=\"$root/home/.gemini\"\n"
-              "  if [ -d \"$g\" ]; then\n"
-              "    before=$(du -sb \"$g\" | awk '{print $1}')\n"
-              "    find \"$g\" -mindepth 1 -maxdepth 4 \\( -iname cache -o -iname tmp -o -iname tmpdir -o -iname logs -o -iname '*model*' -o -iname 'blob*' \\) -type d -prune -exec rm -rf {} + 2>/dev/null\n"
-              "    find \"$g\" -type f \\( -name '*.pkg' -o -name '*.bin' -o -name '*.onnx' -o -size +20M \\) -delete 2>/dev/null\n"
-              "    after=$(du -sb \"$g\" 2>/dev/null | awk '{print $1}')\n"
-              "    echo \"GEMINI $v $before -> $after\"\n"
-              "  fi\n"
-              "done < <(docker volume ls -q | grep -E 'javis.*javis-data$' || true)\n"
-              "DC=/var/lib/docker/volumes/javis_javis-data/_data/state/drive-corpus\n"
-              "if [ -d \"$DC\" ]; then echo DRIVE_CORPUS $(du -sh \"$DC\" | awk '{print $1}'); find \"$DC\" -type d \\( -name .cache -o -name tmp -o -name __pycache__ \\) -prune -exec rm -rf {} + 2>/dev/null; echo DRIVE_AFTER $(du -sh \"$DC\" 2>/dev/null | awk '{print $1}'); fi\n"
-              "docker image prune -af >/dev/null 2>&1\n"
-              "echo '=== DF SAU ==='\n"
-              "df -h / | head -2\n"
-              "docker system df\n"
-              "echo '=== CHECK ==='\n"
-              "docker ps -a --format '{{.Names}} {{.Image}}' | grep -iE 'guard|manager$|quan$' || true\n"
-              "docker volume ls -q | grep -E 'manager-guard_|quan-guard_' || echo no-fake-guard-tenant-volumes\n"
-              "docker exec javis-manager python - <<'PY'\n"
-              "import sys; sys.path.insert(0,'/app/server'); import org_tenants as ot\n"
-              "slugs=sorted(str(t.get('slug') or '') for t in (ot.load().get('tenants') or []) if t.get('slug'))\n"
-              "print('tenant_count', len(slugs))\n"
-              "print('has_quan_guard', 'quan-guard' in slugs)\n"
-              "print('has_manager_guard', 'manager-guard' in slugs)\n"
-              "print('has_quan', 'quan' in slugs)\n"
-              "PY\n"
-              "echo FIX_DONE\n"
-              "exit 0\n",
-              encoding="utf-8",
-          )
-          print("bundle", out, "bytes", out.stat().st_size)
-          PY
-      - name: Run on VPS
+      - name: Upload org_tenants.py
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          source: "server/org_tenants.py"
+          target: "/tmp/javis-patch"
+          strip_components: 1
+      - name: Patch purge scrub
         uses: appleboy/ssh-action@v1.2.0
         with:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.VPS_SSH_KEY }}
           command_timeout: 40m
-          script_path: scripts/fix-guard-bundle.sh
+          script: |
+            set +e
+            echo "=== DF TRUOC ==="
+            df -h / | head -2
+
+            docker cp /tmp/javis-patch/org_tenants.py javis-manager:/app/server/org_tenants.py
+            echo "patched_org_tenants"
+
+            docker exec -i javis-manager python - <<'PY'
+            import sys, importlib
+            sys.path.insert(0, "/app/server")
+            import org_tenants as ot
+            importlib.reload(ot)
+            got = ot.slugs_from_infra(
+                ["javis-quan-guard", "javis-manager-guard", "javis-lananh"],
+                ["javis-quan-guard_javis-brains", "javis-lananh_javis-brains"],
+            )
+            print("VERIFY_SLUGS", got, flush=True)
+            assert got == ["lananh"], got
+            print("VERIFY_OK", flush=True)
+
+            import org_docker as od
+            for slug in ("manager-guard", "quan-guard"):
+                rec = ot.get(slug)
+                print("rec", slug, bool(rec), flush=True)
+                if not rec:
+                    continue
+                try:
+                    od.destroy(slug)
+                    print("DESTROYED", slug, flush=True)
+                except Exception as e:
+                    print("DESTROY_ERR", slug, e, flush=True)
+                    try:
+                        ot.remove(slug)
+                        print("LEDGER_RM", slug, flush=True)
+                    except Exception as e2:
+                        print("LEDGER_ERR", slug, e2, flush=True)
+
+            left = [str(t.get("slug")) for t in ot.load().get("tenants") or [] if "guard" in str(t.get("slug") or "")]
+            print("GUARD_LEFT", left, flush=True)
+            if left:
+                raise SystemExit(2)
+            PY
+            echo "ledger_exit=$?"
+
+            for name in javis-manager-guard javis-quan-guard; do
+              img=$(docker inspect -f '{{.Config.Image}}' "$name" 2>/dev/null || true)
+              echo "CT $name img=$img"
+              case "$img" in
+                *javisos*|*javis-os*)
+                  docker rm -f "$name" && echo "RM_FAKE_TENANT $name" ;;
+                "")
+                  echo "ABSENT $name" ;;
+                *)
+                  echo "KEEP_REAL_GUARD $name" ;;
+              esac
+            done
+
+            for v in $(docker volume ls -q | grep -E 'javis-(manager-guard|quan-guard)_' || true); do
+              docker volume rm -f "$v" && echo "RM_VOL $v" || echo "VOL_FAIL $v"
+            done
+
+            echo "=== SCRUB gemini large leftovers ==="
+            while IFS= read -r v; do
+              [ -n "$v" ] || continue
+              root="/var/lib/docker/volumes/$v/_data"
+              [ -d "$root" ] || continue
+              g="$root/home/.gemini"
+              [ -d "$g" ] || continue
+              before=$(du -sb "$g" | awk '{print $1}')
+              find "$g" -type f -size +5M -delete 2>/dev/null
+              find "$g" -type d -empty -delete 2>/dev/null
+              after=$(du -sb "$g" 2>/dev/null | awk '{print $1}')
+              echo "GEMINI $v $before -> $after"
+            done < <(docker volume ls -q | grep -E 'javis.*javis-data$' || true)
+
+            docker image prune -af >/dev/null 2>&1
+
+            echo "=== DF SAU ==="
+            df -h / | head -2
+            docker system df
+            echo "=== CHECK ==="
+            docker ps -a --format '{{.Names}} {{.Image}}' | grep -iE 'guard|manager$|quan$' || true
+            docker volume ls -q | grep -E 'manager-guard_|quan-guard_' || echo no-fake-guard-tenant-volumes
+            docker exec -i javis-manager python - <<'PY'
+            import sys
+            sys.path.insert(0, "/app/server")
+            import org_tenants as ot
+            slugs = sorted(str(t.get("slug") or "") for t in (ot.load().get("tenants") or []) if t.get("slug"))
+            print("tenant_count", len(slugs), flush=True)
+            print("has_quan_guard", "quan-guard" in slugs, flush=True)
+            print("has_manager_guard", "manager-guard" in slugs, flush=True)
+            print("has_quan", "quan" in slugs, flush=True)
+            print("slugs", ",".join(slugs), flush=True)
+            PY
+            echo FIX_DONE
+            exit 0
