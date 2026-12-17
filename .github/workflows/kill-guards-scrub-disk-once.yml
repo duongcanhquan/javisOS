@@ -1,0 +1,203 @@
+# Tắt vĩnh viễn *-guard trên VietMy + dọn dung lượng mạnh (không đụng não/settings trừ temp exports).
+name: Kill guards scrub disk once
+on:
+  workflow_dispatch:
+concurrency:
+  group: vps-ssh
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - name: Upload org_tenants.py + vps-deploy.sh
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          source: "server/org_tenants.py,scripts/vps-deploy.sh"
+          target: "/tmp/javis-patch"
+      - name: Kill guards + scrub
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          command_timeout: 45m
+          script: |
+            set +e
+            echo "=== DF TRUOC ==="
+            df -h / | head -2
+
+            # --- patch code trên manager + sync deploy script vào thư mục javis ---
+            docker cp /tmp/javis-patch/server/org_tenants.py javis-manager:/app/server/org_tenants.py 2>/dev/null \
+              || docker cp /tmp/javis-patch/org_tenants.py javis-manager:/app/server/org_tenants.py
+            for DIR in /root/javis-os "$HOME/javis-os" /root/javis /opt/javis; do
+              [ -d "$DIR" ] || continue
+              cp -f /tmp/javis-patch/scripts/vps-deploy.sh "$DIR/scripts/vps-deploy.sh" 2>/dev/null \
+                || cp -f /tmp/javis-patch/vps-deploy.sh "$DIR/scripts/vps-deploy.sh" 2>/dev/null || true
+              if [ -f "$DIR/.env" ]; then
+                if grep -qE '^JAVIS_ENABLE_GUARD=' "$DIR/.env"; then
+                  sed -i 's|^JAVIS_ENABLE_GUARD=.*|JAVIS_ENABLE_GUARD=0|' "$DIR/.env"
+                else
+                  printf '\nJAVIS_ENABLE_GUARD=0\n' >> "$DIR/.env"
+                fi
+                echo "ENV_GUARD_OFF $DIR"
+              fi
+            done
+            MGR=/root/javis-manager
+            if [ -d "$MGR" ]; then
+              cp -f /tmp/javis-patch/scripts/vps-deploy.sh "$MGR/scripts/vps-deploy.sh" 2>/dev/null || true
+              if [ -f "$MGR/.env" ]; then
+                if grep -qE '^JAVIS_ENABLE_GUARD=' "$MGR/.env"; then
+                  sed -i 's|^JAVIS_ENABLE_GUARD=.*|JAVIS_ENABLE_GUARD=0|' "$MGR/.env"
+                else
+                  printf '\nJAVIS_ENABLE_GUARD=0\n' >> "$MGR/.env"
+                fi
+                echo "ENV_GUARD_OFF $MGR"
+              fi
+            fi
+
+            echo "=== STOP/RM mọi container *guard* ==="
+            for name in $(docker ps -a --format '{{.Names}}' | grep -E -- '-guard$' || true); do
+              docker rm -f "$name" && echo "RM_CT $name"
+            done
+
+            echo "=== compose stop/rm guard (quan + manager) ==="
+            for projdir in /root/javis-os "$HOME/javis-os" /root/javis-manager; do
+              [ -f "$projdir/docker-compose.yml" ] || continue
+              (
+                cd "$projdir"
+                if [ "$(basename "$projdir")" = "javis-manager" ]; then
+                  export COMPOSE_PROJECT_NAME=javis-manager
+                fi
+                docker compose stop guard 2>/dev/null
+                docker compose rm -f guard 2>/dev/null
+                echo "COMPOSE_GUARD_OFF $projdir"
+              )
+            done
+
+            echo "=== PURGE sổ tenant *-guard ==="
+            docker exec -i javis-manager python - <<'PY'
+            import sys, importlib
+            sys.path.insert(0, "/app/server")
+            import org_tenants as ot
+            importlib.reload(ot)
+            import org_docker as od
+            got = ot.slugs_from_infra(
+                ["javis-quan-guard", "javis-manager-guard", "javis-lananh"],
+                ["javis-quan-guard_javis-brains", "javis-lananh_javis-brains"],
+            )
+            print("VERIFY_SLUGS", got, flush=True)
+            assert got == ["lananh"], got
+            for slug in list(
+                str(t.get("slug") or "")
+                for t in (ot.load().get("tenants") or [])
+                if str(t.get("slug") or "").endswith("-guard")
+                or "guard" in str(t.get("slug") or "")
+            ):
+                print("purge", slug, flush=True)
+                try:
+                    od.destroy(slug)
+                    print("DESTROYED", slug, flush=True)
+                except Exception as e:
+                    print("DESTROY_ERR", e, flush=True)
+                    try:
+                        ot.remove(slug)
+                        print("LEDGER_RM", slug, flush=True)
+                    except Exception as e2:
+                        print("LEDGER_ERR", e2, flush=True)
+            left = [str(t.get("slug")) for t in ot.load().get("tenants") or [] if "guard" in str(t.get("slug") or "")]
+            print("GUARD_LEFT", left, flush=True)
+            if left:
+                raise SystemExit(2)
+            print("LEDGER_OK", flush=True)
+            PY
+
+            echo "=== RM volume tenant giả *-guard_* (giữ javis_guard-data / javis-manager_guard-data nhỏ) ==="
+            for v in $(docker volume ls -q | grep -E 'javis-(manager-guard|quan-guard)_' || true); do
+              docker volume rm -f "$v" && echo "RM_VOL $v" || true
+            done
+            # volume state của sidecar thật (nhỏ) — cũng gỡ vì không còn dùng guard
+            for v in javis_guard-data javis-manager_guard-data javis-quan_guard-data; do
+              docker volume rm -f "$v" 2>/dev/null && echo "RM_GUARD_STATE $v" || true
+            done
+
+            echo "=== SCRUB dung lượng mạnh ==="
+            # 1) container logs
+            truncate -s 0 /var/lib/docker/containers/*/*-json.log 2>/dev/null
+            journalctl --vacuum-size=100M 2>/dev/null
+
+            # 2) mọi volume javis*data: cache/npm/playwright + .gemini giữ file credential mỏng
+            while IFS= read -r v; do
+              [ -n "$v" ] || continue
+              root="/var/lib/docker/volumes/$v/_data"
+              [ -d "$root" ] || continue
+              for sub in home/.cache home/.npm root/.cache root/.npm \
+                         state/tmp state/.staging leanctx_sandbox \
+                         playwright-browsers home/.local/share/Trash; do
+                p="$root/$sub"
+                if [ -e "$p" ]; then
+                  sz=$(du -sh "$p" 2>/dev/null | awk '{print $1}')
+                  rm -rf "$p" && echo "RM $sz $v/$sub"
+                fi
+              done
+              g="$root/home/.gemini"
+              if [ -d "$g" ]; then
+                before=$(du -sb "$g" | awk '{print $1}')
+                # giữ file cấu hình/token mỏng; xóa mọi thứ >1MB và thư mục nặng
+                find "$g" -type f -size +1M -delete 2>/dev/null
+                find "$g" -type d \( -iname cache -o -iname tmp -o -iname logs -o -iname '*model*' -o -iname blob\* \) -prune -exec rm -rf {} + 2>/dev/null
+                find "$g" -type d -empty -delete 2>/dev/null
+                after=$(du -sb "$g" 2>/dev/null | awk '{print $1}')
+                echo "GEMINI $v $before -> $after"
+              fi
+            done < <(docker volume ls -q | grep -E 'javis.*javis-data$' || true)
+
+            # 3) maihuong: temp exports + video >7 ngày (giữ bản mới)
+            MH="/var/lib/docker/volumes/javis-maihuong_javis-brains/_data/Brain Default"
+            if [ -d "$MH/exports" ]; then
+              before=$(du -sb "$MH/exports" | awk '{print $1}')
+              rm -rf "$MH/exports/videos/temp" "$MH/scratch" 2>/dev/null
+              find "$MH/exports" -type f \( -name '*.mp4' -o -name '*.webm' -o -name '*.mov' -o -name '*.zip' \) -mtime +7 -delete 2>/dev/null
+              after=$(du -sb "$MH/exports" 2>/dev/null | awk '{print $1}')
+              echo "EXPORTS $before -> $after"
+            fi
+            rm -rf "$MH/remotion-sinh-vien/node_modules" 2>/dev/null
+
+            # 4) quan drive-corpus: chỉ cache; nếu >2G và có .cache thì dọn sâu hơn
+            DC="/var/lib/docker/volumes/javis_javis-data/_data/state/drive-corpus"
+            if [ -d "$DC" ]; then
+              echo "DRIVE_BEFORE $(du -sh "$DC" | awk '{print $1}')"
+              find "$DC" -type d \( -name .cache -o -name tmp -o -name __pycache__ -o -name node_modules \) -prune -exec rm -rf {} + 2>/dev/null
+              find "$DC" -type f \( -name '*.tmp' -o -name '*.part' -o -name '*.download' \) -delete 2>/dev/null
+              echo "DRIVE_AFTER $(du -sh "$DC" 2>/dev/null | awk '{print $1}')"
+            fi
+
+            # 5) docker prune images unused
+            docker image prune -af >/dev/null 2>&1
+            docker builder prune -af >/dev/null 2>&1
+
+            echo "=== DF SAU ==="
+            df -h / | head -2
+            docker system df
+            echo "=== GUARD CHECK (phải trống container + sổ) ==="
+            docker ps -a --format '{{.Names}} {{.Image}}' | grep -E -- '-guard' || echo "no-guard-containers"
+            docker volume ls -q | grep -E 'manager-guard_|quan-guard_' || echo "no-fake-guard-volumes"
+            docker exec -i javis-manager python - <<'PY'
+            import sys
+            sys.path.insert(0, "/app/server")
+            import org_tenants as ot
+            slugs = sorted(str(t.get("slug") or "") for t in (ot.load().get("tenants") or []) if t.get("slug"))
+            print("tenant_count", len(slugs), flush=True)
+            print("guard_in_ledger", [s for s in slugs if "guard" in s], flush=True)
+            print("slugs", ",".join(slugs), flush=True)
+            PY
+            echo "=== TOP volumes còn lại ==="
+            du -sh /var/lib/docker/volumes/javis*_javis-data /var/lib/docker/volumes/javis*_javis-brains /var/lib/docker/volumes/javis-*_javis-data /var/lib/docker/volumes/javis-*_javis-brains 2>/dev/null | sort -h | tail -25
+            echo KILL_SCRUB_DONE
+            exit 0

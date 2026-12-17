@@ -160,7 +160,19 @@ if [ "$ok_pull" != 1 ]; then
 fi
 
 echo "==> up (image mới, không --build)"
-UP_SERVICES=(javis guard)
+# Guard sidecar (${JAVIS_NAME}-guard) từng bị org nhận nhầm thành tenant
+# quan-guard / manager-guard trên VietMy. Mặc định KHÔNG bật; chỉ khi
+# JAVIS_ENABLE_GUARD=1 mới kèm service guard.
+UP_SERVICES=(javis)
+case "${JAVIS_ENABLE_GUARD:-0}" in
+  1|true|yes|on) UP_SERVICES+=(guard) ;;
+  *)
+    echo "==> bỏ guard (JAVIS_ENABLE_GUARD=0) — gỡ sidecar nếu còn"
+    docker rm -f "${JAVIS_NAME:-javis}-guard" 2>/dev/null || true
+    docker compose "${COMPOSE_UP[@]}" stop guard 2>/dev/null || true
+    docker compose "${COMPOSE_UP[@]}" rm -f guard 2>/dev/null || true
+    ;;
+esac
 if printf '%s ' "${COMPOSE_UP[@]}" | grep -q 'docker-compose.https.yml'; then
   UP_SERVICES+=(caddy)
 fi
@@ -320,7 +332,17 @@ elif [ -d "$MGR_DIR" ] && [ -f "$MGR_DIR/docker-compose.yml" ]; then
       MGR_FILES+=(-f docker-compose.manager.yml)
     fi
     docker compose "${MGR_FILES[@]}" pull javis || echo "WARN: pull Javis gốc thất bại"
-    docker compose "${MGR_FILES[@]}" up -d --no-build --force-recreate javis guard
+    # Cùng chính sách quan: không tự bật manager-guard trừ khi JAVIS_ENABLE_GUARD=1.
+    MGR_UP=(javis)
+    case "${JAVIS_ENABLE_GUARD:-0}" in
+      1|true|yes|on) MGR_UP+=(guard) ;;
+      *)
+        docker rm -f javis-manager-guard 2>/dev/null || true
+        docker compose "${MGR_FILES[@]}" stop guard 2>/dev/null || true
+        docker compose "${MGR_FILES[@]}" rm -f guard 2>/dev/null || true
+        ;;
+    esac
+    docker compose "${MGR_FILES[@]}" up -d --no-build --force-recreate "${MGR_UP[@]}"
   )
   echo "==> health Javis gốc (:7778)"
   _mgr_ok=0
