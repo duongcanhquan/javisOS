@@ -32,10 +32,12 @@ rồi hiện sai.
 from __future__ import annotations
 
 import json
+import re
 import time
 from urllib.parse import urljoin, urlparse
 
 from config import STATE_DIR
+import localefmt
 
 CACHE = STATE_DIR / "packs-store-cache.json"
 TTL = 6 * 3600
@@ -50,8 +52,12 @@ FORMAT_VERSION = 1
 #
 # Tách repo còn mở được đường đóng góp: người lạ gửi Pull Request vào kho, chủ kho đọc mã rồi mới
 # trộn - mà không ai phải có quyền ghi vào mã nguồn Javis.
-STORE_MAC_DINH = ("https://raw.githubusercontent.com/blogminhquy/javis-store/"
-                  "main/index.json")
+#
+# Read through git.javisos.com (0.685.0): Javis's own address, backed by GitHub, then GitLab, then a Cloudflare R2
+# copy, so the store still opens when one provider is down or locks the account.
+STORE_MAC_DINH = "https://git.javisos.com/javis-store/raw/index.json"
+# Earlier defaults. A machine that saved one of these in Settings still gets the default store, not a dead GitHub URL.
+LEGACY_STORE_URLS = ("https://raw.githubusercontent.com/blogminhquy/javis-store/main/index.json",)
 
 # Loại năng lực một mục trong kho mang lại. Đây là thứ chia lưới thành các tab "Trợ lý /
 # Kỹ năng / Quy trình / Công cụ", nên nó là trường quan trọng nhất về mặt trưng bày.
@@ -82,6 +88,39 @@ def _map_nn(v, tran=MAX_TEN) -> dict:
     return {"en": s} if s else {}
 
 
+_REPO_RE = re.compile(r"^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$")
+_REF_RE = re.compile(r"^[A-Za-z0-9._/-]{1,100}$")
+
+
+def _upstream(v) -> dict:
+    """Recommended repos (0.370.0): an entry that follows its author's GitHub repo says so in `upstream`.
+
+    The Store shows it as a "Follows the source repo" line with a link to github.com/<repo>, so the repo
+    has to be a plain owner/name before it becomes a link: anything else drops the field and the card
+    shows as an ordinary pack. The store refreshes these packs from the source daily
+    (javis-store `tools/theo-goc.py`); updating still goes through the usual confirm screen."""
+    if not isinstance(v, dict):
+        return {}
+    repo = _chuoi(v.get("repo"), 201)
+    if not _REPO_RE.match(repo) or ".." in repo:
+        return {}
+    ref = _chuoi(v.get("ref"), 100)
+    commit = _chuoi(v.get("commit"), 40).lower()
+    synced = _chuoi(v.get("synced"), 10)
+    return {"repo": repo,
+            "ref": ref if _REF_RE.match(ref) else "",
+            "commit": commit if re.match(r"^[0-9a-f]{7,40}$", commit) else "",
+            "synced": synced if re.match(r"^\d{4}-\d{2}-\d{2}$", synced) else ""}
+
+
+def _listed_channels(v) -> list:
+    """`provides.channels` of an index entry: plain names only (the stem of `channels/<name>.py`), capped in count
+    and length like every other field a stranger writes."""
+    if not isinstance(v, list):
+        return []
+    return [str(x) for x in v[:20] if isinstance(x, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", x)]
+
+
 def _lam_sach(m: dict) -> dict:
     """Giữ đúng những trường Javis biết dùng. Trường lạ bị bỏ, không bao giờ đi tiếp.
 
@@ -97,9 +136,16 @@ def _lam_sach(m: dict) -> dict:
         # Id connector gói này cấp. Kho dùng nó để không hiện HAI thẻ cho cùng một dịch vụ khi
         # app vẫn còn bản của mình. Cắt cả số lượng lẫn độ dài như mọi trường khác: đây vẫn là
         # dữ liệu người lạ viết.
+        # `channels` (2026-12-14): the inbox channels the entry lists, by file stem. "Update all" shows them on the
+        # pack's row and refuses a download with a channel that is not listed here (packs.js `updateGuard`). Always a
+        # list, so the page can tell "lists none" from an entry cached before this field existed.
         "provides": {"connectors": [_chuoi(x, 64) for x in
                                     ((m.get("provides") or {}).get("connectors") or [])[:50]
-                                    if _chuoi(x, 64)]},
+                                    if _chuoi(x, 64)],
+                     "channels": _listed_channels((m.get("provides") or {}).get("channels"))},
+        # 0.440.0: mã cũ gói này thay (gói đổi mã). Máy đang cài mã cũ thấy gói mới như một bản cập nhật.
+        "replaces": [_chuoi(x, 64) for x in (m.get("replaces") or [])[:10]
+                     if isinstance(m.get("replaces"), list) and _chuoi(x, 64)],
         "category": _chuoi(m.get("category"), 32),
         "category_label": _map_nn(m.get("category_label"), 40),
         # `tier` là thứ người phát hành KHAI, chỉ để lọc và để hiện nhãn. Bậc THẬT do trình cài
@@ -109,6 +155,7 @@ def _lam_sach(m: dict) -> dict:
         "verified": bool(m.get("verified")),
         "updated": _chuoi(m.get("updated"), 32),
         "homepage": _chuoi(m.get("homepage"), 300),
+        "upstream": _upstream(m.get("upstream")),
         # Logo trên thẻ. Đường dẫn TƯƠNG ĐỐI so với file index (như `download.url`), ghép ở
         # `lay()`. Không nhận URL tuyệt đối: logo phải nằm CÙNG nơi với index, để một mục trong
         # kho không thành beacon gõ về máy chủ của bên thứ ba mỗi lần vẽ lưới. `veAvatar`
@@ -146,7 +193,7 @@ def url_kho() -> str:
     try:
         import config as cfgmod
         u = ((cfgmod.read_settings().get("packs") or {}).get("store_url") or "").strip()
-        return u or STORE_MAC_DINH
+        return STORE_MAC_DINH if (not u or u in LEGACY_STORE_URLS) else u
     except Exception:
         return STORE_MAC_DINH
 
@@ -168,13 +215,14 @@ async def lay(lam_moi: bool = False) -> dict:
         raw = await packs_fetch.tai(u, tran=4 * 1024 * 1024)
         d = json.loads(raw.decode("utf-8"))
         if not isinstance(d, dict):
-            raise ValueError("gốc phải là object")
+            raise ValueError(localefmt.chu("gốc phải là object", "the root must be an object"))
         if str(d.get("format")) != FORMAT:
-            raise ValueError("tệp này không phải danh mục gói của Javis")
+            raise ValueError(localefmt.chu("tệp này không phải danh mục gói của Javis", "this file is not a Javis pack catalog"))
         fv = int(d.get("format_version") or 0)
         if fv > FORMAT_VERSION:
             # Đọc nửa vời một định dạng mới hơn là cách chắc chắn để hiện sai. Nói thẳng.
-            raise ValueError(f"kho này cần bản Javis mới hơn (định dạng v{fv})")
+            raise ValueError(localefmt.chu(f"kho này cần bản Javis mới hơn (định dạng v{fv})",
+                                           f"this store needs a newer Javis (format v{fv})"))
         goi = [_lam_sach(x) for x in (d.get("packs") or [])[:MAX_GOI] if isinstance(x, dict)]
         # Mục thiếu id hoặc thiếu chỗ tải thì bỏ: hiện một thẻ bấm vào không cài được thì tệ
         # hơn là không hiện.

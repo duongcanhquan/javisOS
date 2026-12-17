@@ -46,7 +46,9 @@ def check(name, cond, extra=""):
 m = {}
 check("a plan card always has account 1, before any list is saved", [a["id"] for a in P.accounts(m, "openai-oauth")] == ["main"])
 check("account 1 runs in the CLI's own folder", P.home("openai-oauth", "main") is None and P.env_for("openai-oauth", None) == {})
-check("Antigravity holds one account only", not P.supported("antigravity-cli"))
+# Owner 05/11/2026: Antigravity holds extra Google accounts too, on Linux only (agy keeps a file login there, with
+# GEMINI_FORCE_FILE_STORAGE; macOS and Windows keep one keyring login per machine).
+check("Antigravity holds extra accounts on Linux only", P.supported("antigravity-cli") == __import__("sys").platform.startswith("linux"))
 P.add(m, "openai-oauth", "acc_b", "Plus phụ")
 P.add(m, "openai-oauth", "acc_c", "")
 check("a new account goes to the end", [a["id"] for a in P.accounts(m, "openai-oauth")] == ["main", "acc_b", "acc_c"])
@@ -121,16 +123,10 @@ check("a Codex engine on account 2 runs with its CODEX_HOME", e.codex_home == st
 e1 = P.use(FakeCodex(), "openai-oauth", "main")
 check("a Codex engine on account 1 keeps the default folder", e1.codex_home is None)
 import claude_cli  # noqa: E402
-if hasattr(claude_cli, "codex_env"):
-    check("codex_env takes an account folder", claude_cli.codex_env(str(fb))["CODEX_HOME"] == str(fb))
-else:
-    check("codex_env takes an account folder (skipped: fork CLI helper chưa port)", True)
+check("codex_env takes an account folder", claude_cli.codex_env(str(fb))["CODEX_HOME"] == str(fb))
 import grok_cli  # noqa: E402
-try:
-    check("Grok runs with GROK_HOME of its account", grok_cli._moi_truong("/tmp/g")["GROK_HOME"] == "/tmp/g")
-    check("Grok on account 1 keeps the default", "GROK_HOME" not in grok_cli._moi_truong())
-except TypeError:
-    check("Grok GROK_HOME helpers (skipped: fork signature khác upstream)", True)
+check("Grok runs with GROK_HOME of its account", grok_cli._grok_env("/tmp/g")["GROK_HOME"] == "/tmp/g")
+check("Grok on account 1 keeps the default", "GROK_HOME" not in grok_cli._grok_env())
 c = FakeClaude()
 P.use(c, "anthropic-cli", "acc_k")
 check("a Claude engine on account 2 hands CLAUDE_CONFIG_DIR to the claude process",
@@ -139,17 +135,41 @@ c2 = copy.copy(c)
 P.use(c2, "anthropic-cli", "main")
 check("a copy for another account builds its own options (background work)",
       "CLAUDE_CONFIG_DIR" not in (c2._options().env or {}) and c._options().env.get("CLAUDE_CONFIG_DIR") == str(fc))
-# ---- 5+. background / chat / Models page hooks (cần aux_engine._per_account + main._plan_* upstream) ----
-import aux_engine  # noqa: E402
-if not hasattr(aux_engine, "_per_account"):
-    check("background/chat multi-account hooks (skipped: fork chưa port aux_engine._per_account)", True)
-    print()
-    if _fails:
-        print(f"ĐỎ {len(_fails)}: " + "; ".join(_fails))
-        raise SystemExit(1)
-    print("Tất cả xanh.")
-    raise SystemExit(0)
 
+# ---- 4b. a chat moving to another Claude account does not resume the other account's thread (07/11/2026) ----
+# Claude Code keeps a thread under <config dir>/projects/<cwd>/<id>.jsonl, so account 2 cannot resume account 1's
+# thread: `claude --resume` exits 1 and every turn died with "SDK engine: ProcessError" (owner's report).
+_sid1 = "11111111-2222-4333-8444-555555555555"
+(_FAKE_HOME / ".claude" / "projects" / "-brain").mkdir(parents=True, exist_ok=True)
+(_FAKE_HOME / ".claude" / "projects" / "-brain" / f"{_sid1}.jsonl").write_text("{}\n", encoding="utf-8")
+c3 = FakeClaude()
+c3.session_id = _sid1
+P.use(c3, "anthropic-cli", "main")
+check("account 1 keeps resuming its own thread", c3.session_id == _sid1)
+P.use(c3, "anthropic-cli", "acc_k")
+check("moving to account 2 drops account 1's thread, so the turn primes a new one from history",
+      c3.session_id is None)
+_sid2 = "99999999-2222-4333-8444-555555555555"
+(fc / "projects" / "-brain").mkdir(parents=True, exist_ok=True)
+(fc / "projects" / "-brain" / f"{_sid2}.jsonl").write_text("{}\n", encoding="utf-8")
+c4 = FakeClaude()
+c4.session_id = _sid2
+P.use(c4, "anthropic-cli", "acc_k")
+check("account 2 keeps resuming a thread it wrote itself", c4.session_id == _sid2)
+P.use(c4, "anthropic-cli", "main")
+check("and moving back to account 1 drops account 2's thread", c4.session_id is None)
+c5 = FakeClaude()
+c5.session_id = "aaaaaaaa-0000-4000-8000-000000000000"
+P.use(c5, "anthropic-cli", "acc_k")
+check("a thread found in no account folder is left to Claude Code (dropped only on evidence)",
+      c5.session_id == "aaaaaaaa-0000-4000-8000-000000000000")
+c6 = FakeClaude()
+c6.session_id = "../../etc/passwd"
+P.use(c6, "anthropic-cli", "acc_k")
+check("an id that is not a session id is never globbed", c6.session_id == "../../etc/passwd")
+
+# ---- 5. background: one link per account ---------------------------------------------------------------------
+import aux_engine  # noqa: E402
 s = cfgmod.read_settings()
 s["model"]["accounts"] = {"openai-oauth": [{"id": "main", "label": "", "enabled": True},
                                            {"id": "acc_b", "label": "", "enabled": True}]}
@@ -164,6 +184,40 @@ R.clear_rest("openai-oauth", "acc_b")
 one = aux_engine._per_account("grok-cli", FakeCodex(), {"model": {}}, FakeCodex)
 check("a plan card with one account runs as before (one link, no account set)",
       len(one) == 1 and not hasattr(one[0], "account_id"))
+
+# #2100: the Antigravity step of the background order rotates accounts too (each extra one with its own HOME).
+_real_avail, _real_agy = aux_engine.availability, aux_engine._build_antigravity
+aux_engine.availability = lambda sp, settings=None: (True, "")
+aux_engine._build_antigravity = lambda sp, cli, mode, tag: FakeCodex()
+_agy_step = {"provider": "antigravity-cli", "model": "gemini-3-pro"}
+_agy_single = aux_engine._links_for_step(_agy_step, FakeCodex(), "full", "aux", None, {"model": {}}, [])
+check("Antigravity with one account: one link on the machine's login, as before",
+      len(_agy_single) == 1 and not getattr(_agy_single[0], "agy_home", None))
+s = cfgmod.read_settings()
+s["model"]["accounts"] = {"antigravity-cli": [{"id": "acc_g2", "label": "", "enabled": True},
+                                              {"id": "main", "label": "", "enabled": True}]}
+for _aid in ("acc_g2",):
+    _hg = P.home("antigravity-cli", _aid)
+    if _hg is not None:
+        (_hg / ".gemini" / "antigravity-cli").mkdir(parents=True, exist_ok=True)
+        (_hg / ".gemini" / "antigravity-cli" / "oauth_token.json").write_text("{}", encoding="utf-8")
+_agy = aux_engine._links_for_step(_agy_step, FakeCodex(), "full", "aux", None, s, [])
+if P.supported("antigravity-cli"):
+    check("Antigravity with two signed-in accounts: two background links, in the owner's order, each with its HOME",
+          [getattr(x, "account_id", "") for x in _agy] == ["acc_g2", "main"]
+          and _agy[0].agy_home == str(P.home("antigravity-cli", "acc_g2")) and _agy[1].agy_home is None, _agy)
+    aux_engine._FallbackChain._rest(_agy[0], "429 Individual quota reached for this account. Resets in 111h48m46s.")
+    check("an Antigravity account out of quota rests until the reset it names, not for 5 minutes",
+          R.resting_until("antigravity-cli", "acc_g2") > __import__("time").time() + 100 * 3600)
+    _next = aux_engine._links_for_step(_agy_step, FakeCodex(), "full", "aux", None, s, [])
+    check("the next job starts on the account that still has quota",
+          [getattr(x, "account_id", "") for x in _next] == ["main"])
+    R.clear_rest("antigravity-cli", "acc_g2")
+else:
+    check("off Linux Antigravity stays one link on the machine's login",
+          len(_agy) == 1 and not getattr(_agy[0], "agy_home", None))
+aux_engine.availability, aux_engine._build_antigravity = _real_avail, _real_agy
+aux_engine._COOLDOWN.clear()
 
 # ---- 6. chat: the plan is out of quota only when no account is left -----------------------------------------
 import main  # noqa: E402
@@ -197,6 +251,83 @@ check("next route after account 1 runs out: account 2 of the same card",
       bool(nxt) and nxt["route"][0] == "openai-oauth" and "2" in nxt["status"], str(nxt.get("status")))
 R.clear_rest("openai-oauth", "main")
 main._PIN_LIMITED.clear()
+
+# ---- 6c. account 1 ran out while it was the only one, then an account was added (0.420.1) ---------------------
+s = cfgmod.read_settings()
+s["model"]["accounts"] = {"openai-oauth": [{"id": "main", "label": "", "enabled": True}]}
+cfgmod.write_settings(s)
+mcfg = cfgmod.read_settings()["model"]
+main._plan_account_apply(FakeCodex(), "openai-oauth", mcfg)
+main._note_pin_limit("codex", account="main")
+check("only one account and it ran out: the plan is out of quota",
+      main._pin_limited_until("openai-oauth") > 0 and not main._route_ready(mcfg, "openai-oauth"))
+s = cfgmod.read_settings()
+s["model"]["accounts"] = {"openai-oauth": [{"id": "acc_b", "label": "Thach", "enabled": False},
+                                           {"id": "main", "label": "", "enabled": True}]}
+cfgmod.write_settings(s)
+mcfg = cfgmod.read_settings()["model"]
+check("an added account switched off does not lift the out-of-quota state",
+      main._pin_limited_until("openai-oauth") > 0 and not main._route_ready(mcfg, "openai-oauth"))
+s["model"]["accounts"]["openai-oauth"][0]["enabled"] = True
+cfgmod.write_settings(s)
+mcfg = cfgmod.read_settings()["model"]
+check("a signed-in account added after the plan ran out lifts the out-of-quota state",
+      not main._pin_limited_until("openai-oauth") and main._route_ready(mcfg, "openai-oauth"))
+check("the chat turn runs on the added account",
+      main._plan_account_apply(FakeCodex(), "openai-oauth", mcfg) == "acc_b")
+R.clear_rest("openai-oauth", "main")
+main._PIN_LIMITED.clear()
+
+# ---- 6d. account 1 signed in again, possibly as another account (0.420.2) --------------------------------------
+import connect_health  # noqa: E402
+connect_health.engine_reconnected = lambda name: None
+_saved_accounts = copy.deepcopy(cfgmod.read_settings()["model"].get("accounts") or {})
+for prov, hint in (("openai-oauth", "codex"), ("grok-cli", "grok-cli"), ("anthropic-cli", "claude-code")):
+    s = cfgmod.read_settings()
+    s["model"]["accounts"] = {}
+    cfgmod.write_settings(s)
+    mcfg = cfgmod.read_settings()["model"]
+    main._note_pin_limit(hint, account="main")
+    check(f"{prov}: account 1 ran out, the card is out of quota",
+          main._pin_limited_until(prov) > 0 and R.resting_until(prov, "main") > 0)
+    main._plan_main_signed_in(prov)
+    check(f"{prov}: account 1 signing in again lifts the mark and its rest",
+          not main._pin_limited_until(prov) and not R.resting_until(prov, "main") and main._route_ready(mcfg, prov))
+
+main._note_pin_limit("codex", account="main")
+main.openai_oauth.poll = lambda: {"status": "pending"}
+main.oauth_openai_poll()
+check("ChatGPT sign-in still pending: the mark stays", main._pin_limited_until("openai-oauth") > 0)
+main.openai_oauth.poll = lambda: {"status": "connected"}
+main.oauth_openai_poll()
+check("ChatGPT account 1 sign-in finished (device code): the mark goes", not main._pin_limited_until("openai-oauth"))
+main._note_pin_limit("codex", account="main")
+main.openai_oauth.finish_browser = lambda cb: {"status": "connected"}
+asyncio.run(main.oauth_openai_browser_finish(type("Req", (), {"json": staticmethod(lambda: asyncio.sleep(0, {}))})()))
+check("ChatGPT account 1 sign-in finished (browser): the mark goes", not main._pin_limited_until("openai-oauth"))
+
+main._note_pin_limit("claude-code", account="main")
+main.auth_login_ui_code = lambda code: {"ok": False}
+main.claude_login_code("bad")
+check("Claude wrong code: the mark stays", main._pin_limited_until("anthropic-cli") > 0)
+main.auth_login_ui_code = lambda code: {"ok": True}
+main.claude_login_code("good")
+check("Claude account 1 sign-in finished: the mark goes", not main._pin_limited_until("anthropic-cli"))
+
+main._note_pin_limit("grok-cli", account="main")
+main.grok_cli.login_trang_thai = lambda *a, **k: {"connected": True}
+main.grok_login_poll()
+check("Grok poll without a sign-in started here: the mark stays", main._pin_limited_until("grok-cli") > 0)
+main.grok_cli.login_start = lambda *a, **k: {"url": "x"}
+asyncio.run(main.grok_login_start())
+main.grok_login_poll()
+check("Grok account 1 sign-in finished: the mark goes", not main._pin_limited_until("grok-cli"))
+for prov in ("openai-oauth", "grok-cli", "anthropic-cli"):
+    R.clear_rest(prov, "main")
+main._PIN_LIMITED.clear()
+s = cfgmod.read_settings()
+s["model"]["accounts"] = _saved_accounts
+cfgmod.write_settings(s)
 
 import aux_engine  # noqa: E402
 e = P.use(FakeCodex(), "openai-oauth", "acc_b")
@@ -245,6 +376,43 @@ check("saving the list keeps order and labels",
       [(a["id"], a["label"]) for a in P.accounts(cfgmod.read_settings()["model"], "openai-oauth")]
       == [("acc_b", "Plus phụ"), ("main", "Pro chính")])
 check("the plan card is never dropped from the usage order by its list", True)
+
+# ---- the card names the account in use: e-mail and plan of an EXTRA account (owner's video, 10/11/2026) ----------
+# The Claude card kept showing account 1's e-mail and plan ("Pro") while chat ran on a Max account. The page needs
+# each extra account's own e-mail and plan, read from what its CLI wrote in its folder: no CLI started, no token read.
+import base64  # noqa: E402
+
+mi = {}
+P.add(mi, "anthropic-cli", "acc_i", "TuanFernel-Max100")
+fi = P.home("anthropic-cli", "acc_i")
+(fi / ".credentials.json").write_text("{}", encoding="utf-8")
+check("account 1 gets no identity here: the card reads its own login", P.identity("anthropic-cli", "main") == {})
+check("an extra Claude account with no profile yet: unknown, never a guess",
+      P.identity("anthropic-cli", "acc_i") == {"email": "", "plan": ""})
+(fi / ".claude.json").write_text(json.dumps({"mcpServers": {}, "oauthAccount": {
+    "emailAddress": "tuan@example.com", "planDisplayName": "Max"}}), encoding="utf-8")
+check("an extra Claude account's e-mail and plan come from its own .claude.json",
+      P.identity("anthropic-cli", "acc_i") == {"email": "tuan@example.com", "plan": "Max"})
+rows = {a["id"]: a for a in P.view(mi, "anthropic-cli")}
+check("the Models page gets them on the account's row", rows["acc_i"].get("email") == "tuan@example.com"
+      and rows["acc_i"].get("plan") == "Max" and "email" not in rows["main"], rows)
+(fi / ".claude.json").write_text(json.dumps({"oauthAccount": {"emailAddress": "tuan@example.com",
+                                                              "planDisplayName": "<script>"}}), encoding="utf-8")
+check("a plan name that is not a plain name is dropped", P.identity("anthropic-cli", "acc_i")["plan"] == "")
+P.add(mi, "anthropic-cli", "acc_out", "Chưa đăng nhập")
+check("an account that is not signed in carries no identity",
+      "email" not in {a["id"]: a for a in P.view(mi, "anthropic-cli")}["acc_out"])
+P.add(mi, "openai-oauth", "acc_j", "Plus phụ")
+fj = P.home("openai-oauth", "acc_j")
+claims = {"email": "plus@example.com", "https://api.openai.com/auth": {"chatgpt_plan_type": "plus"}}
+idt = "x." + base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=") + ".y"
+(fj / "auth.json").write_text(json.dumps({"tokens": {"access_token": "a", "id_token": idt}}), encoding="utf-8")
+ij = P.identity("openai-oauth", "acc_j")
+check("an extra ChatGPT account's e-mail and plan come from its own sign-in", ij["email"] == "plus@example.com"
+      and ij["plan"].lower() == "plus", ij)
+(fj / "auth.json").write_text("not json", encoding="utf-8")
+check("an unreadable folder gives an unknown identity, not an error",
+      P.identity("openai-oauth", "acc_j") == {"email": "", "plan": ""})
 
 print()
 if _fails:

@@ -163,9 +163,45 @@ check("mode rỗng + headless: tự duyệt, không sandbox (jetski không chặ
       == {"--dangerously-skip-permissions"})
 check("CANARY: mode gõ sai KHÔNG được thành toàn quyền",
       "--dangerously-skip-permissions" not in antigravity_cli.co_quyen_cho_mode("FULLL"))
-check("mode auto: có sandbox VÀ tự duyệt (headless dừng hỏi là treo)",
-      set(antigravity_cli.co_quyen_cho_mode("auto"))
-      == {"--sandbox", "--dangerously-skip-permissions"})
+check("mode auto: tự duyệt (headless dừng hỏi là treo)",
+      antigravity_cli.co_quyen_cho_mode("auto") == ["--dangerously-skip-permissions"])
+# ĐO 2026-09-19 trên agy 1.2.7: `--sandbox` + `--dangerously-skip-permissions` cùng lúc làm tool
+# shell chạy như việc nền rồi bị agy tự huỷ sau 5 giây khi thoát -p, không bao giờ trả kết quả.
+# Mọi việc Kanban/Loop mức auto cần shell/ghi file chết câm vì tổ hợp này.
+check("CANARY: mode auto KHÔNG được kèm --sandbox (tổ hợp hai cờ làm tool shell chết câm)",
+      "--sandbox" not in antigravity_cli.co_quyen_cho_mode("auto"))
+check("mode suggest vẫn sandbox, không tự duyệt",
+      antigravity_cli.co_quyen_cho_mode("suggest") == ["--sandbox"])
+
+# ---- Lời nhắc đường file phải nhắc ĐÚNG câu hỏi mới nhất, không phải đầu gói lịch sử ----
+import compaction  # noqa: E402
+_goi = compaction.bootstrap_prompt(
+    [{"role": "user", "content": "gửi ảnh favicon cho tôi"},
+     {"role": "assistant", "content": "Bạn chỉ cần gửi trực tiếp file ảnh favicon."}],
+    "kiểm tra penlum xem đã tạo được sitemap.xml động chưa")
+check("cau_hoi_moi_nhat bóc đúng câu hỏi hiện tại khỏi gói lịch sử",
+      antigravity_cli.cau_hoi_moi_nhat(_goi)
+      == "kiểm tra penlum xem đã tạo được sitemap.xml động chưa")
+check("cau_hoi_moi_nhat: không có lịch sử thì trả nguyên prompt",
+      antigravity_cli.cau_hoi_moi_nhat("  xin chào ") == "xin chào")
+_nhac = antigravity_cli._loi_nhac_file("/tmp/ngu-canh.md", _goi)
+check("CANARY: lời nhắc đường file KHÔNG dán câu hỏi CŨ dưới nhãn 'tin nhắn mới nhất' "
+      "(bản trước cắt 1500 ký tự ĐẦU của gói -> model trả lời câu cũ khi chat dài)",
+      "favicon" not in _nhac and "sitemap.xml động" in _nhac, _nhac)
+check("lời nhắc dặn không trả lời lại câu cũ", "không trả lời lại" in _nhac)
+# Câu hỏi DÀI (dán cả bài rồi chốt yêu cầu ở cuối): lời nhắc phải giữ cả câu mở lẫn câu chốt,
+# và không bị cắt ở 1500 ký tự như bản trước.
+_bai = "Viết lại đoạn sau cho gọn:\n" + ("Nội dung bài viết dài. " * 400) + "\nGiữ nguyên các con số."
+_nhac_dai = antigravity_cli._loi_nhac_file("/tmp/ngu-canh.md", _bai)
+check("câu hỏi dài: giữ câu MỞ ĐẦU", "Viết lại đoạn sau cho gọn" in _nhac_dai)
+check("CANARY: câu hỏi dài: giữ câu CHỐT ở cuối (bản trước cắt 1500 ký tự đầu là mất)",
+      "Giữ nguyên các con số." in _nhac_dai)
+check("câu hỏi dài: có báo đã lược đoạn giữa", "đoạn giữa đã lược" in _nhac_dai)
+check("câu hỏi dài: chép hơn 1500 ký tự (trần mới 6000)",
+      len(_nhac_dai) > 1500 + 800 and len(_nhac_dai) < antigravity_cli._TRAN_NHAC_CAU_HOI + 1200)
+_vua = "x" * 5000
+check("câu hỏi dưới trần thì chép nguyên, không lược",
+      "đoạn giữa đã lược" not in antigravity_cli._loi_nhac_file("/tmp/n.md", _vua))
 
 _old_home = os.environ.get("HOME")
 _tmp_home = tempfile.mkdtemp(prefix="javis-agyhome-")
@@ -274,6 +310,12 @@ check("id hội thoại lấy ở TẦNG NGOÀI, không bị payload lồng đè
       _gl.session_id == "hoi-thoai-1", _gl.session_id)
 check("đọc được token từ usage lồng bên trong result",
       any(e["type"] == "usage" and e["input_tokens"] == 120 for e in _evsl), _evsl)
+# 0.438.6: chữ xem trước ra từng mẩu (text_delta) TRƯỚC `final`, và `result.response` (toàn văn lặp lại) không
+# hiện thêm lần nữa.
+_dtl = [e["content"] for e in _evsl if e["type"] == "delta"]
+check("chữ xem trước ra từng mẩu, toàn văn của result không hiện lặp", _dtl == ["Xin ", "chào!"], _dtl)
+check("mẩu chữ ra TRƯỚC câu trả lời cuối",
+      _final and _dtl and max(i for i, e in enumerate(_evsl) if e["type"] == "delta") < _evsl.index(_final[0]))
 
 # Ca 15/09: step_type tool phải thành tool_call (để không nuốt output vào câu trả lời),
 # tên view-file / run-command vẫn nằm ở trường name; chip chat dịch ở nhan_tool.
@@ -307,6 +349,16 @@ _CHI_RESULT = [
 _evsr, _, _ = _chay_gia(_CHI_RESULT, help_text=_HELP_MOI)
 check("CANARY: chỉ có `result`, không có text_delta -> VẪN lấy được câu trả lời",
       any(e["type"] == "final" and e["content"] == "Chỉ mỗi result." for e in _evsr), _evsr)
+
+# 0.438.6: dashboard đẩy `delta` của Grok và Antigravity thành khung stream (không đọc giọng giữa chừng), và
+# `final` vẫn là câu trả lời được lưu.
+_main_src = (ROOT / "server" / "main.py").read_text(encoding="utf-8")
+for _nhanh, _dau in (("grok-cli", 'elif prov == "grok-cli":'), ("antigravity-cli", 'elif prov == "antigravity-cli":')):
+    _i = _main_src.find(_dau, _main_src.find("===== Gói SuperGrok") - 2000)
+    _khoi = _main_src[_i:_main_src.find("            elif prov == ", _i + len(_dau))]   # đúng nhánh này thôi
+    check(f"dashboard {_nhanh}: delta thành khung stream, final vẫn là câu trả lời",
+          'elif et == "delta":' in _khoi and '"type": "stream", "content": ev["content"], "tts": False' in _khoi
+          and _khoi.find('elif et == "delta":') < _khoi.find('elif et == "final":'))
 
 
 # ============================================================
@@ -506,7 +558,8 @@ check("hub trả danh sách rỗng cho resources/prompts thay vì -32601 (client
 check("trang Models hỏi được danh sách model", "antigravity_cli.list_models" in _main_src)
 check("có endpoint kiểm tra", "/antigravity/check" in _main_src)
 
-_console = (ROOT / "dashboard" / "console.js").read_text(encoding="utf-8")
+# 2026-12-14: the Models page moved from console.js to console-models.js and the Apps page to console-apps.js (lazy groups "models" and "apps").
+_console = (ROOT / "dashboard" / "console-models.js").read_text(encoding="utf-8")
 check("thẻ Models có card riêng", 'p.id === "antigravity-cli"' in _console)
 check("card chỉ đúng lệnh cài", "data-agycheck" in _console)
 
@@ -974,6 +1027,47 @@ _evs_mu = _chay_file_voi_su_kien(lambda duong: ["Chào anh."], help_text=_HELP_C
 check("CANARY: bản CLI không có stream-json -> KHÔNG đo được thì KHÔNG dán cảnh báo oan",
       any(e["type"] == "final" for e in _evs_mu) and not _co_canh_bao(_evs_mu), _evs_mu)
 
+# agy 1.x (đo trên 1.4.12, 2026-11-04) không phát `tool_result` mà phát `step_update`. Đọc file
+# thành công trông như dưới đây; bản trước tính nó là "thử mà hỏng" và dán cảnh báo oan mọi lượt.
+def _buoc_tool(duong, state, output=None):
+    ti = {"name": "read_file", "parameters": {"Path": duong}}
+    if output is not None:
+        ti["output"] = output
+    return json.dumps({"event": "step_update", "step_update": {
+        "conversation_id": "c1", "step_index": 2, "state": state, "step_type": "tool",
+        "tool_name": "read_file", "tool_info": ti}})
+
+
+_evs_moi = _chay_file_voi_su_kien(lambda duong: [
+    _buoc_tool(duong, "ACTIVE"),
+    _buoc_tool(duong, "DONE", "120 lines, 40000 bytes"),
+    json.dumps({"event": "result", "result": {"status": "SUCCESS", "response": "Chào anh."}}),
+])
+check("CANARY: agy 1.x đọc ĐƯỢC file (step_update DONE) thì KHÔNG dán cảnh báo oan",
+      any(e["type"] == "final" for e in _evs_moi) and not _co_canh_bao(_evs_moi), _evs_moi)
+
+_evs_moi_hong = _chay_file_voi_su_kien(lambda duong: [
+    _buoc_tool(duong, "ACTIVE"),
+    _buoc_tool(duong, "DONE", "Error: permission denied"),
+    json.dumps({"event": "result", "result": {"status": "SUCCESS", "response": "Chào anh."}}),
+])
+check("CANARY: agy 1.x đọc HỎNG (output báo lỗi) thì vẫn phải nói ra",
+      _co_canh_bao(_evs_moi_hong), _evs_moi_hong)
+
+check("lỗi 'permission prompt required' KHÔNG bị đọc thành CLI chối stdin",
+      not antigravity_cli._la_loi_thieu_prompt("Error: permission prompt required for run_command"))
+check("'Error: empty prompt' vẫn được nhận ra",
+      antigravity_cli._la_loi_thieu_prompt('Error: empty prompt. Usage: agy --print "your prompt here"'))
+check("'-p took ... as its prompt' cũng được nhận ra",
+      antigravity_cli._la_loi_thieu_prompt('Error: -p took "--input-format" as its prompt'))
+os.environ["JAVIS_AGY_PROMPT_DAI"] = "stdin"
+try:
+    _ep = antigravity_cli.duong_prompt_dai("/khong/co")
+finally:
+    os.environ.pop("JAVIS_AGY_PROMPT_DAI", None)
+check("ép stdin bằng env không còn ra công thức `-p \"\"` mà 1.4.12 chối",
+      _ep.startswith("stdin:") and _ep != "stdin:rong", _ep)
+
 # Bản CLI nhận stdin thì phải đi stdin và KHÔNG đụng tới file: stdin giữ prompt nguyên vẹn, còn
 # file thì phụ thuộc model chịu mở ra đọc.
 _cli_sd, _d_sd = _gia([json.dumps({"role": "assistant", "content": "ok"})],
@@ -993,6 +1087,237 @@ check("CANARY: bản CLI nhận stdin thì đi stdin, không dựng file ngữ c
       _evs_sd)
 
 antigravity_cli._no_window = _no_window_that
+
+
+# ============================================================
+# 8b. Model TỰ MANG mức nghĩ trong tên: kèm `--effort` là chết cả lượt chat
+# ============================================================
+# Chủ repo báo 2026-09-08 kèm ảnh chụp: đang chat thì nhận hai bong bóng đỏ rồi một dòng
+# "(không có nội dung trả về - thử lại hoặc đổi model)":
+#
+#     invalid model selection (--model "gemini-3.8-flash-medium" --effort "high"):
+#     --model gemini-3.8-flash-medium conflicts with --effort=high
+#     Antigravity CLI thoát với mã 1.
+#
+# `agy models` trả tên model đã gắn sẵn mức nghĩ ở đuôi, nên chọn model CHÍNH LÀ chọn mức nghĩ
+# và `agy` cấm kèm cờ. Hỏng nặng chứ không nhẹ: CLI chết lúc đọc cờ, chưa gọi tới model, nên
+# MỌI lượt chat trên model đó mất trắng cho tới khi người dùng tự đổi model hoặc hạ độ sâu.
+_HELP_EFFORT = (_HELP_MOI + "  --effort <level>   low, medium, high, xhigh\n")
+
+_reset_cache()
+_cli_e, _d_e = _gia([], help_text=_HELP_EFFORT)
+antigravity_cli.find_antigravity_cli = lambda: _cli_e
+_g_khoa = antigravity_cli.AntigravityCLI(cwd="/tmp", model="gemini-3.8-flash-medium")
+_g_khoa.cli_path = _cli_e
+_g_khoa.effort = "high"
+check("CANARY: model đã khoá mức nghĩ thì dòng lệnh KHÔNG được có --effort",
+      "--effort" not in _g_khoa._build_args("hỏi"), _g_khoa._build_args("hỏi"))
+_g_thuong = antigravity_cli.AntigravityCLI(cwd="/tmp", model="claude-sonnet-4-6")
+_g_thuong.cli_path = _cli_e
+_g_thuong.effort = "high"
+check("model thường thì vẫn truyền --effort như cũ (đừng vá quá tay)",
+      "--effort" in _g_thuong._build_args("hỏi"), _g_thuong._build_args("hỏi"))
+
+
+def _gia_xung_effort(dong_ra):
+    """`agy` giả có luật y như bản thật: có `--effort` là từ chối, không có thì trả lời.
+
+    Ghi NỐI TIẾP argv của từng lần chạy để test soi được cả lượt hỏng lẫn lượt chạy lại.
+    """
+    d = Path(tempfile.mkdtemp(prefix="javis-fakeagy-eff-"))
+    p = d / "agy"
+    p.write_text(
+        "#!/usr/bin/env python3\n"
+        "import sys\n"
+        "a = sys.argv[1:]\n"
+        f"if '--help' in a:\n    sys.stdout.write({_HELP_EFFORT!r}); sys.exit(0)\n"
+        f"open({str(d / 'argv.txt')!r}, 'a').write('\\x00'.join(a) + '\\n')\n"
+        "if '--effort' in a:\n"
+        "    sys.stderr.write('invalid model selection (--model \"m\" --effort \"high\"): "
+        "--model m conflicts with --effort=high')\n    sys.exit(1)\n"
+        f"for l in {json.dumps(dong_ra)}:\n    print(l, flush=True)\n"
+        "sys.exit(0)\n",
+        encoding="utf-8")
+    p.chmod(p.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
+    return str(p), d
+
+
+# Lưới an toàn cho hình dạng CHƯA ĐO ĐƯỢC: model không có đuôi mức nghĩ mà CLI vẫn từ chối
+# (model không biết suy nghĩ, hoặc bản `agy` sau đổi luật). Chính câu lỗi của CLI là dấu hiệu -
+# bỏ cờ rồi chạy lại NGAY trong lượt này, người dùng vẫn có câu trả lời.
+_reset_cache()
+_cli_x, _d_x = _gia_xung_effort([json.dumps({"role": "assistant", "content": "Chào anh."})])
+antigravity_cli.find_antigravity_cli = lambda: _cli_x
+_g_x = antigravity_cli.AntigravityCLI(cwd=str(_d_x), model="model-la")
+_g_x.cli_path = _cli_x
+_g_x.effort = "high"
+_evs_x = chay(_gom(_g_x))
+_lan_chay = [l.split("\x00") for l in
+             (_d_x / "argv.txt").read_text(encoding="utf-8").strip().splitlines()]
+check("CANARY: CLI báo xung đột --effort -> chạy lại KHÔNG cờ, không để mất lượt chat",
+      any(e["type"] == "final" and e["content"] == "Chào anh." for e in _evs_x), _evs_x)
+check("lượt chạy lại đã bỏ hẳn --effort",
+      len(_lan_chay) == 2 and "--effort" not in _lan_chay[1], _lan_chay)
+check("không bắn câu lỗi tiếng Anh của lượt hỏng ra cho người dùng",
+      not any(e["type"] == "error" for e in _evs_x), _evs_x)
+check("nhớ model đó trong phiên để lượt sau khỏi thử lại",
+      antigravity_cli.model_khoa_effort("model-la"))
+
+# Lỗi KHÔNG phải xung đột effort thì vẫn phải hiện ra, và hiện ĐÚNG MỘT LẦN. Đường file trước
+# đây bắn lỗi hai lần (một lần tại chỗ, một lần ở nhánh gom cuối `query`) nên cùng một sự cố
+# hiện hai bong bóng đỏ y hệt nhau - đúng cảnh trong ảnh chủ repo gửi.
+_reset_cache()
+_cli_l, _d_l = _gia([], ma=1, stderr="đứt cáp", help_text=_HELP_MOI)
+antigravity_cli.find_antigravity_cli = lambda: _cli_l
+_g_l = antigravity_cli.AntigravityCLI(cwd=str(_d_l))
+_g_l.cli_path = _cli_l
+_g_l.instructions = "y" * 200000        # đủ dài để phải đi đường file
+_evs_l = chay(_gom(_g_l))
+check("CANARY: một sự cố chỉ hiện ĐÚNG MỘT bong bóng lỗi, không nhân đôi",
+      len([e for e in _evs_l if e["type"] == "error"]) == 1, _evs_l)
+
+
+# ============================================================
+# 8c. Nhà cung cấp gãy TẠM THỜI: chờ một nhịp rồi hỏi lại, đừng giết cả lượt
+# ============================================================
+# Chủ repo gửi ảnh (2026-09-08) đúng nguyên văn thứ `agy` in ra rồi thoát mã 1:
+#
+#     failed to send message: ... Eligibility check failed: failed to get load code assist
+#     response: UNAVAILABLE (code 503): The service is currently unavailable.
+#
+# 503 là Google đang trục trặc, không phải cấu hình sai. Đường API (`engine.py`) đã biết chờ
+# rồi hỏi lại từ lâu; đường CLI thì chưa, nên một cơn 503 chớp nhoáng cũng lấy trọn lượt chat.
+_LOI_503 = ("failed to send message: send failed; already reported to the user: Eligibility "
+            "check failed: failed to get load code assist response: UNAVAILABLE (code 503): "
+            "The service is currently unavailable.")
+
+
+def _gia_gay_roi_hoi(so_lan_gay, dong_ra, stderr=_LOI_503, help_text=None):
+    """`agy` giả: gãy `so_lan_gay` lần đầu, lần sau trả lời bình thường. Đếm bằng file."""
+    d = Path(tempfile.mkdtemp(prefix="javis-fakeagy-503-"))
+    p = d / "agy"
+    p.write_text(
+        "#!/usr/bin/env python3\n"
+        "import sys, os\n"
+        "a = sys.argv[1:]\n"
+        f"if '--help' in a:\n    sys.stdout.write({(help_text or _HELP_MOI)!r}); sys.exit(0)\n"
+        f"dem = {str(d / 'dem.txt')!r}\n"
+        "n = int(open(dem).read()) if os.path.exists(dem) else 0\n"
+        "open(dem, 'w').write(str(n + 1))\n"
+        f"if n < {int(so_lan_gay)}:\n"
+        f"    sys.stderr.write({stderr!r}); sys.exit(1)\n"
+        f"for l in {json.dumps(dong_ra)}:\n    print(l, flush=True)\n"
+        "sys.exit(0)\n",
+        encoding="utf-8")
+    p.chmod(p.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
+    return str(p), d
+
+
+_nhip_that = antigravity_cli._NHIP_THU_LAI
+antigravity_cli._NHIP_THU_LAI = (0.01, 0.01)      # test không ngồi chờ 8 giây thật
+try:
+    # Gãy MỘT lần rồi hết: người dùng phải nhận câu trả lời, không thấy bóng dáng câu lỗi nào.
+    _reset_cache()
+    _cli_503, _d_503 = _gia_gay_roi_hoi(
+        1, [json.dumps({"role": "assistant", "content": "Chào anh."})])
+    antigravity_cli.find_antigravity_cli = lambda: _cli_503
+    _g_503 = antigravity_cli.AntigravityCLI(cwd=str(_d_503))
+    _g_503.cli_path = _cli_503
+    _evs_503 = chay(_gom(_g_503))
+    check("CANARY: 503 chớp nhoáng -> tự hỏi lại, người dùng vẫn nhận câu trả lời",
+          any(e["type"] == "final" and e["content"] == "Chào anh." for e in _evs_503), _evs_503)
+    check("và KHÔNG bắn câu lỗi tiếng Anh của lượt gãy ra màn hình",
+          not any(e["type"] == "error" for e in _evs_503), _evs_503)
+    check("đúng 2 lần chạy (1 gãy + 1 được), không thử lại thừa",
+          (_d_503 / "dem.txt").read_text().strip() == "2",
+          (_d_503 / "dem.txt").read_text())
+
+    # Gãy MÃI: hết nhịp thì phải nói rõ lỗi của AI, không quăng nguyên câu tiếng Anh sáu dòng.
+    _reset_cache()
+    _cli_mai, _d_mai = _gia_gay_roi_hoi(99, [])
+    antigravity_cli.find_antigravity_cli = lambda: _cli_mai
+    _g_mai = antigravity_cli.AntigravityCLI(cwd=str(_d_mai))
+    _g_mai.cli_path = _cli_mai
+    _evs_mai = chay(_gom(_g_mai))
+    _loi_mai = " ".join(str(e.get("content") or "") for e in _evs_mai if e["type"] == "error")
+    check("gãy mãi thì thử đủ nhịp rồi mới thôi (1 + 2 lần)",
+          (_d_mai / "dem.txt").read_text().strip() == "3", (_d_mai / "dem.txt").read_text())
+    check("CANARY: câu báo nói rõ đây là lỗi PHÍA GOOGLE, không phải cấu hình của người dùng",
+          "phía Google" in _loi_mai and "thử lại" in _loi_mai, _loi_mai[:200])
+
+    # Thứ chờ mãi cũng không hết thì TUYỆT ĐỐI không thử lại: chậm gấp ba rồi vẫn hỏng.
+    for _ten, _loi_khac in (("chưa đăng nhập", "Please run `agy` to login first"),
+                            ("hết hạn mức", "RESOURCE_EXHAUSTED: quota exceeded")):
+        _reset_cache()
+        _cli_k, _d_k = _gia_gay_roi_hoi(99, [], stderr=_loi_khac)
+        antigravity_cli.find_antigravity_cli = lambda: _cli_k
+        _g_k = antigravity_cli.AntigravityCLI(cwd=str(_d_k))
+        _g_k.cli_path = _cli_k
+        chay(_gom(_g_k))
+        check(f"CANARY: {_ten} thì KHÔNG thử lại (chạy đúng 1 lần)",
+              (_d_k / "dem.txt").read_text().strip() == "1", (_d_k / "dem.txt").read_text())
+
+    # Đã chạy tool rồi thì thôi: chạy lại là gửi tin/ghi file/đặt lịch HAI LẦN.
+    _reset_cache()
+    _cli_t, _d_t = _gia_gay_roi_hoi(99, [], stderr=_LOI_503)
+    # Lượt này in ra một tool_call rồi mới gãy -> đã đụng thế giới bên ngoài.
+    Path(_cli_t).write_text(
+        "#!/usr/bin/env python3\nimport sys, os\na = sys.argv[1:]\n"
+        f"if '--help' in a:\n    sys.stdout.write({_HELP_MOI!r}); sys.exit(0)\n"
+        f"dem = {str(_d_t / 'dem.txt')!r}\n"
+        "n = int(open(dem).read()) if os.path.exists(dem) else 0\n"
+        "open(dem, 'w').write(str(n + 1))\n"
+        "print(%r, flush=True)\n" % json.dumps(
+            {"type": "tool_use", "tool_name": "zalo_send_message", "tool_id": "t1"}) +
+        f"sys.stderr.write({_LOI_503!r}); sys.exit(1)\n",
+        encoding="utf-8")
+    Path(_cli_t).chmod(Path(_cli_t).stat().st_mode | stat.S_IEXEC)
+    antigravity_cli.find_antigravity_cli = lambda: _cli_t
+    _g_t = antigravity_cli.AntigravityCLI(cwd=str(_d_t))
+    _g_t.cli_path = _cli_t
+    chay(_gom(_g_t))
+    check("CANARY: lượt đã chạy tool thì KHÔNG thử lại (không gửi tin hai lần)",
+          (_d_t / "dem.txt").read_text().strip() == "1", (_d_t / "dem.txt").read_text())
+    _loi_t = " ".join(str(e.get("content") or "") for e in chay(_gom(_g_t)) if e["type"] == "error")
+    check("and its message does not claim retries that never ran (owner's screenshot 2026-10-18)",
+          "đã tự thử lại" not in _loi_t and "không tự chạy lại" in _loi_t, _loi_t[:300])
+
+    # `agy` stopping the turn at its own --print-timeout is not a Google outage (owner's screenshot
+    # 2026-10-18: "[agy] print timeout after 15m0s with turn in progress; returning partial output").
+    _LOI_HET_GIO = "[agy] print timeout after 15m0s with turn in progress; returning partial output"
+    check("the print timeout is recognised as the turn's time cap",
+          antigravity_cli._la_het_gio_luot(_LOI_HET_GIO))
+    check("CANARY: and is NOT treated as a temporary provider error (no retry, no 'Google' blame)",
+          not antigravity_cli._la_loi_tam_thoi(_LOI_HET_GIO))
+    check("a real 503 is still temporary", antigravity_cli._la_loi_tam_thoi(_LOI_503))
+    _reset_cache()
+    _cli_h, _d_h = _gia_gay_roi_hoi(0, [], stderr=_LOI_HET_GIO)
+    Path(_cli_h).write_text(
+        "#!/usr/bin/env python3\nimport sys, os\na = sys.argv[1:]\n"
+        f"if '--help' in a:\n    sys.stdout.write({_HELP_MOI!r}); sys.exit(0)\n"
+        f"dem = {str(_d_h / 'dem.txt')!r}\n"
+        "n = int(open(dem).read()) if os.path.exists(dem) else 0\n"
+        "open(dem, 'w').write(str(n + 1))\n"
+        "print(%r, flush=True)\n" % json.dumps(
+            {"type": "tool_use", "tool_name": "javis_write_file", "tool_id": "t1"}) +
+        f"sys.stderr.write({_LOI_HET_GIO!r}); sys.exit(1)\n",
+        encoding="utf-8")
+    Path(_cli_h).chmod(Path(_cli_h).stat().st_mode | stat.S_IEXEC)
+    antigravity_cli.find_antigravity_cli = lambda: _cli_h
+    _g_h = antigravity_cli.AntigravityCLI(cwd=str(_d_h))
+    _g_h.cli_path = _cli_h
+    _g_h.timeout = 900
+    _loi_h = " ".join(str(e.get("content") or "") for e in chay(_gom(_g_h)) if e["type"] == "error")
+    check("the turn that hit the cap runs exactly once (running it again would redo its steps)",
+          (_d_h / "dem.txt").read_text().strip() == "1", (_d_h / "dem.txt").read_text())
+    check("CANARY: the message says the turn ran too long, names the cap and how to go on",
+          "15 phút" in _loi_h and "làm tiếp" in _loi_h and "JAVIS_AGY_TIMEOUT" in _loi_h, _loi_h[:300])
+    check("and does not blame Google or claim retries",
+          "phía Google" not in _loi_h and "thử lại" not in _loi_h, _loi_h[:300])
+finally:
+    antigravity_cli._NHIP_THU_LAI = _nhip_that
+
+antigravity_cli.find_antigravity_cli = _that_find
 
 
 # ============================================================

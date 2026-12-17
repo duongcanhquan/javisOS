@@ -5,9 +5,13 @@ Chạy:
 """
 from _paths import ROOT, SERVER  # noqa: E402,F401  - nạp server/ vào sys.path (xem tests/python/_paths.py)
 from pathlib import Path
+import re
 
 
-CONSOLE = (ROOT / "dashboard" / "console.js").read_text(encoding="utf-8")
+# 2026-12-13: the Settings, Mascot, Usage and Updates pages moved from console.js to console-settings.js (lazy group
+# "settings"); what this test pins about them is read from both files together.
+CONSOLE = (ROOT / "dashboard" / "console.js").read_text(encoding="utf-8") + "\n" + (
+    ROOT / "dashboard" / "console-settings.js").read_text(encoding="utf-8")
 CONSOLE_CSS = (ROOT / "dashboard" / "console.css").read_text(encoding="utf-8")
 STYLE = (ROOT / "dashboard" / "style.css").read_text(encoding="utf-8")
 MOBILE = (ROOT / "dashboard" / "mobile-chat.js").read_text(encoding="utf-8")
@@ -53,11 +57,17 @@ check("deep-link file vẫn được ưu tiên sau khi vào Javis",
 # nút "Kiểm tra lại" cần thêm hàm nạp lại danh sách.
 check("Cập nhật sở hữu khung kiểm tra phiên bản", 'id="updVerUpdate"' in CONSOLE and "wireUpdateManager(el" in CONSOLE)
 check("Nhật ký không còn chỉ người dùng sang Tổng quan", "Cập nhật ở mục <b>Tổng quan</b>" not in CONSOLE)
-check("Cài đặt có khung đọc giới hạn chiều rộng", ".settings-page { width: min(100%, 1180px)" in CONSOLE_CSS)
-check("Cài đặt chia nhóm gập mở", CONSOLE.count('class="settings-group"') >= 4)
+check("Cài đặt có khung đọc giới hạn chiều rộng", ".settings-page { width: min(100%, 960px)" in CONSOLE_CSS)
+check("Cài đặt chung có nhóm gập mở", CONSOLE.count('class="settings-group"') >= 3)
 check("Trạng thái hệ thống đã vào Cài đặt", 'class="settings-status-grid"' in CONSOLE)
-check("Cài đặt có lối tắt thay vì nhân đôi form", all(f'data-settings-go="{x}"' in CONSOLE for x in ("models", "channels", "account", "logs")))
-check("quick settings dùng lưới hai cột và mobile một cột", ".settings-page .quick-set-body" in STYLE and "@media (max-width: 700px)" in STYLE)
+check("Cài đặt có lối tắt Models và Kênh", all(f'data-settings-go="{x}"' in CONSOLE for x in ("models", "channels")))
+# 0.58.8: khối này xếp MỘT CỘT. Lưới hai cột cũ làm ô ngắn bị ô dài kéo giãn theo (thẻ giọng
+# nói ~1200px cạnh thẻ ảnh đại diện ~150px) nên để lại mảng trống gần một màn hình.
+check("quick settings xếp một cột, không còn lưới hai cột",
+      ".settings-page .quick-set-body" in STYLE
+      and re.search(r"\.settings-page \.quick-set-body \{[^}]*grid-template-columns", STYLE) is None)
+check("hàng nhãn + ô chọn xoay thành cột ở màn hẹp",
+      re.search(r"@media \(max-width: 700px\) \{\s*\.qs-field \{[^}]*flex-direction: column", STYLE) is not None)
 check("mobile không kéo nút cài đặt cũ vào drawer", 'moveEl(document.getElementById("settingsBtn")' not in MOBILE)
 
 if fails:

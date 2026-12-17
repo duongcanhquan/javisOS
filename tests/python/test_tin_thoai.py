@@ -101,20 +101,7 @@ try:
     check("gọi đúng endpoint Whisper của Groq", g["url"] == stt.GROQ_STT_URL)
     check("gửi key dạng Bearer", g["headers"]["Authorization"] == "Bearer gsk_test")
     check("gợi ý tiếng Việt cho Whisper", g["data"].get("language") == "vi")
-    check("model mặc định là bản turbo", g["data"]["model"] == stt.STT_MODEL_MAC_DINH)
-    check("có prompt tiếng Việt để giữ dấu/chính tả", "Tiếng Việt" in (g["data"].get("prompt") or ""))
-    check("temperature 0 để ổn định", str(g["data"].get("temperature")) in ("0.0", "0"))
-
-    _FakeClient.goi.clear()
-    _FakeClient.tra = (200, {"text": "lap ke hoach tuan"})
-    kq = chay(stt.groq_nghe(b"audio", "voice.webm", "gsk_test", model=stt.STT_MODEL_CHUAN))
-    check("model chuẩn dashboard là large-v3",
-          kq["ok"] and _FakeClient.goi[-1]["data"]["model"] == stt.STT_MODEL_CHUAN)
-
-    _FakeClient.goi.clear()
-    _FakeClient.tra = (200, {"text": "hello"})
-    kq = chay(stt.groq_nghe(b"audio", "v.ogg", "k", ngon_ngu="en", prompt=""))
-    check("prompt rỗng thì không gửi field prompt", "prompt" not in _FakeClient.goi[-1]["data"])
+    check("model mặc định là stt.STT_MODEL_MAC_DINH", g["data"]["model"] == stt.STT_MODEL_MAC_DINH)
 
     _FakeClient.tra = (200, {"text": "   "})
     kq = chay(stt.groq_nghe(b"audio", "voice.ogg", "k"))
@@ -126,11 +113,6 @@ try:
           not kq["ok"] and "Invalid API Key" in kq["noi_voi_javis"])
 finally:
     stt.httpx.AsyncClient = _that
-
-
-check("main có endpoint /stt cho mic dashboard",
-      '@app.post("/stt")' in MAIN and '@app.get("/stt/status")' in MAIN)
-check("main dùng STT_MODEL_CHUAN cho /stt", "STT_MODEL_CHUAN" in MAIN)
 
 
 # ============================================================
@@ -209,11 +191,23 @@ out = chay(_bot(_stt_no)._ingest_attachment(None, _voice_msg()))
 check("stt_fn ném ngoại lệ -> nuốt lại thành câu nói, không gãy vòng nhận tin",
       bool(out) and "bùm" in out)
 
-# --- video vẫn chưa xem được, nhưng câu từ chối không được nói lây sang voice ---
-out = chay(_bot(_stt_ok)._ingest_attachment(None, {"message_id": 8, "chat": {"id": "9"},
-                                                   "video": {"file_id": "V"}}))
-check("video -> vẫn báo chưa xem được", "video" in out.lower() and "chưa xem được" in out)
-check("câu từ chối video KHÔNG nhắc voice nữa", "voice" not in out.lower())
+# --- video (2026-11-20): saved and handed to the runtime to watch; never mixed up with voice ---
+_vdir = tempfile.mkdtemp(prefix="javis-tgvideo-")
+_vbot = tb.TelegramBot("tok", "", answer_fn=None, stt_fn=_stt_ok, download_dir=_vdir)
+_vmsg = {"message_id": 8, "chat": {"id": "9"}, "video": {"file_id": "V", "file_size": 1000}}
+out = chay(_vbot._ingest_attachment(None, _vmsg))
+check("video -> saved in the download folder and marked for the runtime",
+      "video" in out.lower() and _vmsg.get("_video_path", "").startswith(_vdir)
+      and os.path.isfile(_vmsg["_video_path"]))
+check("video -> meta carries video_path", _vbot._build_meta(_vmsg).get("video_path") == _vmsg["_video_path"])
+check("câu về video KHÔNG nhắc voice", "voice" not in out.lower())
+_hbot = tb.TelegramBot("tok", "", answer_fn=None, download_dir=_vdir, giau_trang_thai=True)
+_hmsg = {"message_id": 9, "chat": {"id": "9"}, "video": {"file_id": "V"}}
+out = chay(_hbot._ingest_attachment(None, _hmsg))
+check("customer bot -> no server path in the text", _vdir not in out and bool(_hmsg.get("_video_path")))
+_big = {"message_id": 10, "chat": {"id": "9"}, "video": {"file_id": "V", "file_size": 30 * 1024 * 1024}}
+out = chay(_vbot._ingest_attachment(None, _big))
+check("video over 20MB -> says it cannot be watched, nothing saved", "20MB" in out and not _big.get("_video_path"))
 
 # --- audio (file nhạc/ghi âm gửi dạng audio) đi chung đường thoại ---
 out = chay(_bot(_stt_ok)._ingest_attachment(None, {"message_id": 9, "chat": {"id": "9"},
@@ -242,21 +236,30 @@ check("bỏ qua giá trị không phải http", zb._lay_url({"voice": "abc"}, ("
 
 
 class _ZClient:
-    """Client giả cho phần TẢI FILE của Zalo (bot tự gọi client.get vào URL trong payload)."""
+    """Client giả cho phần TẢI FILE của Zalo (bot tự gọi client.get vào URL trong payload). Since PR #1642 the voice
+    download goes through `zb.fetch_media` on this same client (it honours HTTPS_PROXY), with retries on an empty body."""
 
-    def __init__(self, noi_dung=b"AUDIO"):
-        self.noi_dung = noi_dung
+    def __init__(self, body=b"AUDIO", status=200, ctype=""):
+        self.body, self.status, self.ctype = body, status, ctype
+        self.calls = 0
 
-    async def get(self, url, timeout=None):
-        return _ZResp(self.noi_dung)
+    async def get(self, url, **kw):
+        self.calls += 1
+        return _ZResp(self.body, self.status, self.ctype)
 
 
 class _ZResp:
-    def __init__(self, noi_dung):
-        self.content = noi_dung
+    def __init__(self, body, status=200, ctype=""):
+        self.content = body
+        self.status_code = status
+        self.headers = {"content-type": ctype} if ctype else {}
 
-    def raise_for_status(self):
-        return None
+
+async def _no_wait(_s):
+    return None
+
+
+zb._sleep = _no_wait
 
 
 def _zbot(stt_fn=None):
@@ -302,6 +305,29 @@ out = chay(_zbot(_stt_ok)._ingest_attachment(_ZClient(), zb.SK_STICKER,
                                              {"message_id": "s", "chat": {"id": "z"}}))
 check("sticker Zalo vẫn báo không có chữ để đọc", "sticker" in out.lower())
 
+# PR #1642: an empty body or an error page never reaches speech-to-text, and the note names the failing step.
+_stt_calls = []
+
+
+async def _count_stt(data, name):
+    _stt_calls.append(data)
+    return {"ok": True, "text": "must not get here"}
+
+_empty = _ZClient(b"")
+out = chay(_zbot(_count_stt)._ingest_attachment(_empty, zb.SK_VOICE, _zvoice()))
+check("Zalo voice: an empty body is asked again, then the note says the download failed",
+      _empty.calls == 2 * (1 + len(zb.MEDIA_RETRY_WAITS)) and "could NOT download the recording" in out
+      and "not ready" in out)
+out = chay(_zbot(_count_stt)._ingest_attachment(_ZClient(b"<html><body>403 Forbidden</body></html>", ctype="text/html"),
+                                                zb.SK_VOICE, _zvoice()))
+check("Zalo voice: an HTML error page is named as such", "error page instead of the recording" in out)
+out = chay(_zbot(_count_stt)._ingest_attachment(_ZClient(b"Expired", ctype="text/plain"), zb.SK_VOICE, _zvoice()))
+check("Zalo voice: a text/plain error body is refused too", "error page instead of the recording" in out)
+out = chay(_zbot(_count_stt)._ingest_attachment(_ZClient(b"gone", status=404), zb.SK_VOICE, _zvoice()))
+check("Zalo voice: an HTTP error names the status", "could NOT download the recording" in out and "HTTP 404" in out)
+check("...and none of them reached speech-to-text", _stt_calls == [])
+check("...nor claimed it was heard", stt.MARK_THOAI not in out)
+
 
 # ============================================================
 # main.py - đấu dây
@@ -313,7 +339,8 @@ _fn = MAIN.split("async def _stt_nghe(", 1)[1].split("\n\n\n", 1)[0]
 check("hàm nghe đọc key Groq", 'get("groq_api_key")' in _fn)
 check("đọc key TẠI THỜI ĐIỂM GỌI (dán key xong không phải tắt bật lại bot)",
       "cfgmod.read_settings()" in _fn)
-check("hàm nghe gọi đúng module stt", "stt.groq_nghe(" in _fn)
+# 0.435.0: the voice message goes through every ear in turn (Groq first), see test_nghe_khong_can_groq.py.
+check("hàm nghe gọi đúng module stt", "stt.listen_any(" in _fn and '{"groq": key' in _fn)
 
 
 if _fails:

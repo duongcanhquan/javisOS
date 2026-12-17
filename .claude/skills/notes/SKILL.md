@@ -2,7 +2,7 @@
 name: Notes
 description: Lưu tin nhắn hiện tại nguyên văn vào sources/ (kèm ảnh), tự chưng cất lên wiki nếu note đáng.
 description_en: "Save the current message verbatim into sources/ (images included), then distil it up to the wiki if it earns a place."
-group: "AI & Hệ thống"
+group: AI
 ---
 
 # NOTES - lưu nhanh 1 note vào Second Brain (giữ nguyên văn), wiki nếu đáng
@@ -51,14 +51,7 @@ nếu đáng. Khác `ingest-source` (dành cho source đã nằm sẵn trong `so
    `[[tên-source]]`; có lên wiki không, nếu có thì trang nào. Có ảnh thì nhúng lại `![...](...)`
    cho người dùng xem.
 
-## An toàn
+## Phạm vi
 
-Ghi `sources/` + `wiki/` là mức `safe`, chạy được vì người dùng chủ động gõ lệnh. KHÔNG tạo
-đơn, KHÔNG tiêu tiền, KHÔNG đăng bài, KHÔNG gửi tin. Chỉ ghi file trong vault.
-
-## Liên kết
-
-- `ingest-source` - source đã nằm trong `sources/` và cần chưng cất đầy đủ.
-- `query-wiki` - tra wiki trước khi tạo trang trùng.
-- `lint-wiki` - health-check sau khi note/ingest nhiều trang.
-- Memory (`memory/facts/`): chỉ khi user nói "ghi nhớ" về preference/business bền - không nhét note vặt vào facts.
+Ghi `sources/` + `wiki/` là mức `safe`, chạy được vì người dùng chủ động gõ lệnh. Skill này chỉ
+ghi file trong vault; nó không cần gọi tool nào ra ngoài.

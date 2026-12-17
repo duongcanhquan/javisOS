@@ -43,7 +43,10 @@ import uuid
 from pathlib import Path
 from typing import AsyncIterator, Optional
 
-from claude_cli import _home_dir, _no_window, tim_binary
+import child_env
+import localefmt
+import own_writes
+from claude_cli import _ACTIVE_PROCS, _PROC_LOCK, _home_dir, _kill_tree, _no_window, tim_binary
 
 # Model mặc định khi người dùng chưa chọn gì. KHÔNG phải bảng model: chỉ là hạt giống để lượt
 # đầu chạy được nếu `agy models` chưa kịp trả lời. Danh sách thật luôn lấy từ CLI.
@@ -85,6 +88,7 @@ def find_antigravity_cli() -> Optional[str]:
         Path("/usr/local/bin/agy"),
         Path("/opt/homebrew/bin/agy"),
         Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "antigravity" / "agy.exe",
+        Path(os.environ.get("LOCALAPPDATA", "")) / "agy" / "bin" / "agy.exe",   # official Windows installer
         Path(os.environ.get("APPDATA", "")) / "npm" / "agy.cmd",
     ]
     for p in ung_vien:
@@ -153,26 +157,12 @@ def co_co(*ten_co: str) -> bool:
 # cả, và độ sâu suy nghĩ rơi về câu nhắc trong prompt. Đó là chủ ý - thà mất một tuỳ chọn còn
 # hơn đoán một giá trị rồi làm hỏng lượt chat của người dùng. Khi CLI khai rõ ra thì phần này
 # tự chạy, khỏi sửa code.
-#
-# Antigravity: slug model đã nhúng effort (`gemini-3.8-flash-medium`). Gửi thêm `--effort low`
-# → CLI thoát: "conflicts with --effort=low". Chỉ truyền cờ khi model CHƯA có hậu tố.
 _CO_EFFORT = ("--effort", "--reasoning-effort")
-_AGY_EFFORT_SUFFIX = re.compile(r"-(?:low|medium|high)$", re.IGNORECASE)
 
 
-def model_da_co_effort(model: Optional[str]) -> bool:
-    """True nếu slug Antigravity đã mang effort (…-flash-low|medium|high)."""
-    return bool(_AGY_EFFORT_SUFFIX.search(str(model or "").strip()))
-
-
-def co_effort(muc: Optional[str], model: Optional[str] = None) -> list:
-    """['--effort', '<muc>'] nếu bản CLI này khai đủ cả hai, không thì [] (không truyền gì).
-
-    `model`: nếu slug đã có hậu tố effort thì luôn [] — tránh xung đột với `--model`.
-    """
+def co_effort(muc: Optional[str]) -> list:
+    """['--effort', '<muc>'] nếu bản CLI này khai đủ cả hai, không thì [] (không truyền gì)."""
     if not muc:
-        return []
-    if model_da_co_effort(model):
         return []
     txt = _help_text()
     if not txt or not re.search(r"\b" + re.escape(str(muc)) + r"\b", txt):
@@ -181,6 +171,192 @@ def co_effort(muc: Optional[str], model: Optional[str] = None) -> list:
         if co in txt:
             return [co, str(muc)]
     return []
+
+
+# ---- Model TỰ MANG mức nghĩ trong tên: truyền thêm `--effort` là XUNG ĐỘT ----
+#
+# `agy models` trả về tên model đã gắn sẵn mức nghĩ ở đuôi: `gemini-3.8-flash-medium`,
+# `gemini-3.6-flash-high`... Với những model đó, CHỌN MODEL CHÍNH LÀ CHỌN MỨC NGHĨ, nên `agy`
+# từ chối chạy khi còn kèm cờ (chủ repo báo 2026-09-08, ảnh chụp màn hình):
+#
+#     invalid model selection (--model "gemini-3.8-flash-medium" --effort "high"):
+#     --model gemini-3.8-flash-medium conflicts with --effort=high
+#
+# `co_effort` KHÔNG bắt được ca này, và đó là chỗ đáng ghi lại: nó hỏi `--help` xem cờ có tồn
+# tại không, mà cờ tồn tại thật, giá trị "high" cũng được khai thật. Cái sai nằm ở chỗ GHÉP cờ
+# đúng với một model đã khoá - một điều kiện chỉ đọc được từ TÊN MODEL. Và nó hỏng nặng chứ
+# không nhẹ: CLI chết ngay lúc đọc cờ, chưa gọi tới model, nên MỌI lượt chat trên model đó đều
+# mất trắng cho tới khi người dùng tự đổi model hoặc hạ độ sâu suy nghĩ.
+_DUOI_KHOA_EFFORT = ("low", "medium", "high", "xhigh", "max", "minimal")
+_MODEL_XUNG_EFFORT: set = set()   # model bị CHÍNH CLI báo xung đột - nhớ để lượt sau khỏi thử
+
+
+def nho_model_xung_effort(model) -> None:
+    """Nhớ trong phiên: model này bị `agy` từ chối khi kèm `--effort`.
+
+    Để lượt sau đi thẳng đường không cờ thay vì tốn thêm một tiến trình hỏng nữa. Chỉ nhớ trong
+    RAM: một bản `agy` mới có thể bỏ luật xung đột, mà ghi ra đĩa thì cái nhớ sai sống dai hơn
+    cái sai nó vá.
+    """
+    ten = str(model or "").strip().lower()
+    if ten:
+        _MODEL_XUNG_EFFORT.add(ten)
+
+
+def model_khoa_effort(model) -> bool:
+    """Tên model này đã tự mang sẵn mức nghĩ -> KHÔNG được truyền `--effort` nữa.
+
+    Nói thẳng cái giá của cách nhận diện bằng đuôi tên: một model thật sự tên đuôi `-max` mà
+    vẫn nhận `--effort` sẽ bị bỏ cờ oan, và độ sâu rơi về câu nhắc trong prompt. Đó là hướng
+    sai ĐÚNG - bỏ sót một tuỳ chọn thì người dùng vẫn có câu trả lời, còn ghép sai là mất trọn
+    lượt chat kèm một câu lỗi tiếng Anh họ không sửa được gì.
+    """
+    ten = str(model or "").strip().lower()
+    if not ten:
+        return False
+    if ten in _MODEL_XUNG_EFFORT:
+        return True
+    duoi = ten.rsplit("-", 1)[-1] if "-" in ten else ""
+    return duoi in _DUOI_KHOA_EFFORT
+
+
+def _la_loi_xung_effort(loi: str) -> bool:
+    """Câu lỗi này có phải là "model đã khoá mức nghĩ mà còn kèm --effort" không.
+
+    Lưới an toàn cho những hình dạng xung đột CHƯA ĐO ĐƯỢC (model không hỗ trợ suy nghĩ, bản
+    CLI đổi câu chữ, đuôi tên model kiểu mới). Nhận rộng có chủ đích: đoán nhầm thì cùng lắm
+    chạy lại một lượt không cờ, còn bỏ sót là người dùng mất câu trả lời.
+    """
+    l = (loi or "").lower()
+    if "effort" not in l:
+        return False
+    return any(k in l for k in ("conflict", "invalid model selection", "cannot be used with",
+                                "incompatible", "not supported", "not compatible"))
+
+
+# ---- Nhà cung cấp gãy TẠM THỜI: chờ một nhịp rồi hỏi lại, đừng giết cả lượt ----
+#
+# Chủ repo gửi ảnh (2026-09-08), nguyên văn thứ `agy` in ra rồi thoát mã 1:
+#
+#     failed to send message: send failed; already reported to the user: Eligibility check
+#     failed: failed to get load code assist response: UNAVAILABLE (code 503): The service is
+#     currently unavailable.
+#
+# 503 là phía Google đang trục trặc, KHÔNG phải cấu hình sai và cũng không phải hết hạn mức.
+# Việc đúng là chờ rồi hỏi lại - đúng cách `engine.py` đã đối xử với 429/503 của các API từ
+# lâu (xem `_RETRY_STATUS`). Đường CLI thì chưa có gì cả: gãy một cái là người dùng lãnh trọn
+# một câu tiếng Anh sáu dòng và mất lượt chat, dù chỉ cần đợi vài giây.
+_LOI_TAM_THOI = (
+    "unavailable", "temporarily", "try again", "timeout", "timed out", "deadline exceeded",
+    "connection reset", "connection refused", "eof", "bad gateway", "service unavailable",
+    "internal error", "overloaded", "too many requests",
+)
+_MA_TAM_THOI = ("code 429", "code 500", "code 502", "code 503", "code 504",
+                "429", "500 ", "502 ", "503", "504 ")
+
+
+def _la_het_gio_luot(loi: str) -> bool:
+    """`agy` stopped the turn itself because it ran past `--print-timeout` (the cap Javis sets).
+
+    Owner's screenshot 2026-10-18: a 70-step turn ended with "[agy] print timeout after 15m0s
+    with turn in progress; returning partial output". The word "timeout" made Javis call it a
+    temporary Google outage and claim two retries. It is neither: the turn was simply too long,
+    and running it again would redo every step (messages sent, files written).
+    """
+    l = (loi or "").lower()
+    return "print timeout" in l or "returning partial output" in l or (
+        "timeout" in l and "turn in progress" in l)
+
+
+# What Javis hands `agy --print-timeout` when there is no cap. Left unset, agy cuts itself off at minute 5, so
+# "no cap" still has to pass a number: 30 days is far past any real turn. Go duration syntax, like "900s".
+NO_CAP_PRINT_TIMEOUT = "720h"
+# The suggest mode does not auto-approve tools, and nobody has measured whether headless agy then stops to ask (which
+# would hang forever), so with no cap set that mode alone keeps the old 15-minute safety net.
+SUGGEST_MODE_CAP = 900.0
+
+
+def turn_cap_seconds() -> float:
+    """The time cap for one `agy` turn from JAVIS_AGY_TIMEOUT, in seconds; 0 means no cap (the default).
+
+    Owner, 2026-11-07: heavy tool work kept hitting the old 15-minute default and stopping half way. Claude Code
+    and Codex have no wall-clock cap either; the Stop button still ends a turn at any moment.
+    """
+    try:
+        return max(0.0, float(os.environ.get("JAVIS_AGY_TIMEOUT") or 0))
+    except ValueError:
+        return 0.0
+
+
+def _la_loi_tam_thoi(loi: str) -> bool:
+    """Câu lỗi này có phải kiểu CHỜ MỘT NHỊP LÀ HẾT không (nhà cung cấp gãy, không phải ta sai).
+
+    Nhận theo câu chữ vì `agy` không trả mã máy đọc được: nó gói lỗi upstream thành một chuỗi
+    tiếng Anh rồi thoát mã 1. Cố tình KHÔNG nhận những thứ chờ mãi cũng không hết (chưa đăng
+    nhập, hết hạn mức, model không tồn tại, xung đột cờ) - thử lại mấy cái đó chỉ tổ chậm gấp
+    đôi rồi vẫn hỏng.
+    """
+    l = (loi or "").lower()
+    if not l:
+        return False
+    if _la_loi_chua_dang_nhap(l) or _la_loi_xung_effort(l) or _la_het_gio_luot(l):
+        return False
+    if any(k in l for k in ("quota", "exhausted", "rate limit exceeded", "insufficient",
+                            "not found", "invalid", "permission denied", "unauthor")):
+        # "resource exhausted"/"quota" là hết phần được cấp - chờ vài giây không đổi được gì.
+        return False
+    return any(k in l for k in _LOI_TAM_THOI) or any(k in l for k in _MA_TAM_THOI)
+
+
+# Chờ bao lâu trước mỗi lần hỏi lại. Ngắn thôi: người dùng đang ngồi nhìn màn hình chat, chờ
+# quá nửa phút thì thà báo lỗi để họ tự quyết còn hơn. Hai nhịp là đủ vượt một cơn 503 chớp
+# nhoáng, mà tổng thời gian xấu nhất vẫn dưới 10 giây cộng thời gian chạy.
+_NHIP_THU_LAI = (2.0, 6.0)
+
+
+def _cau_bao_tam_thoi(loi: str, so_lan: int = len(_NHIP_THU_LAI)) -> str:
+    """Câu nói cho người dùng khi thử lại hết nhịp mà vẫn gãy. Nói rõ LỖI CỦA AI.
+
+    `so_lan` is the number of retries that really ran: a turn that already used a tool is never
+    retried, and the old text claimed "retried 2 times" for it anyway (owner's screenshot 2026-10-18).
+    """
+    vi_thu = ("Javis đã tự thử lại " + str(so_lan) + " lần, vẫn chưa được.\n\n" if so_lan
+              else "Lượt này đã làm được một phần nên Javis không tự chạy lại, tránh làm một việc hai lần.\n\n")
+    en_thu = ("Javis retried " + str(so_lan) + " times without success.\n\n" if so_lan
+              else "This turn had already done part of the work, so Javis did not run it again (that would repeat it).\n\n")
+    return localefmt.chu(
+        "Google (Antigravity) đang trục trặc tạm thời nên lượt này không gửi đi được. " + vi_thu +
+        "Chờ một lát rồi nhắn lại, hoặc đổi sang bộ não khác ở trang Models. Đây là lỗi "
+        "phía Google, không phải cấu hình của bạn.\n\n"
+        "_Nguyên văn:_ " + (loi or "")[:400],
+        "Google (Antigravity) is having a temporary problem, so this turn could not be sent. " + en_thu +
+        "Wait a moment and send again, or switch to another brain on the Models page. This is an error "
+        "on Google's side, not your configuration.\n\n"
+        "_Raw message:_ " + (loi or "")[:400])
+
+
+def _cau_bao_het_gio(loi: str, giay: float) -> str:
+    """Say what really happened when `agy` stops a turn at its time cap (see `_la_het_gio_luot`)."""
+    if giay and giay > 0:
+        phut = str(max(1, int(round(giay / 60))))
+        vi_luot, en_luot = "Lượt này chạy quá " + phut + " phút", "This turn ran over " + phut + " minutes"
+    else:
+        vi_luot, en_luot = "Lượt này chạy quá lâu", "This turn ran too long"
+    return localefmt.chu(
+        vi_luot + " nên Antigravity CLI tự dừng. Đây là trần thời gian "
+        "Javis đặt cho một lượt, không phải lỗi của Google hay cấu hình của bạn. Các bước đã chạy xong "
+        "vẫn giữ kết quả.\n\n"
+        "Nhắn \"làm tiếp\" để làm nốt phần còn lại, hoặc giao việc dài như vậy thành việc nền ở trang "
+        "Việc. Trần này đến từ biến môi trường JAVIS_AGY_TIMEOUT (tính bằng giây): xoá biến đó hoặc đặt "
+        "bằng 0 để bỏ trần.\n\n"
+        "_Nguyên văn:_ " + (loi or "")[:400],
+        en_luot + ", so Antigravity CLI stopped it. That is the time "
+        "cap Javis sets for one turn, not a Google error or your configuration. Steps that finished keep "
+        "their results.\n\n"
+        "Send \"continue\" to finish the rest, or give a job this long to the background queue on the "
+        "Work page. The cap comes from the environment variable JAVIS_AGY_TIMEOUT (in seconds): remove it "
+        "or set it to 0 for no cap.\n\n"
+        "_Raw message:_ " + (loi or "")[:400])
 
 
 def nhan_prompt_qua_stdin() -> bool:
@@ -337,54 +513,18 @@ def _do_stdin(cli: str, timeout: float = 75.0) -> str:
 
 # Dấu hiệu "prompt không tới nơi" trong thứ CLI in ra. Nhận ra thì phải đổi đường ngay chứ không
 # được đưa nguyên câu tiếng Anh cho người dùng rồi bỏ mặc - họ không sửa được gì với nó.
+#
+# Chỉ khớp những câu nói về CHÍNH prompt đầu vào. Bản trước khớp "prompt" + "required"/"missing"
+# ở bất kỳ đâu trong câu lỗi, nên một lỗi kiểu "permission prompt required" (tool cần duyệt khi
+# chạy nền) cũng bị đọc thành "CLI từ chối stdin" - và cả máy bị hạ xuống đường file ngữ cảnh,
+# đúng cảnh chủ repo gặp 2026-11-03 trên agy 1.4.12 dù bản đó nhận stdin hoàn toàn bình thường.
 def _la_loi_thieu_prompt(loi: str) -> bool:
     l = (loi or "").lower()
     return (("empty prompt" in l) or ("no prompt" in l)
-            or ("prompt" in l and ("usage:" in l or "required" in l or "missing" in l))
+            or ("prompt" in l and "usage:" in l)
+            or ("prompt is required" in l) or ("prompt required" in l and "permission" not in l)
+            or ("missing prompt" in l) or ("as its prompt" in l)
             or ("flag needs an argument" in l))
-
-
-def _la_loi_agent_cut(loi: str) -> bool:
-    """agy chết giữa lượt với câu generic 'Agent execution terminated…' (thường tạm thời).
-
-    Hay gặp vì mạch/ngữ cảnh quá lớn, MCP xung đột, hoặc model hết capacity. Javis tự thử lại
-    (mạch mới, bỏ MCP) thay vì để người dùng nhận ba bong bóng đỏ + ô trống.
-    """
-    l = (loi or "").lower()
-    return (("agent execution terminated" in l)
-            or ("execution terminated due to error" in l)
-            or ("agent terminated" in l)
-            or ("could not convert a single message before hitting truncation" in l)
-            or ("model_capacity_exhausted" in l)
-            or ("no capacity available for model" in l)
-            or ("context summarization" in l and "failed" in l))
-
-
-def _loi_user_agy(loi: str, ma_exit=None) -> str:
-    """Đổi lỗi thô của `agy` thành câu tiếng Việt có việc phải làm."""
-    raw = (loi or "").strip()
-    l = raw.lower()
-    if _la_loi_chua_dang_nhap(raw):
-        return ("Antigravity CLI chưa đăng nhập. Mở terminal trên máy chạy Javis, gõ `agy` "
-                "rồi làm theo hướng dẫn (qua SSH thì nó in ra một link để mở trên máy bạn).")
-    if "user location is not supported" in l or "failed_precondition" in l and "location" in l:
-        return ("Antigravity báo khu vực/IP không được hỗ trợ API. Nếu bạn dùng proxy/VPN, "
-                "hãy export HTTP_PROXY/HTTPS_PROXY cho tiến trình Javis rồi thử lại.")
-    if "model_capacity" in l or "no capacity available" in l or "resource_exhausted" in l:
-        return ("Model Antigravity đang hết chỗ (capacity). Đợi vài phút hoặc đổi sang model "
-                "khác (mức high / medium) ở trang Models rồi gửi lại.")
-    if "truncation" in l or "context" in l and ("overflow" in l or "too large" in l):
-        return ("Ngữ cảnh Antigravity quá lớn nên bị cắt giữa chừng. Hãy mở hội thoại mới "
-                "(hoặc gửi lại - Javis đã mở mạch mới) và rút gọn yêu cầu.")
-    if _la_loi_agent_cut(raw):
-        return ("Antigravity bị cắt giữa lượt (Agent execution terminated). Javis đã tự thử "
-                "lại với mạch mới; nếu vẫn lỗi hãy mở hội thoại mới hoặc đổi model.")
-    if not raw and ma_exit not in (None, 0):
-        return (f"Antigravity CLI thoát với mã {ma_exit} mà không nói lý do. Thử lại lần nữa "
-                f"hoặc nâng cấp CLI: `{lenh_cai()}`.")
-    if raw:
-        return raw[:1500]
-    return "Antigravity CLI lỗi không rõ."
 
 
 def duong_prompt_dai(cli: Optional[str] = None) -> str:
@@ -402,12 +542,16 @@ def duong_prompt_dai(cli: Optional[str] = None) -> str:
     ep = (os.environ.get("JAVIS_AGY_PROMPT_DAI") or "").strip().lower()
     if ep in ("file", "argv"):
         return ep
+    nho = _doc_nho_duong()
     if ep == "stdin":
-        return "stdin:rong"
+        # Ép stdin thì dùng công thức đã đo dương tính nếu có, không thì "trong" (không `-p`):
+        # đúng câu CHANGELOG 1.1.1 và đo được trên 1.4.12. "rong" (`-p ""`) thì 1.4.12 chối
+        # bằng "Error: empty prompt", nên mặc định cũ "stdin:rong" làm cửa thoát này hỏng hẳn.
+        d = str(nho.get("duong") or "")
+        return d if d.startswith("stdin:") and d != "stdin:" else "stdin:trong"
     cli = cli or find_antigravity_cli()
     if not cli:
         return "file"
-    nho = _doc_nho_duong()
     if nho.get("chu_ky") == _chu_ky_cli(cli):
         duong = str(nho.get("duong") or "")
         if duong.startswith("stdin"):
@@ -492,21 +636,105 @@ def _viet_file_ngu_canh(cwd: str, noi_dung: str) -> tuple[str, str]:
     return str(p), str(p)
 
 
+def cau_hoi_moi_nhat(prompt: str) -> str:
+    """Bóc ĐÚNG tin nhắn mới nhất của người dùng ra khỏi gói prompt Javis gửi cho `agy`.
+
+    Vì `agy` không nối lại mạch, mỗi lượt Javis gửi cả lịch sử hội thoại đã gói bằng
+    `compaction.bootstrap_prompt`: lịch sử cũ ở trên, rồi một dòng đánh dấu, rồi câu hỏi hiện
+    tại ở CUỐI. Chỗ nào cần "câu hỏi thật" (lời nhắc trên dòng lệnh khi đi đường file) phải lấy
+    phần SAU dấu đó. Bản trước lấy 1500 ký tự ĐẦU của cả gói, tức là tiêu đề khối lịch sử cộng
+    một câu hỏi CŨ, rồi dán lên dòng lệnh dưới nhãn "tin nhắn mới nhất của người dùng". Model
+    nào không đọc hết file ngữ cảnh (file dài hàng trăm nghìn ký tự, tool đọc file cắt cụt) là
+    trả lời đúng câu hỏi cũ đó - chính cảnh "chat dài thì trả lời không liên quan, mở chat mới
+    thì lại bình thường" mà người dùng báo 2026-09-18/19.
+    Không có dấu (phiên mới, chưa có lịch sử) thì cả prompt là câu hỏi.
+    """
+    raw = str(prompt or "")
+    try:
+        import compaction
+        dau = compaction.CURRENT_REQUEST_MARKER
+    except Exception:
+        dau = "[YÊU CẦU HIỆN TẠI]"
+    i = raw.rfind(dau)
+    if i < 0:
+        return raw.strip()
+    return raw[i + len(dau):].strip()
+
+
+# Câu hỏi chép lại trên dòng lệnh khi đi đường file được dài tới đâu. Trần thật là dòng lệnh
+# Windows (~30.000 đơn vị, xem `_tran_argv`) trừ đi phần lời nhắc và các cờ, nên 6.000 còn xa
+# trần; 1.500 của bản trước quá ít, dán một bài viết là mất luôn câu chốt ở cuối (chủ repo
+# 2026-09-20). Dài hơn trần thì giữ đầu + đuôi, lược đoạn giữa.
+_TRAN_NHAC_CAU_HOI = 6000
+_DAU_NHAC_CAU_HOI = 4000
+_DUOI_NHAC_CAU_HOI = 2000
+
+
+def _clip_request(request: str) -> str:
+    """Keep the head and the tail of a long request: the instruction sits in its first or its last sentence."""
+    if len(request) <= _TRAN_NHAC_CAU_HOI:
+        return request
+    return (request[:_DAU_NHAC_CAU_HOI].rstrip()
+            + "\n[... middle left out here, the full text is at the end of this message ...]\n"
+            + request[-_DUOI_NHAC_CAU_HOI:].lstrip())
+
+
+# The first message of a new agy thread carries Javis's whole context: no system prompt flag exists, so the
+# instructions go in front and the user's message comes LAST. agy cuts the END of a message that is too long and
+# leaves "<truncated N bytes>" in its place (owner report 2026-11-27: an assistant with a 52.8 KB memory file, asked
+# "can you make images?", saw its memory cut at line 234 and answered "your request was cut off, please resend
+# it"). Past this size the latest message is also copied to the TOP, so whatever agy cuts, the question survives.
+# Below it nothing changes. JAVIS_AGY_FIRST_MESSAGE_GUARD (bytes) moves the line; 0 copies it on every first message.
+FIRST_MESSAGE_GUARD_BYTES = 32000
+
+
+def _first_message_guard_bytes() -> int:
+    try:
+        return max(0, int(os.environ.get("JAVIS_AGY_FIRST_MESSAGE_GUARD") or FIRST_MESSAGE_GUARD_BYTES))
+    except ValueError:
+        return FIRST_MESSAGE_GUARD_BYTES
+
+
+def first_message(instructions: Optional[str], prompt: str) -> str:
+    """The text that opens a new thread: instructions, then the prompt, with the latest message copied on top
+    when the whole is long enough for agy to cut its end (see FIRST_MESSAGE_GUARD_BYTES)."""
+    instr = (instructions or "").strip()
+    text = (instr + "\n\n" + prompt) if instr else prompt
+    if len(text.encode("utf-8", errors="replace")) <= _first_message_guard_bytes():
+        return text
+    request = cau_hoi_moi_nhat(prompt)
+    if not request:
+        return text
+    return ("[LATEST USER MESSAGE, copied to the top because this message is long and its end may be cut off. "
+            "The same message is at the very end. Read the instructions below, then answer it once. If you see a "
+            "'<truncated' marker further down, part of the context is missing: still answer this message as well "
+            "as you can, never ask the user to send it again.]\n"
+            f"{_clip_request(request)}\n[END OF COPY]\n\n" + text)
+
+
 def _loi_nhac_file(duong_dan: str, cau_hoi: str) -> str:
     """Prompt NGẮN thay cho cả gói: bảo model tự mở file ngữ cảnh ra đọc.
 
-    Câu hỏi + đuôi lịch sử vẫn được nhắc lại ở đây (cắt từ CUỐI) chứ không chỉ nằm trong file.
-    Lưới an toàn: bản CLI nào bướng không chịu đọc file thì vẫn thấy đoạn chat vừa nói, không
-    trả lời lệch như khi chỉ còn câu vừa gõ.
+    Câu hỏi thật vẫn được nhắc lại ở đây (cắt ngắn) chứ không chỉ nằm trong file. Đó là lưới an
+    toàn: bản CLI nào bướng không chịu đọc file thì ít ra vẫn trả lời đúng câu người dùng hỏi,
+    chỉ thiếu luật riêng của Javis, chứ không trả lời trống trơn. Phải là câu hỏi MỚI NHẤT
+    (xem `cau_hoi_moi_nhat`), không phải đoạn đầu của gói lịch sử.
     """
-    hoi = (cau_hoi or "").strip()
-    if len(hoi) > 8000:
-        hoi = "[...đầu đã lược...]\n" + hoi[-8000:]
+    hoi = cau_hoi_moi_nhat(cau_hoi)
+    if len(hoi) > _TRAN_NHAC_CAU_HOI:
+        # Giữ CẢ ĐẦU LẪN ĐUÔI chứ không chỉ đầu: người dùng dán một bài dài thì chỉ dẫn hay
+        # nằm ở câu mở ("viết lại đoạn sau") hoặc ở câu chốt cuối ("đoạn trên hãy tóm tắt").
+        # Cắt đầu là mất câu chốt, cắt đuôi là mất câu mở; đoạn giữa mới là phần ít quan
+        # trọng nhất và vẫn có đủ trong file ngữ cảnh.
+        hoi = (hoi[:_DAU_NHAC_CAU_HOI].rstrip()
+               + "\n[... đoạn giữa đã lược, bản đầy đủ nằm trong file ngữ cảnh ...]\n"
+               + hoi[-_DUOI_NHAC_CAU_HOI:].lstrip())
     return (
         f"BẮT BUỘC LÀM TRƯỚC: mở và đọc HẾT file `{duong_dan}`.\n"
         "File đó chứa toàn bộ chỉ dẫn hệ thống, bộ nhớ và lịch sử hội thoại của bạn. Đọc xong "
-        "thì hành xử đúng theo nó và trả lời tin nhắn mới nhất của người dùng (nằm ở cuối file). "
-        "Không nhắc tới file này trong câu trả lời, không tóm tắt nó.\n"
+        "thì hành xử đúng theo nó và trả lời tin nhắn mới nhất của người dùng (nằm ở cuối file, "
+        "và được chép lại ở cuối lời nhắc này). Các câu hỏi cũ hơn trong file ĐÃ được trả lời "
+        "rồi, không trả lời lại. Không nhắc tới file này trong câu trả lời, không tóm tắt nó.\n"
         "Nếu KHÔNG mở được file (không có quyền, không tìm thấy), đừng im lặng và cũng đừng đoán: "
         "trả lời câu hỏi dưới đây rồi nói thẳng ở cuối là bạn không đọc được file ngữ cảnh.\n"
         "(Phải đi qua file vì hệ điều hành chặn độ dài dòng lệnh, không nhét thẳng vào đây được.)\n\n"
@@ -518,6 +746,11 @@ _CANH_BAO_CHUA_DOC = (
     "\n\n_(Lưu ý của Javis: bản `agy` trên máy này không mở file ngữ cảnh, nên lượt vừa rồi trả "
     "lời mà chưa có system prompt và bộ nhớ của Javis. Muốn chuẩn thì nâng cấp `agy` lên bản mới "
     "(nhận prompt qua stdin), hoặc đổi bộ não khác ở trang Models.)_"
+)
+_CANH_BAO_CHUA_DOC_EN = (
+    "\n\n_(Note from Javis: the `agy` version on this machine does not open the context file, so the last "
+    "answer was given without Javis's system prompt and memory. To fix this, upgrade `agy` to a newer version "
+    "(that takes the prompt over stdin), or switch to another brain on the Models page.)_"
 )
 # Bơm stdin theo mẩu bao nhiêu byte. 4096 là kích thước một trang ống dẫn: đủ nhỏ để bên đọc
 # nhận từng mẩu rời, đủ lớn để không tốn hàng chục nghìn lời gọi ghi.
@@ -562,108 +795,134 @@ def _ghi_stdin(proc, s: str) -> None:
         i = j
 
 
-# Gemini trên agy hay phát một lời gọi tool không có tên (báo "default_api" / tool không
-# tìm thấy) khi prompt bảo gọi javis_* như tool native. Chú thích này đứng sát câu hỏi.
-# Không viết chữ "undefined" vào đây: model có thể gọi lại đúng chữ đó.
-_GHI_CHU_TOOL_AGY = (
-    "# Tool trên Antigravity\n"
-    "Chỉ gọi tool có trong danh sách phiên này đưa ra "
-    "(view_file, write_to_file, replace_file_content, run_command, manage_task, "
-    "schedule, call_mcp_tool, search_web, ask_question, send_message và subagent). "
-    "Tool tên javis_* không gọi thẳng: chỉ qua call_mcp_tool khi biết đúng tên. "
-    "Không phát lời gọi tool thiếu tên.\n"
-    "Người dùng nói Remotion hoặc video React: không nghiên cứu web, không hỏi đủ 5 mục brief "
-    "nếu đã có chủ đề. Nạp skill remotion-best-practices, viết composition, "
-    "render ngay trong lượt bằng run_command với npx remotion render. "
-    "Không dùng javis_render_script_video. "
-    "Chưa chạy lệnh thì không kể task nền đang render và không bịa mã task."
-)
-
-
 _CANH_BAO_HONG_DAU = (
     "\n\n_(Lưu ý của Javis: bản `agy` trên máy này làm hỏng dấu tiếng Việt khi nhận prompt dài "
     "(chữ biến thành `�`), và đổi đường gửi cũng không cứu được. Lỗi nằm trong chính CLI, "
     "Javis không vá được - nâng cấp `agy` lên bản mới, hoặc đổi bộ não khác ở trang Models.)_"
 )
+_CANH_BAO_HONG_DAU_EN = (
+    "\n\n_(Note from Javis: the `agy` version on this machine breaks Vietnamese diacritics in long prompts "
+    "(letters turn into `�`), and switching the delivery route did not help. The bug is in the CLI itself, "
+    "Javis cannot patch it - upgrade `agy`, or switch to another brain on the Models page.)_"
+)
 _CANH_BAO_DOC_HONG = (
     "\n\n_(Lưu ý của Javis: `agy` có thử mở file ngữ cảnh nhưng KHÔNG đọc được (thường là do mức "
     "quyền hoặc sandbox chặn), nên lượt vừa rồi trả lời mà chưa có system prompt và bộ nhớ của "
-    "Javis. Nâng cấp `agy` lên bản nhận prompt qua stdin là hết hẳn đường vòng này.)_"
+    "Javis. `agy` từ bản 1.1.1 nhận prompt qua stdin và Javis tự đo lại đường đó mỗi ngày; muốn "
+    "ép ngay thì đặt biến môi trường JAVIS_AGY_PROMPT_DAI=stdin.)_"
 )
+_CANH_BAO_DOC_HONG_EN = (
+    "\n\n_(Note from Javis: `agy` tried to open the context file but could NOT read it (usually blocked by "
+    "the permission level or sandbox), so the last answer was given without Javis's system prompt and "
+    "memory. `agy` 1.1.1 and later takes the prompt over stdin, and Javis re-measures that route daily; "
+    "to force it now, set the environment variable JAVIS_AGY_PROMPT_DAI=stdin.)_"
+)
+
+
+_TU_LOI_DOC = ("error", "fail", "denied", "not found", "no such", "permission",
+               "cannot", "can't", "unable")
+
+
+def _su_kien_doc_file(ev: dict, ten_ngan: str) -> str:
+    """Một sự kiện của `agy` nói gì về chuyện đọc file ngữ cảnh: "doc_duoc", "da_thu" hay "".
+
+    Phải nhận HAI hình dạng stream. Bản đầu chỉ biết `{"type": "tool_result", ...}`, còn `agy`
+    1.x (đo 2026-11-04 trên 1.4.12) phát mọi thứ dưới dạng
+    `{"event": "step_update", "step_update": {"step_type": "tool", "state": "DONE",
+    "tool_info": {"name": "read_file", "parameters": {"Path": ...}, "output": "1 lines, 34 bytes"}}}`.
+    Không có chữ `tool_result` nào, nên MỌI sự kiện nhắc tên file bị tính là "đã thử mà hỏng" và
+    mọi lượt đi đường file bị dán câu "KHÔNG đọc được" - trong khi model đọc trọn file. Người
+    dùng thấy cảnh báo, tin rằng Javis quên luật, mà thật ra không quên gì.
+    """
+    if not ten_ngan or ten_ngan not in str(ev):
+        return ""
+    su = ev.get("step_update") if isinstance(ev.get("step_update"), dict) else None
+    if su is not None:
+        if str(su.get("step_type") or "").lower() != "tool":
+            return "da_thu"       # câu trả lời nhắc tên file: chưa chứng minh được gì
+        ti = su.get("tool_info") if isinstance(su.get("tool_info"), dict) else {}
+        if ten_ngan not in str(ti.get("parameters") or ""):
+            return "da_thu"
+        trang_thai = str(su.get("state") or "").upper()
+        if trang_thai != "DONE":
+            return "da_thu"       # ACTIVE (đang chạy) hoặc ERROR/CANCELED
+        tt = (str(ti.get("output") or "") + " " + str(su.get("error") or ti.get("error") or ""))
+        if any(k in tt[:300].lower() for k in _TU_LOI_DOC):
+            return "da_thu"
+        return "doc_duoc"
+    t = str(ev.get("type") or ev.get("event") or "").lower()
+    if t in ("tool_result", "tool_output"):
+        tt = (str(ev.get("status") or "") + " "
+              + str(ev.get("output") or ev.get("content") or "")[:300]).lower()
+        return "da_thu" if any(k in tt for k in _TU_LOI_DOC) else "doc_duoc"
+    return "da_thu"
 
 
 # ---------------------------------------------------------------------------
 # Mức quyền
 # ---------------------------------------------------------------------------
-def co_quyen_cho_mode(mode: Optional[str], headless: bool = False) -> list[str]:
+BOT_TEMP_DIR = ".tmp"
+_TEMP_VARS = ("TMPDIR", "TMP", "TEMP")
+
+
+def bot_temp_env(env, cwd) -> dict:
+    """`env` with the temp folder moved inside a bot or account turn's own empty folder (`cwd/.tmp`).
+
+    Measured on agy 1.5.32 (D9, 2026-12-16, five rounds on the owner's machine, on the path a bot turn takes): in an
+    `agy acp` session without --dangerously-skip-permissions, agy reads and writes inside its working folder without
+    asking and asks before any read or write elsewhere (HOME, the state folder, the folder next to its own) and before
+    every shell command. The one other place it reads and writes without asking is the system temp folder, and that
+    place follows TMPDIR: with TMPDIR on a private folder, a read or write in /tmp asks too. So a turn whose every
+    permission request is refused (agy_acp.BOT_POLICY) reaches nothing outside its emptied folder, and the tripwire
+    is a second net instead of the only one. TMP and TEMP are the names Windows reads.
+    """
+    out = dict(env or {})
+    tmp = Path(str(cwd)) / BOT_TEMP_DIR
+    try:
+        tmp.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        print(f"[antigravity bot] {tmp}: {type(e).__name__}: {e}", file=sys.stderr)
+    for k in _TEMP_VARS:
+        out[k] = str(tmp)
+    return out
+
+
+def co_quyen_cho_mode(mode: Optional[str]) -> list[str]:
     """Ba mức quyền của Javis -> cờ của `agy`. Giá trị lạ về nấc CHẶT NHẤT (fail-closed).
 
     Chỉ có `--dangerously-skip-permissions` (tự duyệt mọi tool) và `--sandbox` (siết terminal)
     là thấy trong tài liệu. KHÔNG có nấc "chỉ đọc" tương đương `--approval-mode plan` của Gemini
-    CLI, nên `suggest` khi CÓ TTY được siết bằng SANDBOX. Mọi lượt Javis thì là print mode
-    (`agy -p`): không có người bấm duyệt.
-
-    Từ agy 1.1.3, `--sandbox` trong print mode làm jetski TỪ CHỐI `command` / `read_file`
-    kể cả khi đã `--dangerously-skip-permissions` - triệu chứng: "no output produced",
-    `npx remotion` không chạy. Headless vì thế KHÔNG kèm sandbox; tự duyệt tool; rào tiền /
-    đơn / đăng bài vẫn ở MCP Hub + prompt.
+    CLI, nên `suggest` ở đây được siết bằng SANDBOX cộng với lời dặn trong system prompt, chứ
+    không phải một cái chốt cứng của CLI. Khác biệt này phải nói thật ở tài liệu, đừng để người
+    dùng tưởng mức Chỉ đọc do CLI chặn như bên Gemini.
     """
     m = str(mode or "").strip().lower()
     co: list[str] = []
-    skip = co_co("--dangerously-skip-permissions")
-    sand = co_co("--sandbox")
-    if m == "full":
-        if skip:
+    if m in ("full", "auto"):
+        # auto = được ghi file nháp trong brain. Headless mà dừng lại hỏi duyệt là treo tới hết
+        # giờ, nên vẫn phải tự duyệt; rào tiền/đơn/đăng bài nằm ở MCP Hub chứ không ở đây.
+        #
+        # auto KHÔNG còn kèm `--sandbox` (đo 2026-09-19 trên agy 1.2.7, task t_305e712a90f4):
+        # `agy --sandbox --dangerously-skip-permissions -p "ls"` in "root agent idle; waiting up
+        # to 5s for 1 background task(s)" rồi "terminating 1 background task(s) on exit" mà KHÔNG
+        # có kết quả nào. Hai cờ đi cùng nhau khiến tool shell của agy chạy như một việc nền, và
+        # chế độ in một lượt (-p) tự huỷ nó sau 5 giây trước khi tool kịp trả lời. Bỏ `--sandbox`
+        # là chạy đúng (đo 4 lần mỗi bên). Mọi việc Kanban/Loop/Workflow ở mức auto cần shell
+        # hay ghi file thật đều chết câm vì tổ hợp này, còn model vẫn trả lời trôi chảy nên log
+        # không có lấy một dòng lỗi. Rào hành động ra ngoài vốn nằm ở MCP Hub chứ không ở
+        # `--sandbox`, nên bỏ cờ không mất lớp phòng vệ thật nào.
+        if co_co("--dangerously-skip-permissions"):
             co.append("--dangerously-skip-permissions")
         return co
-    if headless and skip:
-        co.append("--dangerously-skip-permissions")
-        return co
-    if sand:
+    # suggest + mọi giá trị lạ: bật sandbox nếu bản CLI có. suggest không tự duyệt tool nên
+    # không dính tổ hợp hỏng ở trên.
+    #
+    # Đo 2026-12-16 trên agy 1.5.32 (D9): `--help` không còn liệt kê `--sandbox` nên nhánh này không truyền gì, và có
+    # truyền thì agy vẫn nhận nhưng không đổi được điều gì đo thấy. Rào thật của suggest là agy hỏi quyền trước mọi
+    # việc ngoài thư mục làm việc (lượt bot trả lời "không", agy_acp.BOT_POLICY) cộng TMPDIR riêng (bot_temp_env).
+    if co_co("--sandbox"):
         co.append("--sandbox")
-    if m == "auto" and skip:
-        co.append("--dangerously-skip-permissions")
     return co
-
-
-# Jetski (agy -p) auto-deny tool nếu settings.json không có allow-rule, kể cả khi đã
-# --dangerously-skip-permissions. Nới đúng bộ này để Remotion / npm / MCP chạy được.
-# command(*) = mọi lệnh máy trên tài khoản chạy Javis - chủ đã yêu cầu nới để render chạy.
-_QUYEN_HEADLESS = ("read_file(*)", "command(*)", "mcp(*)")
-_QUYEN_DA_GHI = False
-
-
-def duong_settings_agy() -> Path:
-    return _home_dir() / ".gemini" / "antigravity-cli" / "settings.json"
-
-
-def dam_bao_quyen_headless() -> None:
-    """Ghi allow-rule jetski vào ~/.gemini/antigravity-cli/settings.json (gộp, không xoá rule cũ)."""
-    global _QUYEN_DA_GHI
-    if _QUYEN_DA_GHI:
-        return
-    try:
-        p = duong_settings_agy()
-        p.parent.mkdir(parents=True, exist_ok=True)
-        doc = {}
-        if p.is_file():
-            try:
-                doc = json.loads(p.read_text(encoding="utf-8")) or {}
-            except Exception:
-                doc = {}
-        if not isinstance(doc, dict):
-            doc = {}
-        perm = doc.get("permissions") if isinstance(doc.get("permissions"), dict) else {}
-        allow = [str(x) for x in (perm.get("allow") or []) if str(x).strip()]
-        for q in _QUYEN_HEADLESS:
-            if q not in allow:
-                allow.append(q)
-        perm["allow"] = allow
-        doc["permissions"] = perm
-        p.write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        _QUYEN_DA_GHI = True
-    except (OSError, NotImplementedError, TypeError, ValueError):
-        pass
 
 
 # ---------------------------------------------------------------------------
@@ -700,8 +959,16 @@ def _tach_model(doc) -> list[str]:
     return ra
 
 
-def list_models() -> Optional[list]:
+# cli path -> the binary signature (`_chu_ky_cli`) that refused `models --output-format json`.
+# An upgrade changes the signature, so a newer agy is asked again.
+_MODELS_JSON_REFUSED: dict = {}
+
+
+def list_models(env: Optional[dict] = None) -> Optional[list]:
     """Danh sách model hỏi thẳng CLI. None = chưa cài CLI (phía trên còn biết mà nói lý do).
+
+    `env`: variables of the plan account to ask (`plan_accounts.run_env`), merged over the server's own; None or {}
+    asks account 1 (#2193: an extra account may be offered other models than account 1).
 
     Không giữ bảng model chép tay: Google đổi tên model liên tục, và chính người dùng mới là
     người biết tài khoản mình được cấp những gì. `agy models` trả đúng thứ hiện trong trình
@@ -710,16 +977,21 @@ def list_models() -> Optional[list]:
     cli = find_antigravity_cli()
     if not cli:
         return None
+    run_env = {**child_env.for_engine(), **env} if env else None   # `agy models` only lists, no agent turn
     # Bản >= 1.1.12 có --output-format cho `models`; bản cũ thì chỉ in chữ. Thử JSON trước.
-    if co_co("--output-format"):
+    # 1.5.15 dropped the flag from `models` again ("flags provided but not defined"), so every
+    # refresh paid for a failing process first. A binary that refused it once is not asked again.
+    if co_co("--output-format") and _MODELS_JSON_REFUSED.get(cli) != _chu_ky_cli(cli):
         try:
             r = subprocess.run([cli, "models", "--output-format", "json"], capture_output=True,
                                text=True, encoding="utf-8", errors="replace", timeout=30,
-                               creationflags=_no_window(), stdin=subprocess.DEVNULL)
+                               creationflags=_no_window(), stdin=subprocess.DEVNULL, env=run_env)
             if r.returncode == 0 and (r.stdout or "").strip():
                 ds = _tach_model(json.loads(r.stdout))
                 if ds:
                     return ds
+            elif "not defined" in ((r.stderr or "") + (r.stdout or "")):
+                _MODELS_JSON_REFUSED[cli] = _chu_ky_cli(cli)
         except Exception:
             pass
     try:
@@ -727,7 +999,7 @@ def list_models() -> Optional[list]:
         # phím; cắt stdin cho nó thoát nhanh thay vì ngồi đủ 30 giây.
         r = subprocess.run([cli, "models"], capture_output=True, text=True, encoding="utf-8",
                            errors="replace", timeout=30, creationflags=_no_window(),
-                           stdin=subprocess.DEVNULL)
+                           stdin=subprocess.DEVNULL, env=run_env)
     except Exception:
         return []
     if r.returncode != 0:
@@ -769,6 +1041,67 @@ _AUTH_CACHE: dict = {"ts": 0.0, "val": None}
 _AUTH_TTL = 60.0
 
 
+# ---- Disconnect from the Models page ----
+#
+# `agy` keeps its Google session in the OS keyring, which Javis cannot touch. Until 05/11/2026 the card had no Disconnect
+# button at all for that reason, so an owner whose Google plan ran out had no way to tell Javis "stop using this one"
+# (owner's report, 05/11/2026). Disconnect now does what it honestly can: it runs the CLI's own sign-out when the
+# binary on this machine lists one in `--help`, and otherwise switches the card off IN JAVIS (`model.antigravity_off`).
+# The keyring session stays; "Connect again" on the card switches it back on.
+_OFF_KEY = "antigravity_off"
+
+
+def javis_off() -> bool:
+    """The owner switched this card off in Javis. Read from settings (cached by mtime, so cheap on every call)."""
+    try:
+        import config as cfgmod
+        return bool((cfgmod.read_settings().get("model") or {}).get(_OFF_KEY))
+    except Exception:
+        return False
+
+
+def _off_status() -> dict:
+    return {"connected": False, "method": "", "email": "", "javis_off": True,
+            "error": localefmt.chu("Đã ngắt khỏi Javis. Bấm Kết nối lại để dùng tiếp.",
+                                   "Disconnected from Javis. Tap Connect again to use it.")}
+
+
+def logout_argv() -> Optional[list]:
+    """The sign-out command of the `agy` on this machine, or None when its `--help` lists none.
+
+    Measured, not guessed (see the top of this file): a subcommand the binary does not list is never run."""
+    cli = find_antigravity_cli()
+    txt = _help_text() if cli else ""
+    if not txt:
+        return None
+    for words in (("auth", "logout"), ("logout",), ("signout",), ("sign-out",)):
+        if re.search(r"(?m)^\s*" + r"\s+".join(map(re.escape, words)) + r"\b", txt):
+            return [cli, *words]
+    return None
+
+
+def forget_status() -> None:
+    """Drop the cached sign-in answer so the next look asks again."""
+    _AUTH_CACHE.update(ts=0.0, val=None)
+
+
+def logout() -> dict:
+    """Run the CLI's own sign-out when there is one. {ok, cli_logout, error}. Never raises."""
+    argv = logout_argv()
+    if not argv:
+        return {"ok": True, "cli_logout": False}
+    try:
+        r = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=30, creationflags=_no_window(), stdin=subprocess.DEVNULL)
+    except Exception as e:
+        return {"ok": True, "cli_logout": False, "error": f"{type(e).__name__}: {e}"}
+    forget_status()
+    if r.returncode != 0:
+        return {"ok": True, "cli_logout": False,
+                "error": ((r.stderr or r.stdout or "").strip()[:300] or f"exit {r.returncode}")}
+    return {"ok": True, "cli_logout": True}
+
+
 def auth_status(bo_qua_cache: bool = False) -> dict:
     """Đã đăng nhập chưa: {connected, method, email, error}.
 
@@ -783,13 +1116,15 @@ def auth_status(bo_qua_cache: bool = False) -> dict:
     cli = find_antigravity_cli()
     if not cli:
         return {"connected": False, "method": "", "email": "",
-                "error": f"Chưa cài Antigravity CLI. Cài một lần: {lenh_cai()}"}
+                "error": _chua_cai()}
+    if javis_off():
+        return _off_status()
     now = time.time()
     if not bo_qua_cache and _AUTH_CACHE["val"] and now - _AUTH_CACHE["ts"] < _AUTH_TTL:
-        return dict(_AUTH_CACHE["val"])
+        return _hien_auth(_AUTH_CACHE["val"])
     ds = list_models()
     if ds:
-        d = {"connected": True, "method": "google (keyring của máy)", "email": "", "error": ""}
+        d = {"connected": True, "method": _METHOD_KEYRING, "email": "", "error": ""}
     else:
         # Nói rõ chuyện ĐÚNG USER (16/08): nhiều người đã đăng nhập agy thành công qua SSH
         # nhưng bằng user khác (vd root), còn Javis chạy bằng user riêng nên không thấy gì -
@@ -801,7 +1136,37 @@ def auth_status(bo_qua_cache: bool = False) -> dict:
                       "phải đăng nhập bằng ĐÚNG user đang chạy Javis; SSH bằng user khác "
                       "(vd root) đăng nhập xong Javis vẫn không thấy."}
     _AUTH_CACHE.update(ts=now, val=dict(d))
-    return d
+    return _hien_auth(d)
+
+
+# Cache trạng thái giữ chữ tiếng Việt (nó được làm mới ở thread nền, không có ai đang nhìn);
+# lúc trả ra mới chọn theo ngôn ngữ giao diện của người hỏi.
+_METHOD_KEYRING = "google (keyring của máy)"
+_AUTH_EN = {
+    _METHOD_KEYRING: "google (machine keyring)",
+    "Đã cài Antigravity CLI nhưng phiên của Javis chưa đăng nhập. Mở trang "
+    "Code (Terminal) NGAY TRONG Javis, gõ `agy` rồi làm theo hướng dẫn - "
+    "phải đăng nhập bằng ĐÚNG user đang chạy Javis; SSH bằng user khác "
+    "(vd root) đăng nhập xong Javis vẫn không thấy.":
+        "Antigravity CLI is installed but Javis's session is not signed in. Open the "
+        "Terminal page RIGHT IN Javis, type `agy` and follow the steps - "
+        "you must sign in as the SAME user that runs Javis; signing in over SSH as another user "
+        "(e.g. root) still leaves Javis unable to see it.",
+}
+
+
+def _chua_cai() -> str:
+    return localefmt.chu(f"Chưa cài Antigravity CLI. Cài một lần: {lenh_cai()}",
+                         f"Antigravity CLI is not installed. Install it once: {lenh_cai()}")
+
+
+def _hien_auth(d: dict) -> dict:
+    ra = dict(d)
+    for k in ("method", "error"):
+        v = ra.get(k) or ""
+        if v in _AUTH_EN:
+            ra[k] = localefmt.chu(v, _AUTH_EN[v])
+    return ra
 
 
 _AUTH_LAM_MOI = {"dang_chay": False}   # single-flight: một thread làm mới là đủ
@@ -826,11 +1191,13 @@ def auth_status_nen() -> dict:
     cli = find_antigravity_cli()
     if not cli:
         return {"connected": False, "method": "", "email": "",
-                "error": f"Chưa cài Antigravity CLI. Cài một lần: {lenh_cai()}"}
+                "error": _chua_cai()}
+    if javis_off():
+        return _off_status()
     now = time.time()
     cu = _AUTH_CACHE["val"]
     if cu and now - _AUTH_CACHE["ts"] < _AUTH_TTL:
-        return dict(cu)
+        return _hien_auth(cu)
     if not _AUTH_LAM_MOI["dang_chay"]:
         _AUTH_LAM_MOI["dang_chay"] = True
 
@@ -844,7 +1211,7 @@ def auth_status_nen() -> dict:
 
         threading.Thread(target=_lam_moi, daemon=True, name="agy-auth-refresh").start()
     if cu:
-        return dict(cu)   # cache cũ còn hơn chặn cả app: sai lệch tối đa một vòng làm mới
+        return _hien_auth(cu)   # cache cũ còn hơn chặn cả app: sai lệch tối đa một vòng làm mới
     return {"connected": False, "method": "", "email": "", "error": "", "dang_kiem": True}
 
 
@@ -866,20 +1233,30 @@ def login_huong_dan() -> dict:
     return {
         "cai": lenh_cai(),
         "dang_nhap": "agy",
-        "ghi_chu": ("Dùng trang Code (Terminal) NGAY TRONG Javis - nó mở shell bằng đúng user "
-                    "đang chạy Javis, đăng nhập ở đó là Javis nhận liền. (SSH bằng user khác, "
-                    "vd root, đăng nhập xong Javis vẫn không thấy - đây là lý do hay gặp nhất "
-                    "của cảnh 'cài rồi mà không nhận'.) Gõ `agy` rồi Enter: sau vài giây nó in "
-                    "một đường link Google (nếu đứng im không chữ, bấm Ctrl+C rồi gõ lại "
-                    "`agy` - tab Code phải khai phiên từ xa). Mở link trên máy bạn, đăng nhập "
-                    "Google; trình duyệt nhảy sang localhost báo không mở được HOẶC hiện mã - "
-                    "đó là bước ĐÚNG. Copy nguyên địa chỉ trên thanh URL (hoặc mã) rồi dán "
-                    "ngược vào terminal và Enter. Chỉ phải làm một lần."),
-        "cuu_ho": ("Nếu terminal không hiện chỗ dán (bản `agy` cũ): mở thêm một phiên terminal "
-                   "rồi chạy curl \"<địa chỉ localhost vừa copy>\" - cổng đó đang mở ngay "
-                   "trên máy chạy Javis nên mã về đúng chỗ. Kiểm tra nhanh: gõ "
-                   "`echo $SSH_CONNECTION` - phải có số; `echo $GEMINI_FORCE_FILE_STORAGE` "
-                   "phải là true."),
+        "ghi_chu": localefmt.chu(
+            "Dùng trang Terminal (nhóm Năng lực) NGAY TRONG Javis - nó mở shell bằng đúng user "
+            "đang chạy Javis, đăng nhập ở đó là Javis nhận liền. (SSH bằng user khác, "
+            "vd root, đăng nhập xong Javis vẫn không thấy - đây là lý do hay gặp nhất "
+            "của cảnh 'cài rồi mà không nhận'.) Gõ `agy`: nó in ra một đường link. Mở "
+            "link đó trên máy của bạn, đăng nhập Google xong trình duyệt nhảy sang một "
+            "địa chỉ localhost báo không mở được - đó là bước ĐÚNG, copy nguyên địa "
+            "chỉ trên thanh URL rồi dán ngược vào terminal và Enter. Chỉ phải làm một "
+            "lần.",
+            "Use the Terminal page RIGHT IN Javis - it opens a shell as the same user "
+            "running Javis, so signing in there is picked up right away. (Signing in over SSH as another user, "
+            "e.g. root, still leaves Javis unable to see it - the most common reason "
+            "for 'installed but not recognized'.) Type `agy`: it prints a link. Open "
+            "that link on your own machine; after the Google sign-in the browser jumps to a "
+            "localhost address that fails to load - that is the CORRECT step, copy the whole "
+            "address from the URL bar, paste it back into the terminal and press Enter. You only do this "
+            "once."),
+        "cuu_ho": localefmt.chu(
+            "Nếu terminal không hiện chỗ dán (bản `agy` cũ): mở thêm một phiên terminal "
+            "rồi chạy curl \"<địa chỉ localhost vừa copy>\" - cổng đó đang mở ngay "
+            "trên máy chạy Javis nên mã về đúng chỗ.",
+            "If the terminal shows no place to paste (older `agy`): open another terminal session "
+            "and run curl \"<the localhost address you copied>\" - that port is open right "
+            "on the machine running Javis, so the code lands in the right place."),
     }
 
 
@@ -977,6 +1354,12 @@ def duong_mcp(vault_root=None) -> list[Path]:
 
 def _ghi_mot_mcp(p: Path, hub: Optional[dict], xoa_khi_rong: bool = False) -> bool:
     """Đặt/gỡ entry `javis` trong MỘT file mcp_config, giữ nguyên phần của người dùng."""
+    # Issue 1950: recorded as the server's own write, so a gated team step running meanwhile is not blamed for it.
+    with own_writes.server_write(p):
+        return _write_one_mcp(p, hub, xoa_khi_rong)
+
+
+def _write_one_mcp(p: Path, hub: Optional[dict], delete_when_empty: bool) -> bool:
     cu: dict = {}
     if p.exists():
         try:
@@ -998,7 +1381,7 @@ def _ghi_mot_mcp(p: Path, hub: Optional[dict], xoa_khi_rong: bool = False) -> bo
         cu.pop("mcpServers", None)
     # Chỉ xoá file khi ĐÓ LÀ FILE CỦA JAVIS (hai đường đoán cũ) và không còn gì trong đó. File
     # HOME là của người dùng, không bao giờ xoá - cùng lắm để lại `{}`, vẫn là JSON hợp lệ.
-    if xoa_khi_rong and not cu:
+    if delete_when_empty and not cu:
         try:
             if p.exists():
                 p.unlink()
@@ -1077,6 +1460,46 @@ def trang_thai_mcp(vault_root=None) -> dict:
 # ---------------------------------------------------------------------------
 # Một lượt chạy
 # ---------------------------------------------------------------------------
+# How long agy may take to exit on its own once its `result` line is in. It needs 2-3 s to close
+# its language server, SQLite and file watchers (agy 1.5.15); a kill in the middle of that could
+# leave its conversation database half written.
+EXIT_GRACE_S = 20.0
+
+
+def end_engine_only(held: dict) -> None:
+    """Past the exit grace: stop agy itself, never its process group.
+
+    A command agy started in the background (a render, a build) lives in that group, belongs to the
+    owner and is adopted after the turn (tien_trinh_nen). `_kill_tree` would take it down with agy.
+    """
+    proc = held.get("proc") if isinstance(held, dict) else None
+    if proc is None or proc.poll() is not None:
+        return
+    try:
+        proc.terminate()
+        proc.wait(timeout=3)
+    except Exception:  # noqa: BLE001
+        try:
+            proc.kill()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def is_success_result(ev) -> bool:
+    """A raw agy line that closes the turn without an error (`{"event":"result","result":{"status":"SUCCESS"}}`).
+
+    An error result is not one: its details may still come on stderr and in the exit code, which
+    the retry logic in `query()` reads, so that turn waits for the process as before.
+    """
+    if not isinstance(ev, dict):
+        return False
+    kind = str(ev.get("type") or ev.get("event") or "").lower()
+    if kind != "result":
+        return False
+    sub = ev.get(kind) if isinstance(ev.get(kind), dict) else ev
+    return str(sub.get("status") or "SUCCESS").upper() == "SUCCESS"
+
+
 class AntigravityCLI:
     """Một lượt chạy `agy` headless. Cùng hợp đồng sự kiện với ClaudeSDK/CodexCLI/GeminiCLI."""
 
@@ -1084,51 +1507,125 @@ class AntigravityCLI:
                  instructions: Optional[str] = None):
         self.cli_path = find_antigravity_cli()
         self.cwd = cwd or os.getcwd()
+        self.agy_home = None   # an extra Google account's HOME (plan_accounts); None = the machine's own login
         self.tag = tag
-        # Alias Pro/Flash cũ → slug Flash+effort (engine.antigravity_resolve_model). Không
-        # cứng hoá catalog ở đây; `agy models` vẫn là nguồn picker.
-        try:
-            from engine import antigravity_resolve_model
-            model = antigravity_resolve_model(model)
-        except Exception:
-            pass
         self.model = model
         self.instructions = instructions
         self.session_id = None          # có giá trị -> nối lại mạch cũ
         self._session_moi = None
-        # True khi lượt này phải bỏ --conversation vì agy trả về rỗng / cắt mạch.
-        # Dashboard xoá id đã lưu để lượt sau mồi lại transcript, không nối mạch hỏng.
-        self.mach_khoi_phuc = False
-        # Transcript SQLite đã gói (compaction.bootstrap_prompt). BẮT BUỘC khi không nối
-        # được --conversation: đường file tắt mạch, và lượt trống tự mở mạch mới. Thiếu cái
-        # này thì agy chỉ thấy câu vừa gõ - quên sạch đoạn chat cùng phiên.
-        self.prompt_khoi_phuc = None
         self.mode = "suggest"
         # File mcp_config riêng cho ĐÚNG lượt này. Chỉ dùng được nếu bản `agy` trên máy có cờ
         # nhận file cấu hình (hỏi `co_co` trước khi truyền). Có thì hết cảnh hai brain chạy cùng
         # lúc ghi đè header X-Javis-Vault của nhau trong file HOME dùng chung.
         self.mcp_config: Optional[str] = None
+        # The hub entry main wrote for this turn (`_apply_antigravity_hub`). `agy acp` does not read the workspace
+        # mcp_config, so agy_acp passes this one to the session itself.
+        self.hub_entry: Optional[dict] = None
         self.extra_args: list[str] = []
         # Độ sâu suy nghĩ (`main._cli_do_sau_khac` đặt). None = không truyền cờ nào.
         # Chỉ tới được dòng lệnh khi `co_effort` thấy bản CLI này khai đủ cờ lẫn giá trị.
         self.effort = None
         self.include_dirs: list[str] = []
-        # Trần thời gian một lượt. Gemini CLI không cần vì `--approval-mode` chặn mọi câu hỏi;
-        # ở đây mức suggest/auto CHƯA ĐO được là CLI có dừng hỏi không, mà headless dừng hỏi là
-        # treo vĩnh viễn. Thà cắt và báo còn hơn để một việc nền ngậm tiến trình cả đêm.
-        self.timeout = float(os.environ.get("JAVIS_AGY_TIMEOUT") or 900)
+        # The stream path (agy_warm.py, 2026-11-24). main sets these for the owner's dashboard chat only:
+        #   stream_turns  - run the turn on a long-lived agy that can resume `session_id`;
+        #   warm_key      - the conversation, so the process stays in warm_pool for the next turn;
+        #   resume_prompt - what to send when the thread really continues (per-turn facts + the new
+        #                   message); `query(prompt)` then carries the whole context for a new thread.
+        # After the turn `session_id` is the thread agy ran and `resumable` says it may be stored.
+        self.stream_turns = False
+        self.warm_key = ""
+        self.resume_prompt: Optional[str] = None
+        self.resumable = False
+        self.retry_one_shot = False
+        # A customer bot's turn (issue #2314, main._antigravity_bot_stream): `agy acp` only, held to the bot's own
+        # access (agy_acp's docstring). `bot_tripped` names the native step that ended the turn, "" when none did.
+        self.bot_turn = False
+        self.bot_tripped = ""
+        # D8: a bot-held turn of an account given Antigravity's own tools (engine_grants.py): no tripwire on its own
+        # steps, every permission request still refused unless it calls "javis" (agy_acp.BOT_POLICY).
+        self.bot_native_ok = False
+        # Time cap for one turn in seconds, 0 = none (the default since 2026-11-07, see `turn_cap_seconds`). The old
+        # 900s default stopped heavy tool work half way. Read it through `turn_cap()`, which adds the suggest-mode net.
+        self.timeout = turn_cap_seconds()
+
+    def turn_cap(self) -> float:
+        """The cap this turn really runs under, in seconds; 0 = none.
+
+        full/auto pass --dangerously-skip-permissions, so agy never stops to ask and an uncapped turn ends on its own,
+        on Stop, or on a server restart. suggest keeps SUGGEST_MODE_CAP unless JAVIS_AGY_TIMEOUT sets one.
+        """
+        if self.timeout and self.timeout > 0:
+            return float(self.timeout)
+        return 0.0 if str(self.mode or "").strip().lower() in ("full", "auto") else SUGGEST_MODE_CAP
 
     def is_available(self) -> bool:
         return self.cli_path is not None
 
-    def _build_args(self, prompt_argv: Optional[str], noi_mach: bool = True,
-                    them: Optional[list] = None, ct_stdin: str = "") -> list[str]:
-        dam_bao_quyen_headless()
+    def engine_env(self):
+        """The environment agy starts with: the server's own without Javis's secrets (child_env, after
+        Harness2#37), so an `env` agy's shell prints never shows the admin password or a Javis token."""
+        base = child_env.for_engine()
+        try:   # what agy's shell leaves running is adopted after the turn (tien_trinh_nen.ENV_MARK)
+            import tien_trinh_nen
+            env = tien_trinh_nen.mark_env(base, self.tag)
+        except Exception:  # noqa: BLE001
+            env = base
+        # An extra Google account (plan_accounts, Linux only): agy runs with that account's own HOME and keeps
+        # its token in a file there instead of the machine's one keyring login.
+        if getattr(self, "agy_home", None):
+            env = dict(env)
+            env["HOME"] = self.agy_home
+            env["GEMINI_FORCE_FILE_STORAGE"] = "true"
+        if self.bot_turn:
+            env = bot_temp_env(env, self.cwd)
+        return env
+
+    def stream_args(self, conversation_id: str = "") -> list[str]:
+        """argv of an agy that stays up and takes one turn per stdin line (agy_warm.py).
+
+        Same model, permission, effort, MCP and folder flags as `_build_args`, but no `-p` and no
+        `--print-timeout`: in this mode the timeout would cap the life of the whole process, so
+        agy_warm keeps its own deadline per turn.
+        """
         args = [self.cli_path]
         if self.model and co_co("--model"):
             args += ["--model", self.model]
-        args += co_quyen_cho_mode(self.mode, headless=True)
-        args += co_effort(self.effort, self.model)
+        args += co_quyen_cho_mode(self.mode)
+        if not model_khoa_effort(self.model):
+            args += co_effort(self.effort)
+        if self.mcp_config and co_co("--mcp-config", "--mcp-config-file"):
+            args += ["--mcp-config", self.mcp_config]
+        args += ["--input-format", "stream-json", "--output-format", "stream-json"]
+        if conversation_id:
+            args += ["--conversation", conversation_id]
+        if co_co("--add-dir"):
+            for d in self.include_dirs:
+                args += ["--add-dir", str(d)]
+        args += list(self.extra_args)
+        return args
+
+    def acp_args(self) -> list[str]:
+        """argv of `agy acp`, the Agent Client Protocol server (agy_acp.py). It takes no --model or --effort: those
+        are set on the session. The permission and folder flags are the same as on the other paths."""
+        if self.bot_turn:
+            # Never --dangerously-skip-permissions for a customer: every permission request reaches agy_acp's BOT_POLICY.
+            return [self.cli_path, "acp"] + co_quyen_cho_mode("suggest")
+        args = [self.cli_path, "acp"] + co_quyen_cho_mode(self.mode)
+        if co_co("--add-dir"):
+            for d in self.include_dirs:
+                args += ["--add-dir", str(d)]
+        return args
+
+    def _build_args(self, prompt_argv: Optional[str], noi_mach: bool = True,
+                    them: Optional[list] = None, ct_stdin: str = "") -> list[str]:
+        args = [self.cli_path]
+        if self.model and co_co("--model"):
+            args += ["--model", self.model]
+        args += co_quyen_cho_mode(self.mode)
+        # Hai điều kiện, thiếu một là hỏng lượt chat: `co_effort` biết bản CLI này CÓ cờ hay
+        # không, `model_khoa_effort` biết model đang chọn đã tự mang mức nghĩ trong tên chưa.
+        if not model_khoa_effort(self.model):
+            args += co_effort(self.effort)
         if self.mcp_config and co_co("--mcp-config", "--mcp-config-file"):
             args += ["--mcp-config", self.mcp_config]
         if co_co("--output-format"):
@@ -1143,7 +1640,8 @@ class AntigravityCLI:
         # nền dài bị chính CLI cắt ở phút thứ 5 trong khi Javis còn ngồi đợi tới 15 - và cắt kiểu
         # đó trả về câu trả lời dở dang chứ không báo lỗi, nên rất khó đoán ra.
         if co_co("--print-timeout"):
-            args += ["--print-timeout", f"{int(self.timeout)}s"]
+            cap = self.turn_cap()
+            args += ["--print-timeout", f"{int(cap)}s" if cap > 0 else NO_CAP_PRINT_TIMEOUT]
         args += list(self.extra_args)
         # Cờ prompt PHẢI nằm CUỐI CÙNG. `agy` bỏ qua mọi cờ đứng sau `-p`, nên chèn thêm cờ ở
         # dưới là `--output-format stream-json` bị rơi, CLI in chữ thuần, bộ đọc stream không
@@ -1153,7 +1651,7 @@ class AntigravityCLI:
         else:
             # Đi stdin: cú pháp lấy từ công thức đã ĐO được trên chính máy này, không phải công
             # thức đoán. Xem `_CT_STDIN` và `_do_stdin`.
-            args += list(dict(_CT_STDIN).get(ct_stdin or "rong", ["-p", ""]))
+            args += list(dict(_CT_STDIN).get(ct_stdin or "trong", []))
         return args
 
     def _chon_duong(self, full: str) -> str:
@@ -1172,43 +1670,125 @@ class AntigravityCLI:
             return "argv"     # vừa dòng lệnh thì cứ đường cũ, đã chạy tốt trên Linux/macOS
         return duong_prompt_dai(self.cli_path)
 
-    def _gop_prompt(self, phan_user: str) -> str:
-        dau = (self.instructions.strip() + "\n\n") if self.instructions else ""
-        return dau + _GHI_CHU_TOOL_AGY + "\n\n" + phan_user
-
-    def phan_user_gui(self, prompt: str, duong: str) -> str:
-        """Phần user đưa vào agy.
-
-        Có mạch native và không đi file → CLI tự nhớ, chỉ gửi câu hiện tại.
-        Đường file tắt `--conversation`; lượt trống cũng bỏ mạch. Hai ca đó phải gửi
-        transcript đã mồi (`prompt_khoi_phuc`), không thì model quên đoạn chat cùng phiên.
-        """
-        if duong != "file" and self.session_id:
-            return prompt
-        return (self.prompt_khoi_phuc or prompt)
+    async def _bot_query(self, prompt: str) -> AsyncIterator[dict]:
+        """A customer bot's turn (issue #2314): `agy acp` only, held to the bot's own access (agy_acp's docstring).
+        No stream-json or one-shot way, even with JAVIS_AGY_ACP=0: both load agy's HOME MCP servers as they are."""
+        import agy_acp
+        import agy_warm
+        self.bot_tripped = ""
+        if not agy_acp.available():
+            yield {"type": "error", "content": localefmt.chu(
+                "Bản Antigravity CLI trên máy chưa có lệnh `agy acp`, thứ Javis cần để cho bot trả lời khách mà "
+                "không chạm vào công cụ và cấu hình MCP của máy. Cập nhật agy (cài lại bằng lệnh trên trang Models) "
+                "rồi nhắn lại.",
+                "This Antigravity CLI has no `agy acp` command, which Javis needs so a bot can answer customers "
+                "without touching the machine's own tools and MCP config. Update agy (reinstall with the command on "
+                "the Models page), then send the message again.")}
+            return
+        try:
+            async for ev in agy_acp.run(self, prompt):
+                yield ev
+        except agy_warm.Fallback as e:
+            yield {"type": "error", "content": localefmt.chu(
+                f"Antigravity CLI không mở được phiên riêng cho bot ({str(e)[:200]}).",
+                f"Antigravity CLI could not open the bot's own session ({str(e)[:200]}).")}
 
     async def query(self, prompt: str) -> AsyncIterator[dict]:
         """Một lượt chat. Tự chọn đường đưa prompt, và tự thử lại nếu đường đó không tới nơi."""
         if not self.cli_path:
             yield {"type": "error",
-                   "content": f"Không tìm thấy Antigravity CLI (`agy`). Cài một lần trên máy "
-                              f"chạy Javis:\n\n`{lenh_cai()}`\n\nRồi gõ `agy` một lần để đăng "
-                              f"nhập Google."}
+                   "content": localefmt.chu(
+                       f"Không tìm thấy Antigravity CLI (`agy`). Cài một lần trên máy "
+                       f"chạy Javis:\n\n`{lenh_cai()}`\n\nRồi gõ `agy` một lần để đăng "
+                       f"nhập Google.",
+                       f"Antigravity CLI (`agy`) not found. Install it once on the machine "
+                       f"running Javis:\n\n`{lenh_cai()}`\n\nThen type `agy` once to sign "
+                       f"in to Google.")}
             return
-        cau = prompt
-        # Đo đường đi theo câu hiện tại (có mạch thì payload ngắn). Nếu ra file thì
-        # `phan_user_gui` đổi sang transcript mồi trước khi chạy.
-        duong = await asyncio.to_thread(self._chon_duong, self._gop_prompt(cau))
-        full = self._gop_prompt(self.phan_user_gui(cau, duong))
+        self.resumable = False
+        if self.bot_turn:
+            async for ev in self._bot_query(prompt):
+                yield ev
+            return
+        import agy_warm
+        if self.stream_turns and agy_warm.enabled():
+            # A warm process that resumes the conversation: `agy acp` first (it streams the model's thinking,
+            # agy_acp.py), then the stream-json mode (agy_warm.py). Either one raises Fallback before it yields
+            # anything when it cannot start, and the turn moves on to the next way.
+            import agy_acp
+            ways = []
+            if agy_acp.enabled() and agy_acp.available():
+                ways.append(("acp", agy_acp.run))
+            if co_co("--input-format"):
+                ways.append(("stream-json", agy_warm.run))
+            self.retry_one_shot = False
+            for label, way in ways:
+                try:
+                    async for ev in way(self, prompt):
+                        yield ev
+                    if not self.retry_one_shot:
+                        return
+                    print(f"[antigravity] {label} turn failed before any work, one-shot turn instead",
+                          file=sys.stderr)
+                    break
+                except agy_warm.Fallback as e:
+                    print(f"[antigravity] {label} path unavailable ({e})", file=sys.stderr)
+            if ways:
+                # The one-shot turn opens a new thread carrying the whole context, never stored for a resume.
+                self.session_id = None
+                self.resumable = False
+        full = first_message(self.instructions, prompt)
+        # Ba đường đưa prompt cho CLI, xếp theo mức trung thực giảm dần:
+        #   argv  - nhét thẳng vào dòng lệnh. Nguyên vẹn, nhưng đụng trần của hệ điều hành.
+        #   stdin - bơm qua ống dẫn. Cũng nguyên vẹn, không trần. Đường ĐÚNG khi prompt dài.
+        #   file  - ghi ra file rồi bảo model tự đọc. Không trần, nhưng phụ thuộc model chịu mở.
+        duong = await asyncio.to_thread(self._chon_duong, full)
         ket: dict = {}
         # Lượt đi stdin là lượt CÓ THỂ HỎNG rồi thử lại, nên giữ lỗi của nó lại thay vì bắn ngay
         # ra màn hình. Chủ repo đã thấy đúng cảnh ngược lại: hai bong bóng đỏ "Error: empty
         # prompt" và "thoát với mã 1" hiện lên, rồi mới tới câu trả lời - người dùng không có
         # cách nào biết cái đỏ đó Javis đã tự xử xong.
-        # Giữ lỗi tới cuối: còn có thể thử lại (stdin→file, mạch mới, bỏ MCP). Bắn lỗi sớm
-        # làm người dùng thấy 2-3 bong bóng đỏ rồi mới có câu trả lời / hoặc ô trống.
-        async for ev in self._mot_luot(full, cau, duong, ket, giu_loi=True):
+        # `giu_loi=True` cho MỌI đường, kể cả đường file. Trước 0.55.x chỗ này truyền
+        # `giu_loi=(duong != "file")`, và nó đẻ ra lỗi kép: đường file vừa bắn lỗi ra ngay tại
+        # chỗ, vừa gom vào `cac_loi` để nhánh `else` cuối hàm bắn ra LẦN NỮA - người dùng nhận
+        # hai bong bóng đỏ y hệt nhau cho cùng một sự cố. Giữ hết ở `cac_loi` thì chỉ còn đúng
+        # một chỗ phát lỗi, mà lượt thử lại bên dưới cũng không bị lộ câu lỗi của lượt hỏng.
+        async for ev in self._mot_luot(full, prompt, duong, ket, giu_loi=True):
             yield ev
+        # Model đã khoá mức nghĩ mà Javis còn kèm `--effort`: `agy` chết ngay lúc đọc cờ (xem
+        # `model_khoa_effort`). Bỏ cờ rồi chạy lại NGAY trong lượt này - người dùng vẫn nhận
+        # câu trả lời, chỉ mất phần độ sâu mà chính tên model đã ấn định sẵn.
+        if self.effort and any(_la_loi_xung_effort(x) for x in ket.get("cac_loi") or []):
+            print(f"[antigravity] model {self.model} không nhận --effort, chạy lại không cờ",
+                  file=sys.stderr)
+            nho_model_xung_effort(self.model)
+            self.effort = None
+            ket = {}
+            async for ev in self._mot_luot(full, prompt, duong, ket, giu_loi=True):
+                yield ev
+        # Nhà cung cấp gãy TẠM THỜI (503 UNAVAILABLE, timeout, bad gateway...): chờ một nhịp rồi
+        # hỏi lại. Ba điều kiện, thiếu một là không thử:
+        #   - lỗi thuộc loại chờ-là-hết (xem `_la_loi_tam_thoi`), không phải chưa đăng nhập/hết
+        #     hạn mức - mấy cái đó thử lại chỉ tổ chậm gấp đôi rồi vẫn hỏng;
+        #   - lượt đó KHÔNG lấy được chữ nào (đã nhả chữ mà chạy lại là câu trả lời hiện hai lần);
+        #   - lượt đó KHÔNG chạy tool nào (đã gửi tin, đã ghi file, đã đặt lịch thì chạy lại là
+        #     làm hai lần) - cùng luật với đường API trong `engine.py`.
+        _da_thu = 0      # retries that really ran, for the message (see `_cau_bao_tam_thoi`)
+        for _nhip in _NHIP_THU_LAI:
+            if ket.get("text") or ket.get("co_tool"):
+                break
+            if not any(_la_loi_tam_thoi(x) for x in ket.get("cac_loi") or []):
+                break
+            _da_thu += 1
+            print(f"[antigravity] nhà cung cấp gãy tạm thời, chờ {_nhip}s rồi hỏi lại",
+                  file=sys.stderr)
+            await asyncio.sleep(_nhip)
+            _ket_hong = ket
+            ket = {}
+            async for ev in self._mot_luot(full, prompt, duong, ket, giu_loi=True):
+                yield ev
+            if not ket.get("text") and not (ket.get("cac_loi") or []):
+                ket = _ket_hong      # lượt sau câm hẳn thì giữ câu lỗi cũ, đừng để trắng tay
         # Vượt trần dòng lệnh: chạy lại NGAY bằng đường không có trần. Không có nhánh này thì
         # người dùng nhận nguyên "OSError: [Errno 7] Argument list too long" - một câu họ không
         # sửa được gì, và lượt chat coi như mất trắng (báo 2026-08-30, chat dài tiếng Việt).
@@ -1219,8 +1799,7 @@ class AntigravityCLI:
             print(f"[antigravity] prompt vượt trần dòng lệnh, chuyển sang {_duong_lui}",
                   file=sys.stderr)
             ket = {}
-            full = self._gop_prompt(self.phan_user_gui(cau, _duong_lui))
-            async for ev in self._mot_luot(full, cau, _duong_lui, ket, giu_loi=True):
+            async for ev in self._mot_luot(full, prompt, _duong_lui, ket, giu_loi=True):
                 yield ev
             duong = _duong_lui
         # Prompt KHÔNG TỚI NƠI có hai hình dạng, và bản trước chỉ bắt được một:
@@ -1248,8 +1827,7 @@ class AntigravityCLI:
             await asyncio.to_thread(nho_duong, self.cli_path, "file", _vi_sao)
             _ket_cu = ket
             ket = {}
-            full = self._gop_prompt(self.phan_user_gui(cau, "file"))
-            async for ev in self._mot_luot(full, cau, "file", ket, giu_loi=True):
+            async for ev in self._mot_luot(full, prompt, "file", ket):
                 yield ev
             # Đường file cũng hỏng dấu, mà lượt stdin thì có chữ: giữ lượt nào cũng vậy thôi,
             # lấy lượt sau cho nhất quán rồi nói thẳng là lỗi nằm trong CLI.
@@ -1257,42 +1835,19 @@ class AntigravityCLI:
                 ket = _ket_cu
         elif duong.startswith("stdin") and ket.get("text"):
             await asyncio.to_thread(nho_duong, self.cli_path, duong, "đã chạy được")
-
-        # Lượt TRỐNG (thoát 0, không chữ) hay gặp khi chat dài / nối `--conversation`:
-        # agy xìu mạch nhưng không báo lỗi, Javis trước đây cứ bảo "CLI quá cũ mất stdout".
-        # Agent bị cắt ("Agent execution terminated" / thoát mã 1) cùng một đường chữa:
-        # mở mạch mới trong CÙNG lượt, rồi (nếu cần) bỏ MCP hub một lần.
-        _rong = not (ket.get("text") or "").strip()
-        _mcp_cu = self.mcp_config
-        if _rong and self.session_id:
-            print("[antigravity] lượt trống hoặc agent bị cắt - thử lại mạch hội thoại mới",
-                  file=sys.stderr)
-            self.session_id = None
-            self.mach_khoi_phuc = True
-            ket = {}
-            full = self._gop_prompt(self.phan_user_gui(cau, duong))
-            duong = await asyncio.to_thread(self._chon_duong, full)
-            async for ev in self._mot_luot(full, cau, duong, ket, giu_loi=True):
-                yield ev
-        if (not (ket.get("text") or "").strip() and ket.get("loi")
-                and _mcp_cu and _la_loi_agent_cut("\n".join(ket.get("cac_loi") or []))):
-            print("[antigravity] vẫn cắt - thử lại không MCP hub (một lần)", file=sys.stderr)
-            self.mcp_config = None
-            self.session_id = None
-            self.mach_khoi_phuc = True
-            ket = {}
-            try:
-                full = self._gop_prompt(self.phan_user_gui(cau, duong))
-                duong = await asyncio.to_thread(self._chon_duong, full)
-                async for ev in self._mot_luot(full, cau, duong, ket, giu_loi=True):
-                    yield ev
-            finally:
-                self.mcp_config = _mcp_cu
-
-        # Không có chữ trả lời: lỗi auth vẫn là `error` (dashboard + test đòi type đó). Các lỗi
-        # còn lại (agent cut đã thử lại xong, thoát mã lạ...) thành `final` để dashboard không
-        # hiện "(không có nội dung trả về)" bên cạnh bong bóng đỏ.
-        text = (ket.get("text") or "").strip()
+        else:
+            for _l in ket.get("cac_loi") or []:      # không thử lại thì phải đưa lỗi ra
+                # Gãy tạm thời mà thử lại hết nhịp vẫn không xong: người dùng cần biết ĐÂY LÀ
+                # LỖI PHÍA GOOGLE và Javis đã tự thử lại rồi, chứ không phải một câu tiếng Anh
+                # sáu dòng nghe như mình cấu hình sai (chủ repo gửi đúng ảnh đó, 2026-09-08).
+                if _la_het_gio_luot(_l):
+                    _noi = _cau_bao_het_gio(_l, self.turn_cap())
+                elif _la_loi_tam_thoi(_l):
+                    _noi = _cau_bao_tam_thoi(_l, _da_thu)
+                else:
+                    _noi = _l
+                yield {"type": "error", "content": _noi}
+        text = ket.get("text") or ""
         if text:
             # Không nuốt chuyện này: trả lời mà thiếu system prompt thì vẫn trôi chảy, người dùng
             # không tài nào nhận ra Javis vừa quên hết luật và bộ nhớ của mình. Đó đúng là kiểu
@@ -1302,34 +1857,36 @@ class AntigravityCLI:
                 print(f"[antigravity] model không đọc được file ngữ cảnh "
                       f"{ket.get('ten_ngu_canh')} (đã thử: {ket.get('da_thu_doc')})",
                       file=sys.stderr)
-                text += (_CANH_BAO_DOC_HONG if ket.get("da_thu_doc") else _CANH_BAO_CHUA_DOC)
+                text += (localefmt.chu(_CANH_BAO_DOC_HONG, _CANH_BAO_DOC_HONG_EN) if ket.get("da_thu_doc")
+                         else localefmt.chu(_CANH_BAO_CHUA_DOC, _CANH_BAO_CHUA_DOC_EN))
             # Đổi đường rồi mà chữ vẫn hỏng dấu: hết cách trong tầm Javis. Nói thẳng, đừng để
             # người dùng ngồi đoán xem mình gõ sai hay máy hỏng.
             elif "�" in text:
                 print("[antigravity] câu trả lời vẫn còn ký tự hỏng sau khi đổi đường",
                       file=sys.stderr)
-                text += _CANH_BAO_HONG_DAU
+                text += localefmt.chu(_CANH_BAO_HONG_DAU, _CANH_BAO_HONG_DAU_EN)
             yield {"type": "final", "content": text}
-        elif ket.get("loi") or (ket.get("cac_loi") or []):
-            loi_gop = "\n".join(x for x in (ket.get("cac_loi") or []) if x).strip()
-            noi_dung = (loi_gop or (
-                "Antigravity vừa lỗi và không kịp trả lời. Hãy gửi lại câu hỏi "
-                "(Javis đã bỏ mạch hỏng nếu có), hoặc đổi model / mở hội thoại mới."))
-            # "chưa đăng nhập" là bản dịch Việt của auth fail - _la_loi_chua_dang_nhap chỉ nhận
-            # bản tiếng Anh thô nên phải soi cả hai.
-            if _la_loi_chua_dang_nhap(noi_dung) or "chưa đăng nhập" in noi_dung.lower():
-                yield {"type": "error", "content": noi_dung}
-            else:
-                yield {"type": "final", "content": noi_dung}
-        else:
-            # Lưới an toàn cuối. Hay gặp khi nối mạch chat dài (agy thoát 0, stdout trống) -
-            # không phải lúc nào cũng "CLI quá cũ" (issue #76). Im lặng thì bong bóng rỗng.
+        elif not ket.get("loi") and ket.get("co_tool"):
+            # Issue #2314: the CLI ran its own tools, then ended with no answer. Its output arrived, so this is not
+            # the old lost-stdout bug below; saying "upgrade the CLI" sent owners the wrong way.
             yield {"type": "error",
-                   "content": "Antigravity chạy xong nhưng không trả lời. Hay gặp khi chat "
-                              "dài (mạch hội thoại bị đứt). Javis đã thử lại với mạch mới "
-                              "nếu có. Gửi lại câu hỏi hoặc mở hội thoại mới. Nếu mọi lượt "
-                              "đều trống, nâng cấp CLI: "
-                              f"`{lenh_cai()}`"}
+                   "content": localefmt.chu(
+                       "Antigravity CLI đã dùng công cụ nhưng kết thúc mà không viết câu trả lời nào. Hỏi lại; "
+                       "nếu lặp lại, báo nhà phát triển qua GitHub Issues.",
+                       "Antigravity CLI used its tools but ended without writing an answer. Ask again; if it "
+                       "happens again, tell the developer via GitHub Issues.")}
+        elif not ket.get("loi"):
+            # Lưới an toàn cuối. Bản 1.0.0 của agy có lỗi nuốt stdout khi chạy qua ống dẫn
+            # (issue #76 của google-antigravity/antigravity-cli); im lặng ở đây thì người dùng
+            # lại thấy đúng cái bong bóng rỗng như hồi Gemini CLI.
+            yield {"type": "error",
+                   "content": localefmt.chu(
+                       "Antigravity CLI chạy xong nhưng không trả về nội dung nào. Bản "
+                       "CLI quá cũ có lỗi mất stdout khi chạy nền - thử nâng cấp: "
+                       f"`{lenh_cai()}`",
+                       "Antigravity CLI finished but returned nothing. Very old "
+                       "CLI versions lose stdout when run in the background - try upgrading: "
+                       f"`{lenh_cai()}`")}
 
     async def _mot_luot(self, full: str, prompt: str, duong: str, ket: dict,
                         giu_loi: bool = False) -> AsyncIterator[dict]:
@@ -1353,20 +1910,26 @@ class AntigravityCLI:
                 ket.update(text="", loi=True, doc_duoc=True, ten_ngu_canh="",
                            cac_loi=[])
                 yield {"type": "error",
-                       "content": f"Không ghi được file ngữ cảnh cho Antigravity CLI "
-                                  f"({type(e).__name__}: {e}). Prompt của Javis dài hơn trần "
-                                  f"dòng lệnh của hệ điều hành nên phải đi qua file. Kiểm tra "
-                                  f"quyền ghi của thư mục state, hoặc đổi bộ não khác ở trang "
-                                  f"Models."}
+                       "content": localefmt.chu(
+                           f"Không ghi được file ngữ cảnh cho Antigravity CLI "
+                           f"({type(e).__name__}: {e}). Prompt của Javis dài hơn trần "
+                           f"dòng lệnh của hệ điều hành nên phải đi qua file. Kiểm tra "
+                           f"quyền ghi của thư mục state, hoặc đổi bộ não khác ở trang "
+                           f"Models.",
+                           f"Could not write the context file for Antigravity CLI "
+                           f"({type(e).__name__}: {e}). Javis's prompt is longer than the operating "
+                           f"system's command-line limit, so it must go through a file. Check "
+                           f"write permission on the state folder, or switch to another brain on the "
+                           f"Models page.")}
                 return
-            prompt_argv = _loi_nhac_file(ten_ngu_canh, self.prompt_khoi_phuc or prompt)
+            prompt_argv = _loi_nhac_file(ten_ngu_canh, prompt)
             # File nằm ngoài cwd (xem `_viet_file_ngu_canh`) nên phải mở quyền đọc cho đúng thư
             # mục đó, không thì model nhìn thấy đường dẫn mà mở không được.
             if co_co("--add-dir"):
                 them_args = ["--add-dir", str(Path(tep_ngu_canh).parent)]
-        # Không nối --conversation khi đi đường file: mạch CLI còn trỏ file ngữ cảnh lượt
-        # trước (đã xoá). Phần lịch sử lúc đó phải nằm TRONG `full` (prompt_khoi_phuc), không
-        # phải ở mạch native - query() chọn transcript mồi trước khi gọi hàm này.
+        # Không nối mạch cũ khi đi đường file: lịch sử phía CLI còn nguyên câu "đọc file X" của
+        # lượt trước, mà file đó đã bị xoá cuối lượt trước - model đi mở lại là tốn một vòng tool
+        # để nhận lỗi. Nối mạch cũng chẳng tiết kiệm được gì vì Javis gửi lại đủ ngữ cảnh mỗi lượt.
         qua_stdin = duong.startswith("stdin")
         args = self._build_args(None if qua_stdin else prompt_argv,
                                 noi_mach=(duong != "file"), them=them_args,
@@ -1374,43 +1937,113 @@ class AntigravityCLI:
         loop = asyncio.get_running_loop()
         hang: asyncio.Queue = asyncio.Queue()
         HET = object()
+        stop_requested = threading.Event()
+        reader_finished = threading.Event()
+        deadline_expired = threading.Event()
+        # Set once agy itself has exited (not its children). Adoption of left-behind work waits on it.
+        agy_gone = threading.Event()
+        held: dict = {}
+
+        # agy stops itself at --print-timeout and still prints a partial answer; the watchdog only steps in after
+        # that, so it does not win the race and lose the partial output (its clock starts earlier, at Popen).
+        # No cap means no watchdog deadline: wait(None) returns only when the turn ends or is stopped.
+        cap = self.turn_cap()
+        deadline = (cap + (60 if co_co("--print-timeout") else 0)) if cap > 0 else None
+
+        def publish(event):
+            # Cancellation can close the consumer's loop before the reader exits.
+            try:
+                loop.call_soon_threadsafe(hang.put_nowait, event)
+            except RuntimeError:
+                pass
 
         def doc_luong():
             proc = None
             try:
+                _env = self.engine_env()
                 proc = subprocess.Popen(
                     args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                     cwd=self.cwd, text=True, encoding="utf-8", errors="replace", bufsize=1,
-                    creationflags=_no_window(), start_new_session=(os.name != "nt"),
+                    creationflags=_no_window(), start_new_session=(os.name != "nt"), env=_env,
                 )
+                with _PROC_LOCK:
+                    _ACTIVE_PROCS[proc] = self.tag
+                held["proc"] = proc
+
+                def watch_exit(p=proc):
+                    try:
+                        p.wait()
+                    except Exception:  # noqa: BLE001
+                        pass
+                    agy_gone.set()
+
+                threading.Thread(target=watch_exit, daemon=True,
+                                 name=f"javis-agy-exit-{self.tag}").start()
+
+                def watch_stop():
+                    # Keep cleanup independent of the cancelled asyncio task, including
+                    # a cancellation that arrives before Popen returns.
+                    # The deadline must run while stdout.readline or stdin.write is
+                    # blocked, rather than only after stdout has reached EOF.
+                    if not stop_requested.wait(deadline):
+                        deadline_expired.set()
+                    if proc.poll() is None:
+                        _kill_tree(proc)
+
+                threading.Thread(target=watch_stop, daemon=True,
+                                 name=f"javis-agy-watch-{self.tag}").start()
+                try:   # lệnh chạy ngầm agy bỏ lại sẽ được theo dõi sau lượt (tien_trinh_nen)
+                    import tien_trinh_nen
+                    tien_trinh_nen.ghi_nhom(self.tag, proc.pid)
+                except Exception:
+                    pass
                 try:
                     if qua_stdin:
                         _ghi_stdin(proc, full)
                     proc.stdin.close()
                 except Exception:
                     pass
+                # Đọc stderr SONG SONG ở luồng riêng. Bản cũ đọc hết stdout rồi mới đọc stderr:
+                # agy mà ghi quá ~64KB vào stderr (log MCP, cảnh báo) thì ống đầy, nó đứng chờ
+                # ghi, còn mình đứng chờ stdout đóng - lượt treo tới khi bị cắt.
+                phan_loi: list = []
+
+                def _doc_loi():
+                    try:
+                        for dl in iter(proc.stderr.readline, ""):
+                            phan_loi.append(dl)
+                    except Exception:
+                        pass
+
+                luong_loi = threading.Thread(target=_doc_loi, daemon=True,
+                                             name=f"javis-agy-err-{self.tag}")
+                luong_loi.start()
                 for line in iter(proc.stdout.readline, ""):
                     line = line.strip()
                     if not line:
                         continue
                     try:
-                        loop.call_soon_threadsafe(hang.put_nowait, json.loads(line))
+                        publish(json.loads(line))
                     except json.JSONDecodeError:
-                        loop.call_soon_threadsafe(hang.put_nowait, {"_raw": line})
-                err = ""
-                try:
-                    err = (proc.stderr.read() or "").strip()
-                except Exception:
-                    pass
-                ma = proc.wait(timeout=self.timeout)
-                if ma != 0 or err:
-                    loop.call_soon_threadsafe(hang.put_nowait, {"_exit": ma, "_err": err})
+                        publish({"_raw": line})
+                ma = proc.wait(timeout=cap or None)
+                luong_loi.join(timeout=5)
+                err = "".join(phan_loi).strip()
+                if deadline_expired.is_set():
+                    # Reuse the existing time-cap classification: never retry a turn
+                    # that may already have performed outside actions.
+                    publish({"_exit": -1, "_err":
+                             f"[agy] print timeout after {cap:g}s with turn in progress"})
+                elif ma != 0 or err:
+                    publish({"_exit": ma, "_err": err})
             except subprocess.TimeoutExpired:
-                loop.call_soon_threadsafe(
-                    hang.put_nowait,
-                    {"_exit": -1, "_err": f"Antigravity CLI chạy quá {int(self.timeout)}s nên bị "
-                                          f"cắt. Nếu việc thật sự dài thì nâng biến môi trường "
-                                          f"JAVIS_AGY_TIMEOUT."})
+                publish({"_exit": -1, "_err": localefmt.chu(
+                        f"Antigravity CLI chạy quá {int(cap)}s nên bị "
+                        f"cắt. Nếu việc thật sự dài thì nâng biến môi trường "
+                        f"JAVIS_AGY_TIMEOUT.",
+                        f"Antigravity CLI ran over {int(cap)}s and was cut off. "
+                        f"If the job really is long, raise the environment variable "
+                        f"JAVIS_AGY_TIMEOUT.")})
             except OSError as e:
                 # E2BIG = prompt vượt trần dòng lệnh của hệ điều hành. Phép đo ở `_chon_duong`
                 # có thể vẫn hụt (biến môi trường to chiếm chỗ trong ARG_MAX chung, hoặc bản
@@ -1418,18 +2051,21 @@ class AntigravityCLI:
                 # chạy lại bằng stdin/file thay vì ném "OSError: [Errno 7] Argument list too
                 # long" thẳng vào mặt người dùng - câu đó họ không sửa được gì (báo 2026-08-30).
                 qua_tran = getattr(e, "errno", None) in (errno.E2BIG, errno.ENAMETOOLONG)
-                loop.call_soon_threadsafe(
-                    hang.put_nowait,
-                    {"_exit": -1, "_err": f"{type(e).__name__}: {e}", "_qua_tran": qua_tran})
+                publish({"_exit": -1, "_err": f"{type(e).__name__}: {e}", "_qua_tran": qua_tran})
             except Exception as e:
-                loop.call_soon_threadsafe(hang.put_nowait,
-                                          {"_exit": -1, "_err": f"{type(e).__name__}: {e}"})
+                publish({"_exit": -1, "_err": f"{type(e).__name__}: {e}"})
             finally:
+                stop_requested.set()
                 try:
                     if proc and proc.poll() is None:
-                        proc.terminate()
+                        _kill_tree(proc)
+                    if proc:
+                        proc.wait(timeout=5)
                 except Exception:
                     pass
+                if proc:
+                    with _PROC_LOCK:
+                        _ACTIVE_PROCS.pop(proc, None)
                 # Dọn file ngữ cảnh ở ĐÂY chứ không ở vòng đọc sự kiện: luồng này luôn chạy hết,
                 # kể cả khi người dùng đóng tab giữa chừng và không ai đọc nốt hàng đợi nữa.
                 # Để sót là rác tích dần trong brain của người dùng.
@@ -1438,13 +2074,16 @@ class AntigravityCLI:
                         os.unlink(tep_ngu_canh)
                     except Exception:
                         pass
-                loop.call_soon_threadsafe(hang.put_nowait, HET)
+                if proc is None:
+                    agy_gone.set()
+                reader_finished.set()
+                publish(HET)
 
         threading.Thread(target=doc_luong, name=f"javis-agy-{self.tag}", daemon=True).start()
 
         cac_manh: list[str] = []
         cac_loi: list[str] = []
-        chan: dict = {}   # trạng thái phụ của vòng đọc; hiện giữ "toan_van" (xem _chot_van)
+        chan: dict = {}          # trạng thái phụ của vòng đọc; hiện giữ "toan_van" (xem _chot_van)
         da_loi = False
         # Đi đường file thì phải biết model có ĐỌC ĐƯỢC file không, và phải phân biệt cho đúng ba
         # trạng thái chứ không phải hai. Bản đầu chỉ dò tên file trong bất kỳ sự kiện nào, và nó
@@ -1465,36 +2104,72 @@ class AntigravityCLI:
         co_stream = co_co("--output-format")
         co_json = False
         qua_tran_argv = False
-        while True:
-            ev = await hang.get()
-            if ev is HET:
-                break
-            if ev.get("_qua_tran"):
-                qua_tran_argv = True      # query() sẽ chạy lại bằng stdin/file
-            if duong == "file" and not doc_duoc:
-                t = str(ev.get("type") or ev.get("event") or "").lower()
-                if "_raw" not in ev and "_exit" not in ev:
-                    co_json = True
-                if ten_ngan and ten_ngan in str(ev):
-                    if t in ("tool_result", "tool_output"):
-                        tt = (str(ev.get("status") or "") + " "
-                              + str(ev.get("output") or ev.get("content") or "")[:300]).lower()
-                        if not any(k in tt for k in ("error", "fail", "denied", "not found",
-                                                     "no such", "permission")):
-                            doc_duoc = True
-                    else:
+        co_tool = False
+        sau_tool = False   # a tool call came since the last text: the next text starts a new paragraph
+        finished_early = False
+        import text_breaks
+        try:
+            while True:
+                ev = await hang.get()
+                if ev is HET:
+                    break
+                result_line = is_success_result(ev)
+                if ev.get("_qua_tran"):
+                    qua_tran_argv = True      # query() sẽ chạy lại bằng stdin/file
+                if duong == "file" and not doc_duoc:
+                    if "_raw" not in ev and "_exit" not in ev:
+                        co_json = True
+                    _kq = _su_kien_doc_file(ev, ten_ngan)
+                    if _kq == "doc_duoc":
+                        doc_duoc = True
+                    elif _kq == "da_thu":
                         da_thu_doc = True
-            for ra in self._doi_su_kien(ev, cac_manh, chan):
-                if ra.get("type") == "error":
-                    da_loi = True
-                    cac_loi.append(str(ra.get("content") or ""))
-                    if giu_loi:
-                        continue      # lượt này còn có thể thử lại bằng đường khác
-                yield ra
+                _n = len(cac_manh)
+                for ra in self._doi_su_kien(ev, cac_manh, chan):
+                    if ra.get("type") == "tool_call":
+                        co_tool = True      # đã đụng thế giới bên ngoài -> KHÔNG được chạy lại
+                        sau_tool = True
+                    if ra.get("type") == "error":
+                        da_loi = True
+                        cac_loi.append(str(ra.get("content") or ""))
+                        if giu_loi:
+                            continue      # lượt này còn có thể thử lại bằng đường khác
+                    yield ra
+                # 2026-11-16: text before and after a tool call used to reach the chat glued together.
+                if sau_tool and len(cac_manh) > _n and "_raw" not in ev:
+                    text_breaks.break_after_tool(cac_manh, _n)
+                    sau_tool = False
+                # 0.438.6: chữ xem trước, ra ngay từng mẩu. Câu trả lời thật vẫn là `final` cuối lượt
+                # (đã qua `_chot_van`); nơi nào không biết `delta` thì bỏ qua. Dòng `_raw` không hiện trước.
+                if len(cac_manh) > _n and "_raw" not in ev:
+                    for _m in cac_manh[_n:]:
+                        if _m:
+                            yield {"type": "delta", "content": _m}
+                if result_line:
+                    # The answer is complete. agy still spends 2-3 s shutting its language server
+                    # down before it exits (measured on 1.5.15), and the chat used to wait for that
+                    # with the answer already in hand. Close the turn now; the reader thread lets
+                    # agy finish on its own and only steps in after EXIT_GRACE_S.
+                    finished_early = True
+                    break
+        finally:
+            if finished_early:
+                _t = threading.Timer(EXIT_GRACE_S, end_engine_only, args=(held,))
+                _t.daemon = True
+                _t.start()
+                try:   # adoption of left-behind work waits for agy itself to be gone (tien_trinh_nen)
+                    import tien_trinh_nen
+                    tien_trinh_nen.note_engine_exiting(self.tag, agy_gone)
+                except Exception:  # noqa: BLE001
+                    pass
+            else:
+                stop_requested.set()
+                # A second Stop may interrupt this wait; the worker still owns cleanup.
+                await asyncio.to_thread(reader_finished.wait, 5)
         ket.update(text=_chot_van("".join(cac_manh).strip(), chan.get("toan_van", "")),
                    loi=da_loi, cac_loi=cac_loi,
                    ten_ngu_canh=ten_ngu_canh, qua_tran_argv=qua_tran_argv,
-                   doc_duoc=doc_duoc, da_thu_doc=da_thu_doc,
+                   doc_duoc=doc_duoc, da_thu_doc=da_thu_doc, co_tool=co_tool,
                    biet_doc_hay_khong=(duong != "file") or (co_stream and co_json))
 
     def _doi_su_kien(self, ev: dict, cac_manh: list, chan: Optional[dict] = None) -> list:
@@ -1505,9 +2180,7 @@ class AntigravityCLI:
         đẹp còn hơn mất câu trả lời.
         """
         if "_raw" in ev:
-            sach = _loc_thong_bao_he_thong(str(ev["_raw"]))
-            if sach:
-                cac_manh.append(sach)
+            cac_manh.append(str(ev["_raw"]))
             return []
         if "_exit" in ev:
             loi = str(ev.get("_err") or "").strip()
@@ -1515,17 +2188,17 @@ class AntigravityCLI:
                 return []
             if _la_loi_chua_dang_nhap(loi):
                 return [{"type": "error",
-                         "content": "Antigravity CLI chưa đăng nhập. Mở terminal trên máy chạy "
-                                    "Javis, gõ `agy` rồi làm theo hướng dẫn (qua SSH thì nó in "
-                                    "ra một link để mở trên máy bạn)."}]
-            # Exit ≠ 0 nhưng stderr trống: vẫn có thể đã có chữ từ stream. Không bịa thêm
-            # "thoát với mã 1" nếu không có gì để nói - query() sẽ tự thử lại / gom lỗi.
+                         "content": localefmt.chu(
+                             "Antigravity CLI chưa đăng nhập. Mở terminal trên máy chạy "
+                             "Javis, gõ `agy` rồi làm theo hướng dẫn (qua SSH thì nó in "
+                             "ra một link để mở trên máy bạn).",
+                             "Antigravity CLI is not signed in. Open a terminal on the machine running "
+                             "Javis, type `agy` and follow the steps (over SSH it prints "
+                             "a link to open on your own machine).")}]
             if not loi:
-                if ev.get("_exit") in (None, 0):
-                    return []
-                loi = f"Antigravity CLI thoát với mã {ev.get('_exit')}."
-            return [{"type": "error",
-                     "content": _loi_user_agy(loi, ma_exit=ev.get("_exit"))}]
+                loi = localefmt.chu(f"Antigravity CLI thoát với mã {ev.get('_exit')}.",
+                                    f"Antigravity CLI exited with code {ev.get('_exit')}.")
+            return [{"type": "error", "content": loi[:1500]}]
 
         t = str(ev.get("type") or ev.get("event") or "").lower()
 
@@ -1545,6 +2218,48 @@ class AntigravityCLI:
             _gop.update({k: v for k, v in ev.items() if k != t})
             ev = _gop
 
+        # Usage per model call rides on the agent_response steps (agy 1.5.15): input_tokens leaves the
+        # cached part out, so one call's context is input + cache_read. The `result` total is the sum
+        # for a one-shot process but the RUNNING TOTAL of the whole process in stream mode, so the
+        # turn's own numbers are summed here and the last call gives the thread's size.
+        if isinstance(chan, dict) and str(ev.get("step_type") or "").lower() == "agent_response":
+            _u = ev.get("usage")
+            if isinstance(_u, dict) and _u:
+                _tot = chan.setdefault("_turn_usage", {"input_tokens": 0, "output_tokens": 0,
+                                                       "cache_read_tokens": 0})
+                for _k in _tot:
+                    _tot[_k] += int(_u.get(_k) or 0)
+                chan["_context_tokens"] = int(_u.get("input_tokens") or 0) + int(_u.get("cache_read_tokens") or 0)
+
+        # LOẠI bước thật nằm ở `step_type`, không phải ở tầng ngoài. Đo trên agy 1.2.8: mọi
+        # bước đều đi chung một tên sự kiện `step_update`, và bước gọi công cụ là
+        #   {"step_type":"tool","tool_name":"run_command","state":"ACTIVE"|"DONE",
+        #    "step_index":2,"tool_info":{"name":...,"parameters":{...}}}
+        # Nhánh `tool_use/tool_call/tool` bên dưới chỉ khớp khi loại nằm ở tầng ngoài, hình
+        # dạng CLI thật không dùng - nên trước bản này mọi lần agy gọi công cụ đều rơi vào hư
+        # không: khung chat không vẽ được tiến trình nào, và `co_tool` không bật lên nên Javis
+        # tưởng lượt đó chưa đụng gì bên ngoài và cho phép chạy lại.
+        if str(ev.get("step_type") or "").lower() == "tool":
+            # `state` đi ACTIVE rồi DONE cho CÙNG một `step_index`, nên phải đếm theo index
+            # chứ không theo số dòng - không thì một lần gọi hiện thành hai bước.
+            kho = chan if isinstance(chan, dict) else {}
+            da_bao = kho.setdefault("_buoc_tool", set())
+            idx = str(ev.get("step_index") or ev.get("tool_id") or ev.get("id") or "")
+            info = ev.get("tool_info") if isinstance(ev.get("tool_info"), dict) else {}
+            name = str(ev.get("tool_name") or info.get("name") or "")
+            params = info.get("parameters") if isinstance(info.get("parameters"), dict) else {}
+            name, params = unwrap_mcp_call(name, params)
+            ra = []
+            if idx not in da_bao:
+                da_bao.add(idx)
+                ra.append({"type": "tool_call", "name": name, "id": idx, "input": params})
+            if str(ev.get("state") or "").upper() == "DONE":
+                # The DONE line carries the tool's output in tool_info.output (agy 1.5.15). The chat
+                # shows a short tail of it under the step, as it does for Claude Code and Codex.
+                ra.append({"type": "tool_result", "id": idx, "status": "",
+                           "content": str(info.get("output") or "")[:2000]})
+            return ra
+
         # Mở mạch: nhặt id hội thoại để lượt sau nối lại được.
         if t in ("init", "session", "conversation", "start", "system"):
             for k in ("conversation_id", "session_id", "conversationId", "sessionId", "id"):
@@ -1563,35 +2278,47 @@ class AntigravityCLI:
             return [{"type": "tool_result", "id": str(ev.get("tool_id") or ev.get("id") or ""),
                      "status": str(ev.get("status") or ""),
                      "content": str(ev.get("output") or ev.get("content") or "")[:2000]}]
-        # Thông báo nội bộ khi task nền xong (pip list, số trang PDF…). Không phải câu người dùng.
-        if t in ("message", "inbox", "task", "task_update", "task_complete", "notification"):
-            return []
         if t == "error":
-            tin = str(ev.get("message") or ev.get("error") or "Antigravity CLI lỗi.")
+            tin = str(ev.get("message") or ev.get("error")
+                      or localefmt.chu("Antigravity CLI lỗi.", "Antigravity CLI error."))
             if _la_loi_chua_dang_nhap(tin):
                 return [{"type": "error",
-                         "content": "Antigravity CLI chưa đăng nhập. Gõ `agy` một lần trên máy "
-                                    "chạy Javis."}]
+                         "content": localefmt.chu("Antigravity CLI chưa đăng nhập. Gõ `agy` một lần trên máy "
+                                                  "chạy Javis.",
+                                                  "Antigravity CLI is not signed in. Type `agy` once on the machine "
+                                                  "running Javis.")}]
             if str(ev.get("severity") or "error") == "warning":
                 return []
-            return [{"type": "error", "content": _loi_user_agy(tin)}]
+            return [{"type": "error", "content": tin[:1500]}]
 
         ra = []
         if t in ("result", "final", "done", "complete"):
             st = ev.get("stats") or ev.get("usage") or {}
+            # Only a stream turn (agy_warm) sums its steps: there `result` is the process's running total. A one-shot
+            # process reports the turn's own numbers in `result` already.
+            _steps = chan.get("_turn_usage") if isinstance(chan, dict) and chan.get("stream_turn") else None
+            if _steps:
+                st = dict(_steps, total_tokens=_steps["input_tokens"] + _steps["output_tokens"])
             if isinstance(st, dict) and st:
+                _cached = int(st.get("cache_read_tokens") or st.get("cached") or 0)
                 ra.append({"type": "usage",
+                           # the thread's size at the turn's last model call (0 = not reported)
+                           "context_tokens": int((chan or {}).get("_context_tokens") or 0)
+                           or int(st.get("input_tokens") or 0) + _cached,
                            "input_tokens": int(st.get("input_tokens")
                                                or st.get("prompt_tokens") or 0),
                            "output_tokens": int(st.get("output_tokens")
                                                 or st.get("completion_tokens") or 0),
                            "total_tokens": int(st.get("total_tokens") or 0),
-                           "cached": int(st.get("cached") or 0)})
+                           # agy names it cache_read_tokens (1.5.15), and its input_tokens leaves
+                           # the cached part out.
+                           "cached": int(st.get("cache_read_tokens") or st.get("cached") or 0)})
             if str(ev.get("status") or "").lower() == "error":
                 e = ev.get("error") or {}
                 tin = str(e.get("message") if isinstance(e, dict) else e) or ""
                 ra.append({"type": "error",
-                           "content": tin[:1500] or "Antigravity CLI kết thúc với lỗi."})
+                           "content": tin[:1500] or localefmt.chu("Antigravity CLI kết thúc với lỗi.",
+                                                                  "Antigravity CLI ended with an error.")})
                 return ra
             # Sự kiện kết thúc mang LẠI TOÀN VĂN câu trả lời trong `response`, trong khi các
             # `text_delta` trước đó đã gom đủ rồi -> gom tiếp là câu trả lời hiện HAI LẦN.
@@ -1599,30 +2326,15 @@ class AntigravityCLI:
             # Nhưng cũng KHÔNG được bỏ hẳn: lượt trả lời ngắn có bản chỉ phát mỗi `result`,
             # không có delta nào. Nên chỉ lấy khi tay trắng - đúng một lần, và không bao giờ
             # rỗng vì lý do "đã bỏ qua chỗ duy nhất có chữ".
-            if any((x or "").strip() for x in cac_manh):
+            if cac_manh:
                 # Vẫn GIỮ LẠI toàn văn để `_chot_van` gọt phần chữ thừa đứng trước nó.
                 if chan is not None:
                     for k in ("response", "content", "text", "output"):
                         v = ev.get(k)
                         if isinstance(v, str) and v.strip():
-                            chan["toan_van"] = _loc_thong_bao_he_thong(v.strip())
+                            chan["toan_van"] = v.strip()
                             break
                 return ra
-
-        # Bước không phải câu trả lời (docs headless: user_input / checkpoint / tool) -
-        # đừng gom `output` của tool thành chữ trợ lý rồi bỏ qua `result.response`.
-        _step = str(ev.get("step_type") or "").lower()
-        if _step in ("user_input", "checkpoint", "tool", "system_message", "system",
-                     "task", "task_update", "notification", "message"):
-            if _step == "tool":
-                info = ev.get("tool_info") if isinstance(ev.get("tool_info"), dict) else {}
-                ten = str(ev.get("tool_name") or info.get("name") or "")
-                if ten:
-                    return [{"type": "tool_call",
-                             "name": ten,
-                             "id": str(ev.get("tool_id") or ev.get("id") or ""),
-                             "input": info.get("parameters") or ev.get("parameters") or {}}]
-            return []
 
         # Còn lại: mọi thứ trông như chữ của trợ lý đều gom vào câu trả lời. Đây là chỗ hứng
         # những hình dạng chưa đo được, nên viết rộng có chủ đích.
@@ -1630,61 +2342,54 @@ class AntigravityCLI:
             for k in ("text_delta", "content", "text", "delta", "message", "response", "output"):
                 v = ev.get(k)
                 if isinstance(v, str) and v:
-                    sach = _loc_thong_bao_he_thong(v)
-                    if sach:
-                        cac_manh.append(sach)
+                    cac_manh.append(v)
                     break
                 if isinstance(v, dict):
                     vv = v.get("text") or v.get("content")
                     if isinstance(vv, str) and vv:
-                        sach = _loc_thong_bao_he_thong(vv)
-                        if sach:
-                            cac_manh.append(sach)
+                        cac_manh.append(vv)
                         break
         return ra
 
 
-_MO_DAU_HE_THONG = (
-    "The following is a <SYSTEM_MESSAGE> not actually sent by the user. "
-    "It is provided by the system as important information to pay attention to."
-)
-# Khối đầy đủ, hoặc bị cắt giữa chừng (chat người dùng dán tới "task-49 fin").
-_KHOI_HE_THONG_RE = re.compile(
-    r"(?:" + re.escape(_MO_DAU_HE_THONG) + r"\s*)?"
-    r"<SYSTEM_MESSAGE>\s*"
-    r"[\s\S]*?"
-    r"(?:</SYSTEM_MESSAGE>|$)",
-    re.IGNORECASE,
-)
-_DONG_TASK_NEN_RE = re.compile(
-    r"^The task has been started in the background\. Waiting for results\.\s*",
-    re.IGNORECASE | re.MULTILINE,
-)
+_MCP_CALL = "call_mcp_tool"
+_HUB_RUN_TOOL = "javis_run_tool"
 
 
-def _loc_thong_bao_he_thong(text: str) -> str:
-    """Gỡ thông báo nội bộ Antigravity (task nền xong) khỏi chữ gửi ra chat.
+def unwrap_mcp_call(name: str, params: dict) -> tuple[str, dict]:
+    """agy's `call_mcp_tool` step -> the tool really called, with its own arguments.
 
-    Ca 15/09: lượt `run-command` chạy nền xong thì `agy` nhét khối
-    `<SYSTEM_MESSAGE> Task id ... finished ... pip list / số trang PDF` vào stream.
-    Vòng đọc gom rộng nên nguyên dump hiện như câu trả lời. Không phải lỗi API hay não kém.
+    agy reaches every MCP tool through one native tool (measured on agy 1.5.15):
+
+        {"ServerName": "javis", "ToolName": "javis_run_tool",
+         "Arguments": {"name": "javis_workflow", "args": {"op": "runs"}},
+         "toolAction": "Calling javis_workflow", "toolSummary": "List workflow runs"}
+
+    and Javis's hub wraps once more behind `javis_run_tool` (the lazy tool tier). Shown as is, the
+    chat read "call_mcp_tool" for every hub call and nothing else. The model's own `toolSummary`
+    rides along so the step label stays readable. Anything else comes back untouched.
     """
-    s = str(text or "")
-    if not s:
-        return ""
-    doi = False
-    if "<SYSTEM_MESSAGE>" in s or _MO_DAU_HE_THONG[:40] in s:
-        moi = _KHOI_HE_THONG_RE.sub("", s)
-        moi = moi.replace(_MO_DAU_HE_THONG, "")
-        doi = moi != s
-        s = moi
-    moi = _DONG_TASK_NEN_RE.sub("", s)
-    if moi != s:
-        doi = True
-        s = moi
-    if not s.strip():
-        return ""
-    return s.strip() if doi else s
+    if name != _MCP_CALL or not isinstance(params, dict):
+        return name, params if isinstance(params, dict) else {}
+    lowered = {str(k).lower(): v for k, v in params.items()}
+    tool = lowered.get("toolname")
+    args = lowered.get("arguments")
+    if isinstance(args, str) and args.strip()[:1] == "{":
+        try:
+            args = json.loads(args)
+        except Exception:  # noqa: BLE001 - a label must never break a turn
+            args = None
+    if not isinstance(tool, str) or not tool.strip():
+        return name, params
+    tool = tool.strip()
+    args = args if isinstance(args, dict) else {}
+    if tool == _HUB_RUN_TOOL and isinstance(args.get("name"), str) and args["name"].strip():
+        tool = args["name"].strip()
+        args = args.get("args") if isinstance(args.get("args"), dict) else {}
+    summary = lowered.get("toolsummary")
+    if isinstance(summary, str) and summary.strip() and "toolSummary" not in args:
+        args = {**args, "toolSummary": summary.strip()}
+    return tool, args
 
 
 def _chot_van(gom: str, toan_van: str) -> str:
@@ -1704,19 +2409,11 @@ def _chot_van(gom: str, toan_van: str) -> str:
     là tự tay xén mất phần đuôi. Không khớp thì giữ nguyên chỗ gom - thà thừa một dòng lạ
     người đọc nhận ra ngay, còn hơn thiếu một đoạn không ai biết là đã mất.
     """
-    gom = _loc_thong_bao_he_thong(gom)
-    toan_van = _loc_thong_bao_he_thong(toan_van)
     if not toan_van or not gom or gom == toan_van:
-        ket = gom
-    elif gom.endswith(toan_van):
-        ket = toan_van
-    else:
-        ket = gom
-    try:
-        from channel_context import gon_nhat_ky_lam_viec
-        return gon_nhat_ky_lam_viec(ket)
-    except Exception:
-        return ket
+        return gom
+    if gom.endswith(toan_van):
+        return toan_van
+    return gom
 
 
 def _la_loi_chua_dang_nhap(loi: str) -> bool:
@@ -1740,7 +2437,8 @@ def kiem_tra_nhanh(timeout: float = 60.0) -> dict:
     """
     cli = find_antigravity_cli()
     if not cli:
-        return {"ok": False, "error": f"Chưa cài Antigravity CLI. {lenh_cai()}"}
+        return {"ok": False, "error": localefmt.chu(f"Chưa cài Antigravity CLI. {lenh_cai()}",
+                                                    f"Antigravity CLI is not installed. {lenh_cai()}")}
     args = [cli]
     if co_co("--output-format"):
         args += ["--output-format", "json"]
@@ -1750,7 +2448,7 @@ def kiem_tra_nhanh(timeout: float = 60.0) -> dict:
         # (xem chú thích dưới) - cắt stdin để nó thoát ngay với mã lỗi thay vì treo đủ timeout.
         r = subprocess.run(args, capture_output=True, text=True, encoding="utf-8",
                            errors="replace", timeout=timeout, creationflags=_no_window(),
-                           stdin=subprocess.DEVNULL)
+                           stdin=subprocess.DEVNULL, env=child_env.for_engine())   # a real agent turn
     except subprocess.TimeoutExpired as e:
         # Hết giờ ở đây gần như LUÔN là "chưa đăng nhập" chứ không phải máy chậm: chưa có phiên
         # thì `agy` mở menu "Select login method" rồi ngồi chờ bàn phím, mà ở đây không có ai
@@ -1765,22 +2463,28 @@ def kiem_tra_nhanh(timeout: float = 60.0) -> dict:
                 _ra += _t
         if _la_loi_chua_dang_nhap(_ra) or "select login method" in _ra.lower():
             return {"ok": False,
-                    "error": "Chưa đăng nhập - CLI đang đứng ở màn chọn cách đăng nhập. Mở "
-                             "terminal trên máy chạy Javis, gõ `agy` rồi làm theo hướng dẫn."}
-        return {"ok": False, "error": "Antigravity CLI không trả lời kịp."}
+                    "error": localefmt.chu("Chưa đăng nhập - CLI đang đứng ở màn chọn cách đăng nhập. Mở "
+                                           "terminal trên máy chạy Javis, gõ `agy` rồi làm theo hướng dẫn.",
+                                           "Not signed in - the CLI is waiting at the sign-in method menu. Open a "
+                                           "terminal on the machine running Javis, type `agy` and follow the steps.")}
+        return {"ok": False, "error": localefmt.chu("Antigravity CLI không trả lời kịp.",
+                                                    "Antigravity CLI did not answer in time.")}
     except Exception as e:
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
     out = (r.stdout or "").strip()
     if r.returncode != 0:
         loi = (r.stderr or out or "").strip()
         if _la_loi_chua_dang_nhap(loi):
-            return {"ok": False, "error": "Chưa đăng nhập. Gõ `agy` một lần trên máy chạy Javis."}
-        return {"ok": False, "error": loi[:400] or f"Thoát mã {r.returncode}"}
+            return {"ok": False, "error": localefmt.chu("Chưa đăng nhập. Gõ `agy` một lần trên máy chạy Javis.",
+                                                        "Not signed in. Type `agy` once on the machine running Javis.")}
+        return {"ok": False, "error": loi[:400] or localefmt.chu(f"Thoát mã {r.returncode}",
+                                                                 f"Exit code {r.returncode}")}
     if not out:
         return {"ok": False,
-                "error": "CLI chạy xong nhưng không in ra gì. Hay gặp khi chạy nền / mạch "
-                         f"chat dài. Thử `agy` trong terminal; nếu vẫn trống thì nâng cấp: "
-                         f"{lenh_cai()}"}
+                "error": localefmt.chu("CLI chạy xong nhưng không in ra gì. Bản cũ có lỗi mất stdout khi chạy "
+                                       f"nền - nâng cấp bằng: {lenh_cai()}",
+                                       "The CLI finished but printed nothing. Old versions lose stdout when run in "
+                                       f"the background - upgrade with: {lenh_cai()}")}
     try:
         d = json.loads(out)
     except json.JSONDecodeError:

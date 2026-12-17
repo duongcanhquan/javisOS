@@ -21,9 +21,9 @@ Trang cho bạn: bộ lọc 8 kỳ và 4 nhà cung cấp, các thẻ tổng kèm
 
 ## Mở ở đâu trong Javis
 
-Mở dashboard (mặc định tại cổng 7777). Trên thanh điều hướng bên trái, bấm mở nhóm **Hệ thống** (nhóm này được ghim ở đáy thanh), rồi bấm mục **Mức dùng** (biểu tượng 📊).
+Mở dashboard (mặc định tại cổng 7777). Trên thanh điều hướng bên trái, bấm mở nhóm **Hệ thống** (nhóm này được ghim ở đáy thanh), chọn **Cài đặt → Mức dùng**.
 
-Đầu trang hiện tiêu đề **Mức dùng** kèm dòng phụ "Token & chi phí theo ngày, theo nhà cung cấp".
+Tab **Mức dùng** chứa các bộ lọc, thống kê token và chi phí.
 
 ## Chế độ tiết kiệm token (khối đầu trang)
 
@@ -149,10 +149,12 @@ Cách so của "Tuần này" và "Tháng này" là cố ý: kỳ đang chạy d�
 
 | Nhãn | Nghĩa là gì |
 |---|---|
-| **Chat** | Lượt gắn với một phiên hội thoại có thật trong lịch sử của bạn |
+| **Chat** | Lượt gắn với một phiên hội thoại có thật trong lịch sử của bạn, kể cả các mạch cũ của nó trước khi Javis nén hội thoại dài sang mạch mới |
 | **Nền (loop/lịch)** | Lượt do Javis tự chạy mà không gắn phiên hội thoại nào: việc định kỳ, nhắc hẹn, việc Kanban, tiêu hoá nguồn, tự học |
 | **Subagent** | Lượt do một agent con được engine gọi ra để làm việc phụ |
 | **Thủ công** | Lượt của phiên bạn gõ tay ngoài Javis |
+
+Trước 0.107.0 mỗi lần hội thoại dài được nén sang mạch mới thì mạch cũ bị tính thành Nền, nên Nền phình to giả (đo 07-13/10/2026: 514,6 triệu trong 722,9 triệu token "nền" thật ra là chat). Bản 0.107.0 nhớ mọi mạch của một hội thoại và quét lại chỉ số một lần để chia lại cho đúng.
 
 Cột **Nền (loop/lịch)** phình to là dấu hiệu rõ nhất rằng bạn đang có loop chạy quá dày. Xem lại chúng ở trang **Việc định kỳ** ([Việc định kỳ & Nhắc hẹn](08-viec-dinh-ky.md)) hoặc trang **Việc** ([Việc / Kanban](21-viec-kanban.md)).
 
@@ -164,7 +166,7 @@ Cột **Chi phí quy đổi** và cột **Quy đổi** trong bảng model đư�
 
 Nghĩa là con số quy đổi luôn là ước lượng, và luôn thấp hơn thực tế nếu bạn dùng model chưa có trong bảng giá. Muốn chính xác hơn thì sửa file đó bằng tay rồi khởi động lại server.
 
-**Số dư thật của OpenRouter** là thứ duy nhất trên trang này là tiền thật. Thẻ "OpenRouter còn" chỉ xuất hiện khi bạn đã lưu key OpenRouter ở trang **Models** (nhóm Kết nối). Javis hỏi thẳng OpenRouter số tín dụng đã nạp và đã dùng, rồi hiện phần còn lại kèm dòng "tiền thật đã dùng $...". Không cắm key thì không có thẻ này, và không có nhà cung cấp nào khác cho lấy số tương đương.
+**Số dư thật của OpenRouter** là thứ duy nhất trên trang này là tiền thật. Thẻ "OpenRouter còn" chỉ xuất hiện khi bạn đã lưu key OpenRouter ở trang **Models** (nhóm Hệ thống). Javis hỏi thẳng OpenRouter số tín dụng đã nạp và đã dùng, rồi hiện phần còn lại kèm dòng "tiền thật đã dùng $...". Không cắm key thì không có thẻ này, và không có nhà cung cấp nào khác cho lấy số tương đương.
 
 ## Các đề xuất tiết kiệm
 
@@ -179,6 +181,45 @@ Danh sách này tự sinh từ chính số liệu của kỳ đang xem. Các ng�
 | **Token/ngày tăng x% so kỳ trước** | Token mỗi ngày của kỳ này gấp từ 1,5 lần kỳ trước | ⚠️ |
 
 Mỗi thẻ kèm một dòng gợi ý hành động cụ thể, ví dụ đề xuất cache thấp khuyên dùng `/compact` hoặc chia phiên, đề xuất opus khuyên hạ model cho việc nhẹ. Ngưỡng 200.000 token cho cảnh báo cache là để trang không kêu ầm lên khi bạn mới dùng vài phút.
+
+## Công cụ hay dùng được ghim sẵn
+
+Khi một brain đấu nhiều nguồn, Javis giấu bớt công cụ và chỉ tìm ra khi cần, để mỗi câu hỏi nhẹ đi. Đổi lại, công cụ nào bạn dùng hằng ngày cũng tốn thêm một vòng "tìm rồi mới gọi".
+
+Từ bản này Javis tự đếm công cụ nào mỗi brain gọi nhiều nhất và **ghim sẵn** vài cái (mặc định tối đa 4, Javis Core tự nới tới 8 khi cần). Công cụ đã ghim được gọi thẳng, bớt một vòng mỗi lần dùng. Việc nền như loop được lợi nhiều nhất.
+
+- Không phải cài gì. Lần đầu ghim và mỗi lần ghim thêm có một thông báo ở chuông.
+- Công cụ lâu không dùng tự rời danh sách. Danh sách của một brain đổi nhiều nhất một lần mỗi ngày.
+- Hỏi Javis "đang ghim công cụ nào" để xem. Nói "đừng ghim công cụ nữa" để tắt.
+- Quyền không đổi: công cụ ghim vẫn theo đúng mức quyền của kết nối và của việc đang chạy.
+
+## Kết quả tool lớn: cất nguyên vẹn, model chỉ đọc phần cần
+
+Nguồn dữ liệu thường trả về nhiều hơn mức model nên đọc. Đo trên một máy thật: mười đơn hàng POS dài 99.000 đến 183.000 ký tự, mười bài viết website dài 242.000. Trước đây model chạy bằng API key bị cắt còn 8.000 ký tự (giữ đầu và cuối, bỏ phần giữa), nên thấy tổng số đơn mà không thấy trọn đơn nào. Các bộ não dùng gói thì nhận nguyên, và trả bằng hạn mức.
+
+Từ bản này, hub xử lý kết quả trước khi model đọc, giống nhau cho mọi bộ não:
+
+- **Lỗi và kết quả nhỏ** được đưa nguyên văn.
+- **Kết quả vừa** chỉ bị bỏ thụt dòng, không mất trường nào. Lớn hơn một chút mà viết tên cột một lần là đủ chỗ thì mọi bản ghi được đưa dưới dạng bảng.
+- **Kết quả lớn** được cất nguyên vẹn (mã hoá, tự xoá sau 24 giờ). Model nhận phần gọn: tổng số, tên các trường, vài bản ghi trọn vẹn và một mã tham chiếu.
+- **Đọc lại hoặc tính toán** bằng tool `javis_query`: chọn trường, lật trang, hoặc chạy một câu SQL chỉ đọc trên toàn bộ bản ghi. Nó cũng tự lật nhiều trang của một tool đọc rồi tính, nên báo cáo cả tháng không còn phải đi qua ngữ cảnh.
+
+Ba tính năng đi kèm:
+
+- **Trinh sát (`javis_scout`).** Việc đọc nhiều nguồn có thể được model chính giao cho **model việc nền** bạn đã chọn ở trang Models. Trinh sát chỉ được đọc, và chỉ kết luận quay về khung chat. Không chạy được thì model chính tự làm như trước.
+- **Chạy code đọc dữ liệu (`javis_code`).** Model viết một đoạn Python ngắn, gọi nhiều tool đọc nối tiếp nhau (lật trang, tra chi tiết từng đơn, ghép hai nguồn), tự tính rồi chỉ in ra kết quả. Dữ liệu thô không đi qua khung chat. Đoạn code chạy trong tiến trình riêng, không có khoá, không đọc file, không ra mạng, và chỉ gọi được tool đọc rõ ràng.
+- **Công thức cho việc định kỳ.** Sau hai lần chạy giống nhau ở hai ngày khác nhau, Javis tự lấy sẵn dữ liệu trước khi model bắt đầu. Javis chỉ làm vậy khi mọi cách hiểu về ngày tháng đều cho cùng một kết quả trong hôm đó, còn không thì chạy như cũ. Chỉ các lệnh đọc rõ ràng mới được lặp lại, và việc nào dùng kỳ không ở dạng `YYYY-MM-DD` (tháng `2026-11`, số tuần, `01/11/2026`) thì không bao giờ được ghi thành công thức. Nếu model vẫn phải tự gọi lại nguồn sau khi đã có dữ liệu lấy sẵn, công thức bị loại sau hai lần. Mỗi công thức là một file trong `<brain>/Javis/recipes/`, xoá file là quên.
+
+Trong một lượt dài còn hai cách bớt nữa, không làm mất gì của model:
+
+- **Kết quả lặp lại.** Model gọi lại đúng công cụ với đúng tham số mà kết quả y hệt lần trước (đọc lại một file, liệt kê lại cùng dữ liệu) thì nhận một dòng tham chiếu tới bản đã có, thay vì cả khối chữ lần nữa. Công cụ vẫn chạy lại thật, nên dữ liệu đã đổi thì model nhận bản mới đầy đủ. Khi lượt dài tới mức Javis phải rút gọn kết quả cũ, nội dung đầy đủ được đặt lại vào chỗ tham chiếu mới nhất. Với Claude Code và Codex, Javis không nhìn thấy hội thoại của chúng nên làm việc này ở cổng hub, cho công cụ và nguồn kết nối của Javis: model hỏi lại ngay sau một tham chiếu thì nhận bản đầy đủ, và khi chúng nén hội thoại thì Javis quên sổ của lượt đó. Claude Code tự lo việc đọc lại một file chưa đổi.
+- **JSON gọn.** Kết quả là JSON có thụt dòng, hoặc chữ Việt bị viết thành `\u1ec7`, được viết lại gọn với cùng nội dung. Kết quả đọc file, terminal, trang web và skill thì giữ nguyên từng ký tự, vì model có thể cần chép đúng để sửa.
+
+Skill dài kiểu "thực đơn" (mỗi yêu cầu chỉ cần một phần, như `javis-builder`: agent HOẶC loop HOẶC plugin) được nạp **có chọn lọc**. Javis tự chọn phần cần nạp trước khi nạp: chấm điểm từng mục theo câu yêu cầu, ở bất kỳ ngôn ngữ nào (chữ Latin, Nga, Ả Rập, Hindi, Trung, Nhật, Hàn, Thái...), luôn kèm các mục luật và quy trình, kèm cả phần mà phần được chọn dặn phải tạo trước (workflow kéo theo mẫu agent), và liệt kê phần còn lại để model lấy thêm bằng một lệnh. Không chắc là nạp cả skill như cũ. Skill dạng một quy trình liền mạch thì luôn nạp đủ, vì một yêu cầu chung cần mọi phần của nó. Javis học từ cách dùng: mục nào model hay phải lấy thêm thì lần sau nạp sẵn. Tính năng bật thử cho khoảng 10% phiên chat của chủ trước, tắt theo mức **Tắt**; xem biến `JAVIS_SKILL_SECTIONS` ở [Cấu hình .env](16-cau-hinh-env.md).
+
+Việc chạy nền (việc Kanban, việc lặp, nhắc hẹn có làm việc) trên bộ não dùng **khóa API** mang **bộ luật việc nền ngắn** thay cho toàn bộ CLAUDE.md, nên phần cố định gửi ở mỗi lần gọi công cụ bớt khoảng 60%. Bộ luật này giữ mọi luật về hành động: làm đúng việc trong mức quyền, không bịa số, báo kết quả về đúng người giao, không hứa suông, không tự tạo thêm việc, plugin mới luôn tắt. Gói thuê bao (Claude Code, ChatGPT, Grok, Antigravity) vẫn mang bộ luật đầy đủ vì không tính tiền theo token. Bật thử cho khoảng 10% việc chạy nền trước, tắt theo mức **Tắt**; xem biến `JAVIS_BG_LEAN_PROMPT` ở [Cấu hình .env](16-cau-hinh-env.md).
+
+Mục **Đề xuất** cuối trang có một dòng cho biết 7 ngày qua kết quả tool đã giữ được bao nhiêu phần trăm ngoài hội thoại, tính cả hai cách trên. Muốn tắt: chọn mức tiết kiệm **Tắt**, hoặc xem các biến `JAVIS_TOOL_RESULT_*`, `JAVIS_RESULT_REPEAT_REFS`, `JAVIS_SCOUT`, `JAVIS_RECIPES` ở [Cấu hình .env](16-cau-hinh-env.md).
 
 ## Số liệu này lấy từ đâu
 
@@ -227,7 +268,7 @@ Nếu bản cài không đọc được log thô (điển hình là bản Docker
 - **Trang báo toàn số 0.** Thường là bản cài không đọc được log thô, hay gặp nhất trên Docker/VPS vì thư mục `~/.claude` và `~/.codex` của bạn không nằm trong container. Từ bản mới, Javis lấy nhật ký nội bộ làm nguồn dự phòng nên vẫn ra số, nhưng chỉ tính từ thời điểm bạn nâng cấp trở đi. Đã nâng cấp mà vẫn 0 thì nghĩa là chưa có lượt chat nào được ghi lại kể từ đó, hãy chat vài câu rồi bấm **↻ Làm mới**.
 - **Số thấp hơn nhiều so với cảm nhận.** Kiểm tra bạn có đang lọc một nhà cung cấp không, và kiểm tra kỳ đang chọn. Ngoài ra phần "Bạn gõ tay" chỉ đếm được khi bạn chạy Claude Code trên **cùng máy** với Javis.
 - **Cắm key Google Gemini nhưng cột API không nhúc nhích.** Lượt Gemini có được ghi vào nhật ký nội bộ, nhưng bộ dựng chỉ mục hiện chỉ nhận các nhà cung cấp OpenRouter, OpenAI và Anthropic vào cột API, nên phần Gemini chưa lên đồ thị này.
-- **Không thấy thẻ "OpenRouter còn".** Thẻ chỉ hiện khi có key OpenRouter trong Cài đặt model và OpenRouter trả lời được. Vào trang **Models** (nhóm Kết nối) kiểm tra key, xem [Models & engine](10-models-va-engine.md).
+- **Không thấy thẻ "OpenRouter còn".** Thẻ chỉ hiện khi có key OpenRouter trong Cài đặt model và OpenRouter trả lời được. Vào trang **Models** (nhóm Hệ thống) kiểm tra key, xem [Models & engine](10-models-va-engine.md).
 - **Trang hiện bảng đơn giản kiểu "Hôm nay / Tổng tích luỹ" thay vì bộ lọc kỳ.** Đó là giao diện dự phòng, xuất hiện khi tệp giao diện mới chưa nạp được. Tải lại trang, xoá cache trình duyệt nếu cần.
 - **Chi phí quy đổi hiện "-" cho model mình đang dùng.** Model đó chưa có trong bảng giá `server/usage_pricing.json`. Đây là bảng cập nhật tay, thêm dòng cho model của bạn rồi khởi động lại server.
 - **Vừa nâng cấp Javis nhưng trang chưa có gì đổi.** Trang này có phần chạy ở backend, nên sau khi cập nhật cần **khởi động lại server** rồi mới tải lại trang.

@@ -24,6 +24,10 @@ const root = path.join(__dirname, "..", "..");
 const read = (p) => fs.readFileSync(path.join(root, p), "utf8");
 const con = read("dashboard/console.js");
 const html = read("dashboard/index.html");
+// 0.55.14 đưa chữ tiếng Việt vào từ điển i18n: console.js không còn nhúng cứng câu chữ mà
+// gọi `window.t("khoa")`. Nạp CHÍNH vi.json làm từ điển cho bệ đỡ bên dưới, nên khẳng định
+// "nói rõ là không thấy" vẫn kiểm đủ hai vế: mã gọi đúng khoá VÀ khoá đó mang đúng câu.
+const VI = JSON.parse(read("dashboard/i18n/vi.json"));
 
 let fails = [];
 function check(name, cond, extra) {
@@ -37,6 +41,7 @@ check("bóc được hàm _vtNameSearch từ console.js", src.length > 0);
 
 // Bệ đỡ tối thiểu: chỉ những thứ hàm thật sự chạm tới.
 const STUB = `
+  const window = { t: tra };
   const box = { innerHTML: "" };
   const document = { getElementById: () => box };
   const fbrain = () => "Brain Default";
@@ -50,14 +55,23 @@ const STUB = `
   };
 `;
 
+// Bản sao tối giản của `t()` trong dashboard/i18n/index.js: tra vi.json rồi thay chỗ {ten}.
+// Thiếu khoá thì trả về chính khoá, đúng như hàng thật - nên một khoá viết sai trong console.js
+// sẽ lộ ra ở khẳng định bên dưới chứ không âm thầm xanh.
+function tra(key, bien) {
+  const v = VI[String(key || "")];
+  if (v == null) return String(key || "");
+  return String(v).replace(/\{(\w+)\}/g, (m, ten) => (bien && bien[ten] != null ? String(bien[ten]) : m));
+}
+
 function chay(fetchGia) {
   const calls = [];
   // Ghi lại URL ngay ở đây: `calls` là thứ duy nhất test soi được, và nó phải đếm cả request
   // lẫn lượt bò để so hai đường với nhau.
   const fetchDem = async (u, ...r) => { calls.push(String(u)); return fetchGia(u, ...r); };
-  const factory = new Function("calls", "fetch", STUB + src
+  const factory = new Function("calls", "fetch", "tra", STUB + src
     + "\n return { fn: _vtNameSearch, ket: () => _render, hop: () => box };");
-  const o = factory(calls, fetchDem);
+  const o = factory(calls, fetchDem, tra);
   return { calls, ...o };
 }
 
@@ -76,9 +90,15 @@ const okFetch = async () => ({ ok: true, status: 200, json: async () => dapAn })
   check("và chỉ gửi ĐÚNG 1 request", urls.length === 1, urls.length);
   check("request đó là /files/search", urls[0] && urls[0].indexOf("/files/search?") === 0, urls[0]);
   check("hỏi đúng mode=name", /mode=name/.test(urls[0] || ""));
+  check("cây thư mục yêu cầu cả thư mục", /include_dirs=true/.test(urls[0] || ""));
   check("có kèm brain và limit", /brain=Brain%20Default/.test(urls[0] || "") && /limit=\d+/.test(urls[0] || ""),
         urls[0]);
   const ket = a.ket() || [];
+  const folderSearch = chay(async () => ({ ok: true, json: async () => ({items: [
+    {name: "Tài liệu", path: "brain/Tài liệu", type: "dir", ext: ""}
+  ]}) }));
+  await folderSearch.fn("tai lieu");
+  check("giữ loại thư mục để mở cây thay vì mở trình sửa", folderSearch.ket()[0].type === "dir");
   check("vẽ ra đúng kết quả server trả về", ket.length === 1 && ket[0].name === "KPI Funnel Webinar.md", ket);
   check("giữ nguyên path của server (đúng quy ước openNote đang dùng)",
         ket[0] && ket[0].path === "00 - Dashboard/KPI Funnel Webinar.md", ket[0] && ket[0].path);

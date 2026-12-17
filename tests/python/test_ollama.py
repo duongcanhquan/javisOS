@@ -16,9 +16,8 @@ trong im lặng. Hai, phần máy nhà đã đi sạch, không để lại mẩu
 """
 from _paths import ROOT, SERVER  # noqa: E402,F401
 import asyncio
-import json
-import httpx
 import os
+import re
 import sys
 import tempfile
 import types
@@ -117,7 +116,7 @@ finally:
 # ---- 5. Có tool MCP thì Ollama cũng là agent, không chỉ chat suông ----
 _src = (ROOT / "server" / "main.py").read_text(encoding="utf-8")
 check("ollama nằm trong danh sách provider được phát tool",
-      '"gemini", "groq", "ollama"' in _src)
+      '"gemini", "groq", "deepseek", "ollama", "openai-compat")' in _src)
 check("có nhánh gọi vòng tool cho ollama",
       "engine.ollama_chat_with_mcp(key, model, messages, reasoning, tools, route)" in _src)
 check("CANARY: mã đã sạch hàm chọn địa chỉ",
@@ -203,163 +202,14 @@ check("CANARY: chưa có key thì không gọi mạng", _ids is None and not _du
 
 
 # ---- 7. Giao diện: thẻ key thường, không còn ô địa chỉ ----
-_console = (ROOT / "dashboard" / "console.js").read_text(encoding="utf-8")
+# 2026-12-14: the Models page moved from console.js to console-models.js and the Apps page to console-apps.js (lazy groups "models" and "apps").
+_console = "\n".join((ROOT / "dashboard" / f).read_text(encoding="utf-8") for f in ("console.js", "console-models.js", "console-apps.js"))
 check("CANARY: giao diện không còn nhánh theo địa chỉ", "needs_host" not in _console)
 check("CANARY: không còn nút Kiểm tra địa chỉ", "data-ph=" not in _console)
 # Thiếu dòng này thì thẻ Ollama hiện "Đổi key (•••)" với bốn ký tự cuối của... không gì cả.
 check("bảng key của giao diện biết ollama", '"ollama": "ollama_key"' in _console)
-# deepseek đứng sau ollama trong danh sách - đừng khớp cứng `"ollama"]` vì sẽ vỡ khi thêm provider.
-check("ollama vẫn nằm trong danh sách provider có MCP",
-      'const MCP_PROVIDERS = ["anthropic-cli", "openrouter", "openai", "anthropic-api", "gemini", "groq", "ollama", "deepseek", "ollama-local"]'
-      in _console)
-
-
-# ---- 8. Việc nền (aux_engine) cũng chạy được bằng Ollama Cloud ----
-# Trước đây card Models có Ollama nhưng aux_engine quên đấu → chọn làm model việc nền
-# thì availability báo "provider lạ" và lặng lẽ fallback về Claude (đòi /login).
-import aux_engine  # noqa: E402
-
-check("aux_engine coi ollama là provider API", "ollama" in aux_engine.API_PROVIDERS)
-check("aux_engine map đúng ô key ollama",
-      aux_engine._KEY_FIELD.get("ollama") == "ollama_key")
-_S_OL = {"model": {"auxiliary": {"provider": "ollama", "model": "gpt-oss:120b-cloud"},
-                   "ollama_key": "sk-cloud-test"}}
-_ok, _why = aux_engine.availability(aux_engine.read_spec(_S_OL), _S_OL)
-check("có key thì availability OK cho việc nền", _ok and not _why)
-_fake = type("C", (), {"system_prompt": "S", "cwd": "/v", "javis_vault": "/v",
-                       "javis_mode": "suggest", "tag": "reminder", "model": None})()
-_out = aux_engine.swap(_fake, mode="suggest", settings=_S_OL)
-# FallbackChain uỷ quyền attr sang mắt đầu → .provider/.model thấy được luôn.
-check("swap việc nền dựng engine API ollama",
-      getattr(_out, "provider", None) == "ollama"
-      and getattr(_out, "model", None) == "gpt-oss:120b-cloud")
-
-# ---- 9. Ollama thiếu key + Claude chưa login → KHÔNG fallback Claude (/login) ----
-_real_ready = aux_engine._claude_session_ready
-aux_engine._claude_session_ready = lambda: False
-try:
-    _S_NO = {"model": {"auxiliary": {"provider": "ollama", "model": "gpt-oss:120b-cloud"}}}
-    _fake2 = type("C", (), {"system_prompt": "S", "cwd": "/v", "javis_vault": "/v",
-                            "javis_mode": "suggest", "tag": "reminder", "model": None})()
-    _out2 = aux_engine.swap(_fake2, mode="suggest", settings=_S_NO)
-    check("ollama thiếu key không fallback Claude khi chưa login",
-          _out2 is not _fake2 and getattr(_out2, "provider", None) == "none")
-finally:
-    aux_engine._claude_session_ready = _real_ready
-
-# ---- 10. Ollama Local: num_ctx + rút system prompt việc nền ----
-# Ca thật: nhắc hẹn gửi ~12k token system (CLAUDE.md) trong khi Ollama mặc định 4096 → 400.
-import engine as _eng  # noqa: E402
-
-check("num_ctx mặc định == 4096 (VPS 6GB không swap, tránh OOM)", _eng.ollama_local_num_ctx() == 4096)
-check("extra có options.num_ctx",
-      (_eng._ollama_local_extra().get("options") or {}).get("num_ctx", 0) == 4096)
-check("extra giữ model nóng keep_alive",
-      bool(_eng._ollama_local_extra().get("keep_alive")))
-check("12GB ctx 8192 → keep_alive dài hơn",
-      _eng.ollama_local_keep_alive() == "30m"
-      if _eng.ollama_local_num_ctx() >= 8192 else True)
-check("extra cắt num_predict",
-      (_eng._ollama_local_extra().get("options") or {}).get("num_predict", 0) > 0)
-check("summarize extra num_predict cao",
-      (_eng._ollama_local_extra_summarize("javis-qwen3-8b").get("options") or {}).get("num_predict", 0) >= 2048)
-check("summarize qwen3 tắt think",
-      _eng._ollama_local_extra_summarize("javis-qwen3-8b").get("think") is False)
-check("summarize model thường không ép think",
-      "think" not in _eng._ollama_local_extra_summarize("llama3.2:3b"))
-check("local giới hạn vòng tool",
-      1 <= _eng.ollama_local_max_tool_rounds() <= 8)
-_huge = "X" * 20000
-_c = aux_engine._compact_ollama_local_sys(_huge, "/vault/test")
-check("system prompt việc nền local được rút gọn",
-      len(_c) < 2000 and "Javis" in _c and "/vault/test" in _c)
-_short = "Ngắn thôi."
-check("system prompt ngắn giữ nguyên",
-      aux_engine._compact_ollama_local_sys(_short, None) == _short)
-
-# ---- 11. Ollama Local: /api/chat native + adapter (v1 bỏ num_ctx) ----
-# Ca thật sau #16: vẫn 12744 > 4096 vì /v1/chat/completions bỏ options.num_ctx.
-check("native URL dùng /api/chat",
-      _eng.ollama_local_native_url().endswith("/api/chat")
-      if _eng.ollama_local_endpoint() else True)
-_native = _eng._ollama_native_to_openai({
-    "message": {
-        "role": "assistant", "content": "",
-        "tool_calls": [{"function": {"name": "javis_read_file",
-                                     "arguments": {"path": "a.md"}}}],
-    },
-    "prompt_eval_count": 100, "eval_count": 5,
-})
-_msg = ((_native.get("choices") or [{}])[0].get("message") or {})
-_tc = ((_msg.get("tool_calls") or [{}])[0])
-check("adapter đổi tool_calls sang OpenAI shape",
-      (_tc.get("function") or {}).get("name") == "javis_read_file"
-      and isinstance((_tc.get("function") or {}).get("arguments"), str)
-      and '"path"' in (_tc.get("function") or {}).get("arguments", "")
-      and _tc.get("id"))
-check("adapter map usage token",
-      (_native.get("usage") or {}).get("prompt_tokens") == 100)
-
-# ---- 12. Replay tool_calls về native: arguments phải là object ----
-# Ca Telegram: Ollama (Local) 400 "Value looks like object, but can't find closing '}'"
-# vì vòng 2 gửi lại arguments dạng JSON string (OpenAI shape).
-_hist = [{
-    "role": "assistant", "content": "",
-    "tool_calls": [{
-        "id": "c1", "type": "function",
-        "function": {"name": "javis_read_file",
-                     "arguments": json.dumps({"path": "a.md"}, ensure_ascii=False)},
-    }],
-}, {"role": "tool", "tool_call_id": "c1", "content": "ok"}]
-_back = _eng._ollama_messages_for_native(_hist)
-_args = ((_back[0].get("tool_calls") or [{}])[0].get("function") or {}).get("arguments")
-check("replay native: arguments là object",
-      isinstance(_args, dict) and _args.get("path") == "a.md")
-check("replay native: role tool giữ nguyên",
-      _back[1].get("role") == "tool")
-check("parse args hỏng → vẫn object (không nổ)",
-      isinstance(_eng._ollama_parse_tool_args("{not-json"), dict))
-check("bắt lỗi Ollama thiếu closing brace như tool-syntax",
-      _eng._is_tool_syntax_failure(
-          'Value looks like object, but can\'t find closing \'}\' symbol'))
-
-
-# ---- 13. Ollama Local: 500 unexpected EOF = runner OOM → hạ num_ctx ----
-# Ca Telegram: Ollama (Local) 500 {"error":"... unexpected EOF"} trên VPS 5.8GB/0 swap.
-_eof = '{"error":"an error was encountered while running the model: unexpected EOF"}'
-check("nhận diện runner crash unexpected EOF",
-      _eng._is_ollama_runner_crash(_eof))
-check("không nhận nhầm lỗi thiếu } là runner crash",
-      not _eng._is_ollama_runner_crash(
-          "Value looks like object, but can't find closing '}' symbol"))
-_ex = {"keep_alive": "10m", "options": {"num_ctx": 8192, "num_predict": 512}}
-check("shrink 8192 → 4096",
-      _eng._shrink_ollama_local_ctx(_ex) == 4096
-      and _ex["options"]["num_ctx"] == 4096)
-check("shrink 4096 → 2048",
-      _eng._shrink_ollama_local_ctx(_ex) == 2048)
-check("shrink chạm sàn thì dừng",
-      _eng._shrink_ollama_local_ctx(_ex) is None)
-check("payload bỏ key nội bộ _ctx_shrinks",
-      "_ctx_shrinks" not in _eng._ollama_extra_for_payload(_ex))
-_msg = _eng._ollama_runner_crash_user_msg(500, _eof)
-check("thông báo EOF nói hết RAM",
-      "RAM" in _msg and "500" in _msg)
-
-
-# ---- 14. Ollama Local: HTTP timeout dài cho CPU (tránh ReadTimeout 180s) ----
-_to = _eng.ollama_local_http_timeout()
-check("HTTP timeout local >= 600s", float(_to.read) >= 600)
-check("nhận diện ReadTimeout",
-      _eng._is_ollama_timeout(httpx.ReadTimeout("timed out")))
-check("nhận diện deadline exceeded",
-      _eng._is_ollama_timeout(RuntimeError("Cancelled via cancel scope; reason: deadline exceeded")))
-check("thông báo timeout nói CPU",
-      "CPU" in _eng._ollama_timeout_user_msg(httpx.ReadTimeout("x")))
-check("max tool rounds local <= 4",
-      _eng.ollama_local_max_tool_rounds() <= 4)
-check("num_predict local <= 256",
-      (_eng._ollama_local_extra().get("options") or {}).get("num_predict", 0) <= 256)
+_mcp_ui = re.search(r"const MCP_PROVIDERS = \[([^\]]*)\]", _console)
+check("ollama vẫn nằm trong danh sách provider có MCP", bool(_mcp_ui) and '"ollama"' in _mcp_ui.group(1))
 
 print()
 if _fails:

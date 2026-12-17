@@ -139,7 +139,7 @@ check("mật khẩu vẫn là cái cũ", c.verify_password("matkhau123") is True
       and c.verify_password("cuasau123456") is False)
 
 _src = (SERVER / "main.py").read_text(encoding="utf-8")
-_khoi_settings = _src[_src.index('elif section == "password":'):_src.index('    else:\n        return JSONResponse({"ok": False, "error": "section không hợp lệ"}')]
+_khoi_settings = _src[_src.index('elif section == "password":'):_src.index('    else:\n        return JSONResponse({"ok": False, "error": localefmt.chu("section không hợp lệ"')]
 check("CANARY: nhánh đó không còn băm mật khẩu nào cả", "hash_password" not in _khoi_settings)
 
 # Endpoint đổi mật khẩu phải đòi SESSION trình duyệt, không nhận token API - cùng lý do với
@@ -153,7 +153,10 @@ check("CANARY: /auth/password KHÔNG nằm trong danh sách miễn đăng nhập
 # ============================================================
 # 6. Dashboard đã nối đúng đường (cả HAI bề mặt tài khoản)
 # ============================================================
-_console = (ROOT / "dashboard" / "console.js").read_text(encoding="utf-8")
+# 2026-12-13: the Settings, Mascot, Usage and Updates pages moved from console.js to console-settings.js (lazy group
+# "settings"); what this test pins about them is read from both files together.
+_console = (ROOT / "dashboard" / "console.js").read_text(encoding="utf-8") + "\n" + (
+    ROOT / "dashboard" / "console-settings.js").read_text(encoding="utf-8")
 _app = (ROOT / "dashboard" / "app.js").read_text(encoding="utf-8")
 _html = (ROOT / "dashboard" / "index.html").read_text(encoding="utf-8")
 

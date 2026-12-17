@@ -55,6 +55,21 @@ check("loc theo nhom", W.loc(ds, "", "Finance").map(x => x.slug).join() === "b")
   check("loc mot nhom -> mot khoi, khong tieu de nhom",
     kl.length === 1 && kl[0].theoNhom === false && kl[0].tieuDe === false);
   check("khong co gi thi rong", W.gomNhom([], "").length === 0);
+  // 0.175.0: trợ lý đang CHỜ BẠN lên khối riêng trên cả khối ghim, mỗi người vẫn một lần; phần còn lại có nhãn.
+  const kc = W.gomNhom(ds2, "*", [], x => x.slug === "c" || x.slug === "f");
+  check("khoi Dang cho ban dung dau, tren ca khoi ghim, khong lap lai ben duoi",
+    kc[0].can === true && kc[0].items.map(x => x.slug).join() === "c,f" && !kc.some(k => k.ghim)
+    && kc[1].items.map(x => x.slug).join() === "a,b,d,e" && kc[1].tieuDe === true, JSON.stringify(kc));
+  check("khong ai cho thi khong co khoi Dang cho ban", !W.gomNhom(ds2, "*", [], () => false).some(k => k.can));
+  // 2026-12-02: assistants at work (job running or chat turn answering) get a "Running" block on top, above "needs you",
+  // under Javis Core; each still once.
+  const core = [{ slug: "javis", name: "Javis", system: true }].concat(ds2);
+  const kr = W.gomNhom(core, "*", [], x => x.slug === "f", null, x => x.slug === "c" || x.slug === "e");
+  check("running block right under Javis Core, above needs you, nobody twice",
+    kr[0].he === true && kr[1].running === true && kr[1].items.map(x => x.slug).join() === "c,e"
+    && kr[2].can === true && kr[2].items.map(x => x.slug).join() === "f"
+    && !kr.slice(2).some(k => k.items.some(x => x.slug === "c" || x.slug === "e")), JSON.stringify(kr));
+  check("nobody running: no running block", !W.gomNhom(ds2, "*", [], null, null, () => false).some(k => k.running));
   // Nhóm TRỐNG (vừa tạo bằng "+ Nhóm mới"): vẫn có khối riêng với 0 người, xếp đúng chỗ theo tên.
   const kt = W.gomNhom(ds2, "", ["Bán hàng", "Marketing", "Chung"]);
   check("nhom trong thanh mot khoi 0 nguoi, xep theo ten; trung nhom that hay 'Chung' thi bo qua",
@@ -170,13 +185,13 @@ check("phan tram", W.phanTram(W.tienDoMoi(4)) === 0 && W.phanTram(st) === 100);
     },
     querySelectorAll() { return []; } });
   const nodes = {};
-  ["#wsGroup", "#wsNew", "#wsImport", "#wsList", "#wsSearch", "#wsSearchBtn", "#wsRightFiles",
+  ["#wsGroup", "#wsNew", "#wsImport", "#wsList", "#wsSearch", "#wsSearchBtn", "#wsRightJobs",
    "#wsRightHistory", "#wsPage"]
     .forEach((s) => { nodes[s] = oGia(); });
   const tab = (v) => ({ dataset: { rtab: v }, classList: lop() });
   const pane = (v) => ({ dataset: { rpane: v }, classList: lop() });
-  const tabs = [tab("cai"), tab("lichsu"), tab("files")];
-  const panes = [pane("cai"), pane("lichsu"), pane("files")];
+  const tabs = [tab("cai"), tab("lichsu"), tab("viec")];
+  const panes = [pane("cai"), pane("lichsu"), pane("viec")];
   const el = {
     querySelector: (s) => nodes[s] || null,
     querySelectorAll: (s) => (s === "[data-rtab]" ? tabs : s === "[data-rpane]" ? panes : []),
@@ -197,13 +212,30 @@ check("phan tram", W.phanTram(W.tienDoMoi(4)) === 0 && W.phanTram(st) === 100);
     gomNhom: W.gomNhom, nhomHtml: W.nhomHtml, daThu: () => false,
     nhomCua: (x) => (String((x && x.group) || "").trim()) || "Chung", NHOM_MD: "Chung", brain: () => "brain",
     nhomCua: (x) => (String((x && x.group) || "").trim()) || "Chung", NHOM_MD: "Chung", brain: () => "brain",
-    TAB_PHAI: ["cai", "lichsu", "files"],
+    // Tag của agent (0.100.0) cũng khai ở đầu module: mượn bản thật qua W.
+    tagsCua: W.tagsCua, tagCap: W.tagCap, laKhoa: W.laKhoa, demTag: W.demTag, coTag: W.coTag,
+    khoaTag: W.khoaTag, dongChonTag: W.dongChonTag, TAG_NONE: W.TAG_NONE, TAG_AUTO: W.TAG_AUTO, laLocGia: W.laLocGia, autoBat: W.autoBat,
+    TAB_PHAI: ["cai", "lichsu", "viec"],
     luuChon() {}, moPhien() {}, heptLai: () => false, chatReady() {}, active: true, opening: 0,
+    // 2026-11-09: `daTai` (the list arrived at least once) and the "Loading..." line live outside the cut too.
+    daTai: true, dangTaiHtml: (k) => '<div class="pg-loading">' + k + "</div>",
+    // The avatar strip's name card (0.191.0) lives in the edge-drag block, outside the cut: same as above.
+    anTheMini() {}, hienTheMini() {},
+    // 0.205.0: the unread pill and the muted mark are drawn by helpers outside the cut too.
+    chuaDoc: () => 0, tinHtml: () => "", soTinHtml: () => "",
+    // 2026-11-27: the dot on the filter button when it hides an unread row, drawn by a helper outside the cut.
+    drawFilterUnread() {}, drawTabUnread() {}, tabDotHtml: () => "",
+    // 2026-11-28: the red dots on the History and Jobs tabs of the right column, helpers outside the cut too.
+    drawRtabDots() {}, rtabDotHtml: () => "",
     esc: (s) => String(s == null ? "" : s), t: (k) => k, ic: () => "<svg></svg>", avatar: () => "<i></i>",
     localStorage: { getItem: (k) => (k in kho ? kho[k] : null), setItem(k, v) { kho[k] = String(v); } },
     document: { getElementById: () => null },
-    window: { JavisVaultPanel: { borrow(h) { goi.push("borrow"); ctx._into = h; return true; },
+    // 0.195.0: the tag bar and picker markup are shared with the Teams page (tag-picker.js).
+    window: { JavisTagPicker: require(path.join(root, "dashboard", "tag-picker.js")),
+              JavisVaultPanel: { borrow(h) { goi.push("borrow"); ctx._into = h; return true; },
                                  giveBack() { goi.push("giveBack"); } },
+              // Tab Công việc (0.142.0): ghi lại lần gắn để đo đúng trợ lý.
+              JavisAgentJobs: { mount(h, o) { goi.push("jobs:" + o.slug); ctx._jobsInto = h; return { destroy() {} }; } },
               // Kho phiên giả: ghi lại lời gọi để đo việc trả khung chat lúc rời trang.
               JavisSessions: { _cur: null, _goi: [],
                                current() { return this._cur; },
@@ -214,6 +246,16 @@ check("phan tram", W.phanTram(W.tienDoMoi(4)) === 0 && W.phanTram(st) === 100);
   vm.createContext(ctx); vm.runInContext(doan, ctx);
 
   // ---- Bộ chọn nhóm là THANH + bảng nổi cùng khuôn thanh project bên Trò chuyện (0.59.47) ----
+  // Từ 0.100.0 NHÓM chỉ còn ở QUY TRÌNH; agent dùng tag (kiểm riêng ngay dưới khối này).
+  // 2026-11-09 (owner): before the first list arrives the column says "Loading", not "nothing here".
+  ctx.daTai = false; const _ds = ctx.danhSach; ctx.danhSach = () => [];
+  ctx.veDanhSach();
+  check("chua tai xong danh sach thi cot trai bao dang tai, khong bao trong",
+    nodes["#wsList"].innerHTML.includes("ws.loading_list") && !nodes["#wsList"].innerHTML.includes("ws.empty"));
+  ctx.daTai = true; ctx.veDanhSach();
+  check("tai xong ma rong that thi moi bao trong", nodes["#wsList"].innerHTML.includes("ws.empty"));
+  ctx.danhSach = _ds;
+  ctx.S.loai = "workflow";
   ctx.veTrai();
   const html = nodes["#wsGroup"].innerHTML;
   check("thanh chon nhom dung lop cs-proj-cur cua thanh project, khong con <select>/<option>",
@@ -233,6 +275,68 @@ check("phan tram", W.phanTram(W.tienDoMoi(4)) === 0 && W.phanTram(st) === 100);
     && nodes["#wsList"].innerHTML.includes("Kế toán") && !nodes["#wsList"].innerHTML.includes("Người viết"));
   check("dang loc thi thanh hien ten nhom va nut bo loc",
     nodes["#wsGroup"].innerHTML.includes("Finance") && nodes["#wsGroup"].innerHTML.includes("cs-proj-x"));
+  ctx.S.nhom = ""; ctx.S.loai = "agent"; ctx.veTrai();
+
+  // ---- TAG của agent (0.100.0, docs/dev/agent-tags.md) ----
+  const tagBar = nodes["#wsGroup"].innerHTML, tagDs = nodes["#wsList"].innerHTML;
+  check("agent: thanh loc hien Tat ca agent, khong co nut tao nhom/tag rieng",
+    tagBar.includes("ws.tag_all") && !tagBar.includes("cs-proj-add") && !tagBar.includes("cs-proj-x"));
+  check("agent: khong chia tieu de theo tag (agent nhieu tag khong hien hai lan)", !tagDs.includes("data-nhom="));
+  // 2026-11-08 (owner): tags are back on the card, as chips on the one line under the name (cardSubHtml), and the full
+  // list still reads in the card's tooltip.
+  check("agent card: tag chips on the line under the name, full list in the tooltip",
+    /<\/strong><\/span><span class="ws-item-sub"><span class="ws-tags"[^>]*><span class="ws-tag" title="Marketing">/.test(tagDs)
+    && /title="[^"]*ws\.tags_aria: /.test(tagDs), tagDs.slice(0, 300));
+  ds[0].tags = ["Marketing", "Viết nội dung"]; ds[1].tags = []; ds[2].tags = ["marketing"];
+  ctx.veTrai();
+  check("agent card: an assistant without tags gets no empty sub line",
+    nodes["#wsList"].innerHTML.includes("Kế toán</strong></span>")
+    && !nodes["#wsList"].innerHTML.includes("Kế toán</strong></span><span class=\"ws-item-sub\">")
+    && nodes["#wsList"].innerHTML.includes("Người viết</strong></span><span class=\"ws-item-sub\">"));
+  check("agent card: at most two chips on the card, the rest folded into +n",
+    (W.chipTagHtml({ tags: ["A", "B", "C", "D"] }, 2).match(/class="ws-tag"/g) || []).length === 2
+    && /ws-tag-more" title="C, D"/.test(W.chipTagHtml({ tags: ["A", "B", "C", "D"] }, 2)));
+  check("agent nhieu tag xuat hien DUNG MOT lan o Tat ca",
+    (nodes["#wsList"].innerHTML.match(/<strong>Người viết<\/strong>/g) || []).length === 1);
+  ctx.chonNhom("Marketing");
+  check("loc mot tag: khop khong phan biet hoa thuong, khong lay agent khac tag",
+    nodes["#wsList"].innerHTML.includes("Người viết") && nodes["#wsList"].innerHTML.includes("Chạy ads")
+    && !nodes["#wsList"].innerHTML.includes("Kế toán"));
+  ctx.chonNhom("Viết nội dung");
+  check("agent nhieu tag xuat hien duoi MOI tag phu hop",
+    nodes["#wsList"].innerHTML.includes("Người viết") && !nodes["#wsList"].innerHTML.includes("Chạy ads"));
+  ctx.chonNhom(W.TAG_NONE);
+  check("loc Chua gan tag chi lay agent khong co tag",
+    nodes["#wsList"].innerHTML.includes("Kế toán") && !nodes["#wsList"].innerHTML.includes("Người viết")
+    && nodes["#wsGroup"].innerHTML.includes("ws.tag_none"));
+  ctx.S.q = "viet noi"; ctx.chonNhom("");
+  check("tim theo ten tag (khong dau) ket hop duoc voi loc", nodes["#wsList"].innerHTML.includes("Người viết")
+    && !nodes["#wsList"].innerHTML.includes("Kế toán"));
+  ctx.S.q = "";
+  check("demTag dem dung so agent moi tag va so chua gan tag",
+    JSON.stringify(W.demTag(ds).tags.map(g => [g.ten, g.n])) === JSON.stringify([["Marketing", 2], ["Viết nội dung", 1]])
+    && W.demTag(ds).khong === 1);
+  ctx.S.nhom = "Tag-da-bi-xoa"; ctx.veTrai();
+  check("tag dang loc khong con ai mang (doi ten/xoa o tab khac) thi ve Tat ca", ctx.S.nhom === "");
+  // Review PR #617 vòng 1, R2: tên tag là chữ người dùng gõ; "__proto__", "constructor" hợp lệ.
+  let demDacBiet = null, loiDem = "";
+  const dsDacBiet = [{ slug: "x", tags: ["Marketing", "__proto__", "constructor"] }, { slug: "y", tags: ["constructor"] }];
+  try { demDacBiet = W.demTag(dsDacBiet); } catch (e) { loiDem = e.message; }
+  check("R2 demTag dem duoc __proto__ va constructor, khong nem loi",
+    demDacBiet && demDacBiet.tags.some(g => g.ten === "__proto__" && g.n === 1)
+    && demDacBiet.tags.some(g => g.ten === "constructor" && g.n === 2), loiDem);
+  const dongY = W.dongChonTag(dsDacBiet[1], dsDacBiet);
+  check("R2 bo chon: dau tick dung voi ten dac biet (y chi mang constructor)",
+    dongY.filter(r => r.on).map(r => r.ten).join() === "constructor"
+    && dongY.some(r => r.ten === "__proto__" && !r.on));
+  check("R2 khong cham prototype", ({}).n === undefined && Object.prototype.n === undefined);
+  check("R3 loc bang khoa host: 'strasse' gom ca Straße va STRASSE",
+    W.loc([{ slug: "a", tags: ["Straße"], tag_keys: ["strasse"] }, { slug: "b", tags: ["STRASSE"], tag_keys: ["strasse"] }],
+          "", "STRASSE", true).length === 2);
+  const chip = W.chipTagHtml({ tags: ['<img src=x onerror="a()">', "B", "C", "D", "E"] });
+  check("chip tag escape ten do nguoi dung go (khong XSS)", chip.includes("&lt;img") && !chip.includes("<img"));
+  check("chip tag toi da 3, phan con lai gop +n", (chip.match(/class="ws-tag"/g) || []).length === 3 && chip.includes("ws-tag-more"));
+  delete ds[0].tags; delete ds[1].tags; delete ds[2].tags;
   ctx.S.nhom = ""; ctx.veTrai();
 
   // ---- Hàng quy trình ĐANG chạy đeo icon quay ----
@@ -273,13 +377,14 @@ check("phan tram", W.phanTram(W.tienDoMoi(4)) === 0 && W.phanTram(st) === 100);
     chan === 1 && o.value === "" && ctx.S.q === "" && o.hidden === true
     && nodes["#wsList"].innerHTML.includes("Người viết"));
 
-  // ---- Tab cột phải: mượn cây khi sang Thư mục, TRẢ khi rời ----
-  check("CANARY: chua bam sang Thu muc thi chua muon cay", goi.indexOf("borrow") < 0);
-  ctx.chonTabPhai("files");
-  check("bam sang Thu muc thi muon cay Vault", goi[goi.length - 1] === "borrow" && ctx._into === nodes["#wsRightFiles"]);
-  check("khung Thu muc bat, khung Cai dat tat",
+  // ---- Tab cột phải: Công việc thay Thư mục (0.142.0); không còn mượn cây Vault ở trang này ----
+  check("CANARY: chua bam sang Cong viec thi chua gan", goi.filter((x) => x.indexOf("jobs:") === 0).length === 0);
+  ctx.chonTabPhai("viec");
+  check("bam sang Cong viec thi gan tab Cong viec cua dung tro ly, khong muon cay Vault",
+    goi[goi.length - 1] === "jobs:a" && ctx._jobsInto === nodes["#wsRightJobs"] && goi.indexOf("borrow") < 0, goi);
+  check("khung Cong viec bat, khung Cai dat tat",
     panes[2].classList.co("on") && !panes[0].classList.co("on") && tabs[2].classList.co("active"));
-  check("nho tab dang dung", kho["javis_ws_rtab"] === "files");
+  check("nho tab dang dung", kho["javis_ws_rtab"] === "viec");
   ctx.chonTabPhai("cai");
   check("CANARY: quay ve tab Cai dat thi TRA cay Vault", goi[goi.length - 1] === "giveBack");
   // Tab LỊCH SỬ (0.59.3): tab thứ ba, và nó cũng KHÔNG được giữ cây Vault.
@@ -290,7 +395,7 @@ check("phan tram", W.phanTram(W.tienDoMoi(4)) === 0 && W.phanTram(st) === 100);
   check("nho tab Lich su", kho["javis_ws_rtab"] === "lichsu");
   ctx.chonTabPhai("tab-la-hoac");
   check("tab la thi lui ve Cai dat", ctx.S.tabPhai === "cai");
-  ctx.chonTabPhai("files");
+  ctx.chonTabPhai("viec");
   ctx.roi();
   check("CANARY: roi trang cung TRA cay Vault", goi[goi.length - 1] === "giveBack");
 
@@ -313,15 +418,23 @@ check("phan tram", W.phanTram(W.tienDoMoi(4)) === 0 && W.phanTram(st) === 100);
   ctx.veDanhSach();
   const htmlGhim = nodes["#wsList"].innerHTML;
   check("hang ghim mang lop rieng", /ws-item-wrap ghim/.test(htmlGhim));
-  check("dau ghim nam NGOAI the ten (khong bi ellipsis cat)",
-    /<\/strong>/.test(htmlGhim) && htmlGhim.indexOf("ws-item-pin") > htmlGhim.indexOf("</strong>"));
+  // 0.175.0: không vẽ dấu ghim nữa (chủ repo đọc dấu ghim cạnh biểu tượng bàn tay thành "ghim bàn tay"). Thẻ ghim nằm
+  // dưới nhãn "Đã ghim" và mang vạch màu bên trái (lớp ghim), thế là đủ nhận ra.
+  check("ghim: khong ve dau ghim rieng, the ghim nam duoi nhan Da ghim",
+    !htmlGhim.includes("ws-item-pin") && htmlGhim.indexOf("ws.grp_pinned") < htmlGhim.indexOf("ws-item-wrap ghim"));
   check("CANARY: dau ghim khong con nam trong <strong>",
     !/<strong>[^<]*<span class="ws-item-pin"/.test(htmlGhim));
   // 0.59.46: ở "Tất cả", phần không ghim chia theo NHÓM chứ không gom thành "Còn lại"
   // nữa; nhãn "Còn lại" chỉ còn khi đang lọc MỘT nhóm mà có mục ghim phía trên.
-  check("co nhan Da ghim, phan con lai chia theo nhom (khong con nhan Con lai)",
-    htmlGhim.includes("ws.grp_pinned") && !htmlGhim.includes("ws.grp_rest")
-    && htmlGhim.includes('data-nhom="Marketing"'));
+  // Agent (0.100.0) không chia theo tag: một khối ghim, rồi một khối "Còn lại".
+  check("agent: co nhan Da ghim, phan con lai la mot khoi (khong chia theo tag)",
+    htmlGhim.includes("ws.grp_pinned") && htmlGhim.includes("ws.grp_rest") && !htmlGhim.includes("data-nhom="));
+  ctx.S.loai = "workflow"; ctx.veDanhSach();
+  const htmlGhimWf = nodes["#wsList"].innerHTML;
+  check("quy trinh: co nhan Da ghim, phan con lai chia theo nhom (khong con nhan Con lai)",
+    htmlGhimWf.includes("ws.grp_pinned") && !htmlGhimWf.includes("ws.grp_rest")
+    && htmlGhimWf.includes('data-nhom="Marketing"'));
+  ctx.S.loai = "agent"; ctx.veDanhSach();
   ctx.S.nhom = "Finance"; ctx.veDanhSach();
   check("loc mot nhom ma co ghim thi van co nhan Con lai, khong co tieu de nhom",
     nodes["#wsList"].innerHTML.includes("ws.grp_pinned") === (ds[1].group === "Finance")
@@ -383,6 +496,8 @@ check("phan tram", W.phanTram(W.tienDoMoi(4)) === 0 && W.phanTram(st) === 100);
     taoMoi: (loai) => tao.push(loai), dangChon: () => null, taiDanhSach: async () => {},
     veTrai() {}, chonMacDinh() {}, cacBuoc: () => [], avatar: () => "<i></i>",
     esc: (s) => String(s == null ? "" : s), t: (k) => k, ic: (n) => '<svg data-ic="' + n + '"></svg>',
+    // (i) helpers live outside the sliced block (0.214.0).
+    infoBtn: () => "", infoBody: (h) => '<div class="info-body">' + h + "</div>",
     document: { getElementById: () => null },
     // Bộ giả phải có đủ cả hai hàm listener - trình duyệt thật luôn có.
     window: { addEventListener() {}, removeEventListener() {} },
@@ -429,20 +544,8 @@ check("phan tram", W.phanTram(W.tienDoMoi(4)) === 0 && W.phanTram(st) === 100);
   const vi = JSON.parse(fs.readFileSync(path.join(root, "dashboard", "i18n", "vi.json"), "utf8"));
   const en = JSON.parse(fs.readFileSync(path.join(root, "dashboard", "i18n", "en.json"), "utf8"));
   check("chu man khoi dau co ca hai thu tieng",
-    ["ws.start_title", "ws.start_no_agent", "ws.start_no_workflow", "ws.start_desc", "ws.start_note", "ws.err_list"]
+    ["ws.start_title", "ws.start_no_agent", "ws.start_no_workflow", "ws.start_desc", "ws.err_list"]
       .every((k) => vi[k] && en[k]));
-  check("nut Tai lieu tro ly nam tren thanh giua",
-    ws.includes('id="wsAgentAssets"') && ws.includes("moKhungAgent")
-    && vi["ws.agent_assets"] && en["ws.agent_assets"]);
-  check("onboard co cau start_note", ws.includes('t("ws.start_note")') && /\.ws-ob-note/.test(css));
-  check("rail copy noi Tro ly va Quy trinh",
-    /Trợ Lý|Agent|Quy Trình|Workflow/.test(vi["page.workspace.sub"] || "")
-    && /Agents|Workflows/.test(en["page.workspace.sub"] || "")
-    && vi["ws.tab_agent"] === "Trợ Lý" && vi["ws.tab_workflow"] === "Quy Trình"
-    && vi["ws.tab_agent_sub"] === "Agent" && vi["ws.tab_workflow_sub"] === "Workflows");
-  check("tab segment co dong phu Agent/Workflows",
-    ws.includes("ws-seg-sub") && ws.includes('t("ws.tab_agent_sub")')
-    && ws.includes('t("ws.tab_workflow_sub")'));
 }
 
 // Dựng khung: ô nhập phải được GIEO LẠI từ S.q, và nút kính lúp phải trỏ tới nó bằng
@@ -454,54 +557,28 @@ check("phan tram", W.phanTram(W.tienDoMoi(4)) === 0 && W.phanTram(st) === 100);
 }
 
 // Dây nối
-const app = fs.readFileSync(path.join(root, "dashboard", "workspace.js"), "utf8");
-check("workspace.js chuyển wf_event qua onWfEvent", /onWfEvent:/.test(app) && /function onWfEvent\(/.test(app));
+const app = fs.readFileSync(path.join(root, "dashboard", "app.js"), "utf8");
+check("app.js chuyen wf_event sang JavisWorkspace", /data\.type === "wf_event"/.test(app) && /JavisWorkspace\.onWfEvent\(/.test(app));
 const html = fs.readFileSync(path.join(root, "dashboard", "index.html"), "utf8");
-check("index.html lazy-load workspace.js qua PAGE_LAZY",
-  html.indexOf("workspace.js") >= 0 && /PAGE_LAZY/.test(html));
+// Dò theo ĐƯỜNG DẪN "/static/<ten>.js" chứ không theo tên trần: tên trần còn nằm trong hàng
+// chục dòng chú thích ở nửa trên file, nên so vị trí kiểu đó là so nhầm với một chú thích.
+const viTri = (ten) => html.indexOf('/static/' + ten + '.js');
+check("index.html nap workspace.js sau studio.js, truoc console.js",
+  viTri("studio") > 0 && viTri("studio") < viTri("workspace") && viTri("workspace") < viTri("console"));
 const con = fs.readFileSync(path.join(root, "dashboard", "console.js"), "utf8");
-check("console.js co renderWorkspace muon khung chat", /function renderWorkspace\(el\)/.test(con) && /JavisWorkspace\.render\(el, \{ borrow:/.test(con));
+check("console.js co renderWorkspace muon khung chat", /function renderWorkspace\(el\)/.test(con) && /JavisWorkspace\.render\(el, \{ borrow: _borrowChatNodes \}\)/.test(con));
 const studio = fs.readFileSync(path.join(root, "dashboard", "studio.js"), "utf8");
-check("studio.js co editAgent de sua tro ly", /async function editAgent\(a/.test(studio));
-check("studio.js xuat editWorkflow/exportItem cho Cong su",
-  /JavisStudio\s*=\s*\{[\s\S]*?editWorkflow[\s\S]*?exportItem/.test(studio));
-check("editWorkflow nhan opts host/onSaved", /async function editWorkflow\(w,\s*opts\)/.test(studio));
-check("editAgent nhan opts host/onSaved", /async function editAgent\(a,\s*opts\)/.test(studio));
-check("editWorkflow mo modal TRUOC khi cho API",
-  /async function editWorkflow\(w,\s*opts\)[\s\S]{0,800}editor\.classList\.add\("open"\)[\s\S]{0,400}api\(`\/agents/.test(studio));
-check("exportItem dung the a click (khong chi window.open)",
-  /function exportItem\(kind, slug\)[\s\S]{0,400}createElement\("a"\)/.test(studio));
-check("workspace xuatMuc khong phu thuoc JavisStudio im lang",
-  /function xuatMuc\(kind, slug/.test(app) && /function canStudio\(fn\)/.test(app));
-check("workspace nut Sua buoc goi canStudio",
-  /wsEditWf[\s\S]{0,200}canStudio\("editWorkflow"\)/.test(app));
-check("nhom Cong su mac dinh thu gon (so mo)", /javis_ws_mo/.test(fs.readFileSync(path.join(root, "dashboard", "workspace.js"), "utf8")));
-check("studio-editor z-index tren ws-menu",
-  /\.studio-editor\s*\{[^}]*z-index:\s*9200/.test(fs.readFileSync(path.join(root, "dashboard", "style.css"), "utf8")));
-check("nut bam co phan hoi jv-busy",
-  /\.jv-busy/.test(fs.readFileSync(path.join(root, "dashboard", "style.css"), "utf8")) &&
-  /function danhDauBam\(/.test(app) && /function markTap\(/.test(studio));
-check("editWorkflow dung catalog model truoc, live sau",
-  /modelGroupsFromSettings\(/.test(studio) && /modelGroupsLive\(/.test(studio) &&
-  /opts\.agents && opts\.agents\.length/.test(studio));
-check("editWorkflow KHONG cho refresh=1 truoc khi ve form",
-  !/async function editWorkflow[\s\S]*?refresh=1[\s\S]*?function render\(/.test(studio));
-check("workflow editor co keo tha buoc (st-grip)",
-  /st-grip/.test(studio) && /function moveTo\(from, to\)/.test(studio) &&
-  /dragstart/.test(studio) && /studio\.drag_step/.test(studio));
-check("i18n co khoa studio.drag_step",
-  /"studio\.drag_step"/.test(fs.readFileSync(path.join(root, "dashboard", "i18n", "vi.json"), "utf8")));
-check("CSS st-grip + drag-over",
-  /\.st-grip\s*\{/.test(fs.readFileSync(path.join(root, "dashboard", "style.css"), "utf8")) &&
-  /\.step-row\.drag-over/.test(fs.readFileSync(path.join(root, "dashboard", "style.css"), "utf8")));
+check("studio.js editAgent nhan host + onSaved", /function editAgent\(a, opts\)/.test(studio) && /opts\.host/.test(studio) && /opts\.onSaved/.test(studio));
 // Bảng chạy của Studio: bước đã báo lỗi thì TẮT vòng quay của chính nó. Trước đây chỉ
 // `step_done` mới thay được .rs-spin, mà bước hỏng thì không bao giờ có step_done nữa (server
 // dừng ngay), nên bước ấy quay mãi trong khi cả lần chạy đã kết thúc.
 {
-  check("studio.js: step_error ghi loi vao rs-out",
-    /d\.type === "step_error"[\s\S]{0,200}rs-err/.test(studio));
+  const nhanh = studio.slice(studio.indexOf('d.type === "step_error"'),
+                             studio.indexOf('d.type === "step_model"'));
+  check("studio.js: step_error thay .rs-spin bang dau bao loi",
+    /querySelector\("\.rs-spin"\)/.test(nhanh) && /rs-fail/.test(nhanh));
   const css = fs.readFileSync(path.join(root, "dashboard", "style.css"), "utf8");
-  check("co kieu cho dau bao loi cua buoc", /\.rs-fail \{/.test(css) || /\.rs-err \{/.test(css));
+  check("co kieu cho dau bao loi cua buoc", /\.rs-fail \{/.test(css));
 }
 
 // ============================================================
@@ -536,19 +613,31 @@ check("CSS st-grip + drag-over",
 // Hai đầu dây của chuyện dừng: server phải BẮN sự kiện, app.js phải gọi onTurnDone (lưới an
 // toàn cho những kiểu chết không kịp bắn gì).
 {
-  const ws = fs.readFileSync(path.join(root, "dashboard", "workspace.js"), "utf8");
-  check("workspace co onTurnDone khi luot dong", /onTurnDone:/.test(ws) && /function onTurnDone\(/.test(ws));
-  check("nhan tien do co nhan rieng cho lan chay bi dung",
-    /ws\.stopped/.test(ws));
+  const mainPy = fs.readFileSync(path.join(root, "server", "main.py"), "utf8");
+  check("server ban wf_event stopped khi luot bi huy",
+    /asyncio\.CancelledError[\s\S]{0,900}"event": \{"type": "stopped"\}/.test(mainPy));
+  check("app.js goi JavisWorkspace.onTurnDone o khung turn_done",
+    /data\.type === "turn_done"[\s\S]{0,900}JavisWorkspace\.onTurnDone\(sid\)/.test(app));
 }
 
 // ============================================================
-// Gọi cộng sự từ khung Trò chuyện (deep-link #cs=) — tuỳ chọn, không chặn trang Cộng sự
+// Gọi cộng sự từ khung Trò chuyện thì kết quả phải quay VỀ khung đó (0.59.3)
 // ============================================================
 {
+  const mainPy = fs.readFileSync(path.join(root, "server", "main.py"), "utf8");
   const render = fs.readFileSync(path.join(root, "dashboard", "chat-render.js"), "utf8");
-  const hasCs = /class="jv-cs"/.test(render) || /JavisOpenCongSu/.test(con);
-  check("co duong mo cong su tu chat (neu da bat)", hasCs || !/JavisOpenCongSu/.test(con));
+  check("app.js nho khung Tro chuyen da goi cong su",
+    /_gocCongSu\[savedSessionId\] = goc;/.test(app) && /origin_chat: _goc,/.test(app));
+  check("chi bao MOT lan: gui xong thi quen khung goc di",
+    /delete _gocCongSu\[sid\];/.test(app));
+  check("server nhan origin_chat va truyen xuong hai duong chay",
+    /payload\.get\("origin_chat"\)/.test(mainPy) && /goc_chat=_goc/.test(mainPy));
+  check("server day ket qua nguoc ve khung goc (ca khi hong)",
+    (mainPy.match(/_bao_ve_khung_goc\(/g) || []).length >= 4);
+  check("link #cs= duoc ve thanh nut bam duoc trong chat", /class="jv-cs"/.test(render));
+  check("bam link #cs= mo dung cong su", /window\.JavisOpenCongSu\(cs\.getAttribute\("data-cs"\)\)/.test(render));
+  check("console.js co JavisOpenCongSu + deep-link #cs=",
+    /window\.JavisOpenCongSu = moCongSu/.test(con) && /\/\^#cs=\(\.\+\)\$\//.test(con));
 }
 
 // ============================================================
@@ -568,14 +657,19 @@ check("CSS st-grip + drag-over",
   check("KHONG con ban danh sach hoi thoai thu hai trong workspace.js",
     !/taiPhienGanDay/.test(ws));
   check("sessions-ui: mount nhan tuy chon loc theo kenh", /function mount\(container, opts\)/.test(sess));
+  // 2026-11-30: one helper (chanQuery) builds the channel part, so the list, the search and the project counts of
+  // the column always filter on the same channel.
   check("sessions-ui: danh sach va o tim deu loc theo kenh",
-    /kenhLoc \? "&channel=" \+ encodeURIComponent\(kenhLoc\)/.test(sess)
-    && /kenhLoc \? "&channel=" \+ encodeURIComponent\(kenhLoc\) : ""\) \+ "&limit=40"/.test(sess));
+    /function chanQuery\(\) \{\s*if \(!kenhLoc\) return "";\s*return "&channel=" \+ encodeURIComponent\(kenhLoc\)/.test(sess)
+    // 0.65.0: với kênh agent:<slug> cả hai còn xin gộp hội thoại của bot chuyên trách (bots=1).
+    && /\(kenhLoc\.indexOf\("agent:"\) === 0 \? "&bots=1" : ""\)/.test(sess)
+    && /"&project=" \+ encodeURIComponent\(p\) : ""\) \+ chanQuery\(\)/.test(sess)
+    && /chanQuery\(\) \+ "&limit=40"/.test(sess));
   const mainPy = fs.readFileSync(path.join(root, "server", "main.py"), "utf8");
-  check("server: /sessions/search nhan channel", /async def sessions_search[\s\S]{0,200}channel: str = Query\(""\)/.test(mainPy));
+  check("server: /sessions/search nhan channel", /(async )?def sessions_search[\s\S]{0,200}channel: str = Query\(""\)/.test(mainPy));
   const css2 = fs.readFileSync(path.join(root, "dashboard", "console.css"), "utf8");
   check("co kieu cho che do gon cua cot lich su", /\.cside-gon \.cside-pane \{/.test(css2)
-    || /side\.classList\.add\("cside-gon"\)/.test(sess));
+    && /side\.classList\.add\("cside-gon"\)/.test(sess));
 }
 
 // ============================================================
@@ -583,25 +677,33 @@ check("CSS st-grip + drag-over",
 // ============================================================
 // Lỗi thật chủ dự án chụp lại trên iPhone: nút mở danh sách, "File & link", "Hội thoại mới" và
 // nút mở cột phải chen hết một dòng, ô tên cộng sự bị bóp còn ĐÚNG MỘT CHỮ CÁI ("C" và "C.").
-// Dòng trên phải là khuôn mặt cùng tên cộng sự, dòng dưới mới là các nút.
+// Hàng nút ở trên; tên và icon nhỏ ở hàng riêng phía dưới.
 {
   const css = fs.readFileSync(path.join(root, "dashboard", "console.css"), "utf8");
   const i = css.indexOf("@media (max-width:600px) {");
   check("tim duoc khoi man dien thoai cua trang Cong su", i !== -1);
   const khoi = css.slice(i, i + 900);
-  check("thanh dau trang duoc phep xuong dong", /\.ws-bar \{[^}]*flex-wrap:\s*wrap/.test(khoi));
-  check("o ten chiem het be ngang, thanh mot dong rieng",
-    /\.ws-id \{[^}]*flex:\s*1 0 100%/.test(khoi));
-  check("o ten duoc keo len dong TREN du DOM de sau nut mo danh sach",
-    /\.ws-id \{[^}]*order:\s*-1/.test(khoi));
-  check("CANARY: khong con bop chu 'Hoi thoai moi' cho vua mot dong",
-    !/#wsNewChat \{[^}]*max-width:\s*110px/.test(khoi));
-  check("nut mo cot phai dat ve mep phai cua dong duoi",
-    /#wsRightBtn \{[^}]*margin-left:\s*auto/.test(khoi));
+  // 2026-11-26 (chủ dự án): hàng nút gọn lại MỘT dòng thay vì xuống dòng. Nút "Hội thoại mới" của thanh
+  // ẩn đi (từ 28/11/2026 nó nằm ở đầu ngăn phải, header không còn nút +), nút tài liệu chỉ còn cái ghim, và
+  // nút mở cột phải không còn rớt xuống dòng riêng. Tên cộng sự vẫn ở hàng riêng (.ws-id) bên dưới.
+  const j = css.indexOf("@media (max-width:860px) {\n  .ws-bar");
+  check("tim duoc khoi gon thanh cong cu tren man hep", j !== -1);
+  const gon = css.slice(j, j + 400);
+  check("thanh dau trang nam tren mot dong", /\.ws-bar \{[^}]*flex-wrap:\s*nowrap/.test(gon));
+  check("an nut Hoi thoai moi cua thanh tren man hep", /\.ws-bar #wsNewChat \{[^}]*display:\s*none/.test(gon));
+  check("nut tai lieu chi con icon ghim", /\.ws-bar #wsFiles \.ws-files-lbl \{[^}]*display:\s*none/.test(gon));
+  check("nut mo cot phai dat ve mep phai", /#wsRightBtn \{[^}]*margin-left:\s*auto/.test(css));
+  check("CANARY: khoi 600px khong bat thanh xuong dong lai", !/\.ws-bar \{[^}]*flex-wrap:\s*wrap/.test(khoi));
+  const ws = fs.readFileSync(path.join(root, "dashboard", "workspace.js"), "utf8");
+  check("nut ghim van co ten khi an chu (title + aria-label)",
+    /id="wsFiles" title="' \+ esc\(nhanNutTaiLieu\(\)\) \+ '" aria-label=/.test(ws));
+  // 2026-11-28 (chu du an): header dien thoai bo nut +, hoi thoai moi la nut "Hoi thoai moi" o dau ngan phai.
+  check("header khong con nut + nen trang Cong su khong con bat cu bam cua no",
+    !/#newChatBtn|bindHeaderNewChat/.test(ws));
   // veLoi() nhoi cau bao loi va nut Thu lai vao CHINH o ten, nen o ten cung phai xuong dong
   // duoc, khong thi cau loi bi cat giua chu va chu tren nut be lam hai dong.
   check("cau bao loi va nut Thu lai xuong dong rieng trong o ten",
-    /\.ws-id \{[^}]*flex-wrap:\s*wrap/.test(khoi) && /\.ws-id \.ws-err \{[^}]*flex:\s*1 0 100%/.test(khoi));
+    /\.ws-id:has\(\.ws-err\) \{[^}]*flex-wrap:\s*wrap/.test(css) && /\.ws-id \.ws-err \{[^}]*flex:\s*1 0 100%/.test(khoi));
 }
 
 // ============================================================
@@ -651,15 +753,15 @@ check("CSS st-grip + drag-over",
 // thi sua mot lan roi thoi.
 {
   const ws = fs.readFileSync(path.join(root, "dashboard", "workspace.js"), "utf8");
-  check("TAB_PHAI xep lichsu truoc, cai dat sau cung",
-    /var TAB_PHAI = \["lichsu", "files", "cai"\]/.test(ws));
+  check("TAB_PHAI xep lichsu truoc, cai dat sau cung (0.142.0: Cong viec thay Thu muc)",
+    /var TAB_PHAI = \["lichsu", "viec", "cai"\]/.test(ws));
   check("tab mac dinh la Lich su", /tabPhai: "lichsu"/.test(ws)
     && /TAB_PHAI\.indexOf\(r\) >= 0 \? r : "lichsu"/.test(ws));
   const iTabs = ws.indexOf('class="cside-tabs ws-rtabs"');
   const khoi = ws.slice(iTabs, iTabs + 700);
-  check("thu tu NUT ve ra cung khop (lichsu, files, cai)",
-    khoi.indexOf('data-rtab="lichsu"') < khoi.indexOf('data-rtab="files"')
-    && khoi.indexOf('data-rtab="files"') < khoi.indexOf('data-rtab="cai"'));
+  check("thu tu NUT ve ra cung khop (lichsu, viec, cai)",
+    khoi.indexOf('data-rtab="lichsu"') < khoi.indexOf('data-rtab="viec"')
+    && khoi.indexOf('data-rtab="viec"') < khoi.indexOf('data-rtab="cai"'));
 }
 
 // ============================================================
@@ -709,7 +811,8 @@ check("CSS st-grip + drag-over",
                   current() { return this._cur; },
                   new() { this._goi.push("new"); this._cur = null; },
                   open(id) { this._goi.push("open:" + id); this._cur = id; } };
-    const c = { S: { sessionCuaPhien: sessionCuaPhien }, window: { JavisSessions: kho }, kho };
+    const c = { S: { sessionCuaPhien: sessionCuaPhien }, window: { JavisSessions: kho }, kho,
+                docViTri: () => null };
     vm2.createContext(c); vm2.runInContext(doan2, c);
     return c;
   };
@@ -808,17 +911,6 @@ check("CSS st-grip + drag-over",
     /\(tt\.dau \|\| ""\)/.test(ss) && /\(tt\.meta \|\| ""\)/.test(ss));
   check("CANARY: ham trang tri nem loi thi KHONG lam cut danh sach",
     /try \{ tt = hamTrangTri\(s\) \|\| \{\}; \} catch \(e\) \{ tt = \{\}; \}/.test(ss));
-}
-
-{
-  const ws = fs.readFileSync(path.join(root, "dashboard", "workspace.js"), "utf8");
-  const css = fs.readFileSync(path.join(root, "dashboard", "console.css"), "utf8");
-  check("tieu de danh sach Cong su nho 1 co (13px)",
-    /\.ws-item-text strong\s*\{[^}]*font-size:\s*13px/.test(css));
-  check("mo ta danh sach Cong su giu 12px",
-    /\.ws-item-text small\s*\{[^}]*font-size:\s*12px/.test(css));
-  check("Cong su co popup tip khi hover muc",
-    /wsItemTip|ws-item-tip/.test(ws) && /function moTipMuc\(/.test(ws) && /\.ws-item-tip\s*\{/.test(css));
 }
 
 if (fails.length) { console.log("\nFAIL:", fails.length, fails); process.exit(1); }

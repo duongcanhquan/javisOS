@@ -26,6 +26,7 @@ Ba chỗ dễ làm sai, và test canh cả ba:
 """
 from _paths import ROOT, SERVER, DASHBOARD  # noqa: E402,F401
 import json
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -196,7 +197,8 @@ check("và làm mới cache hub sau khi đổi", "mcp_hub.invalidate_cache()" in
 check("/connect/catalog trả cả danh sách đã gỡ và mồ côi",
       '"removed"' in src_main and '"orphans": mcp_store.orphans()' in src_main)
 
-src_js = (DASHBOARD / "console.js").read_text(encoding="utf-8")
+# 2026-12-14: the Models page moved from console.js to console-models.js and the Apps page to console-apps.js (lazy groups "models" and "apps").
+src_js = "\n".join([(DASHBOARD / "console.js").read_text(encoding="utf-8"), (DASHBOARD / "console-models.js").read_text(encoding="utf-8"), (DASHBOARD / "console-apps.js").read_text(encoding="utf-8")])
 check("giao diện có nút gỡ và nút cài lại",
       "data-coreoff" in src_js and "data-coreon" in src_js)
 check("và có băng báo kết nối đang dừng vì thiếu dịch vụ", "banMoCoi" in src_js)
@@ -209,9 +211,9 @@ check("CANARY: không còn xui người dùng xoá kết nối để chữa mồ
       "cập nhật app, hoặc xoá kết nối" not in src_js)
 check("thẻ 'Tự thêm' không có nút gỡ", 'con.id === "custom" ? ""' in src_js)
 
-# Trang Kết nối tách hai tab từ 0.55.32. Nó vốn gộp "thứ đang chạy" và "thứ đấu thêm được" vào
+# Trang Ứng dụng tách hai tab từ 0.55.32. Nó vốn gộp "thứ đang chạy" và "thứ đấu thêm được" vào
 # một mạch cuộn, nên người đã đấu vài chục tài khoản phải cuộn hết đống đó mới tới chỗ đấu mới.
-check("trang Kết nối có hai khối tách rời",
+check("trang Ứng dụng có hai khối tách rời",
       'id="mcpTabDaNoi"' in src_js and 'id="mcpTabSanCo"' in src_js)
 # Ẩn chứ KHÔNG bỏ khỏi DOM: phần dây nối bên dưới tìm theo id và chạy MỘT lần cho cả hai khối.
 # Vẽ lẻ từng khối là mọi nút của khối kia mất handler mà không ai thấy cho tới lúc bấm.
@@ -221,8 +223,22 @@ check("khối ẩn vẫn nằm trong DOM để dây nối chạy một lần cho
 # lại quăng người dùng về tab đầu.
 check("tab đang mở sống ngoài renderConnect nên vẽ lại không mất chỗ đứng",
       src_js.index("let _mcpTab") < src_js.index("async function renderConnect"))
+# Chữ của ô trống đã vào từ điển i18n ở 0.55.54, nên soi chuỗi tiếng Việt literal trong .js là
+# hết thấy. Bảo đảm không đổi, chỉ đổi chỗ chứng cứ, nên phải kiểm ĐỦ HAI VẾ: console.js ghép
+# đúng ba khoá theo đúng thứ tự (mở tab + <b>tên tab</b> + phần đuôi), và ba khoá đó trong
+# vi.json mang đúng câu cần có. Thiếu vế nào cũng hở: chỉ kiểm khoá thì đổi nội dung khoá thành
+# câu ngược nghĩa vẫn xanh, chỉ kiểm từ điển thì gỡ hẳn dòng chữ khỏi giao diện vẫn xanh.
+_vi = json.loads((DASHBOARD / "i18n" / "vi.json").read_text(encoding="utf-8"))
+_ghep_o_trong = re.search(
+    r'cs\.cn_empty_a[\s\S]{0,60}<b>[\s\S]{0,60}cs\.cn_tab_sanco[\s\S]{0,60}</b>'
+    r'[\s\S]{0,60}cs\.cn_empty_b', src_js)
+_cau_o_trong = _vi.get("cs.cn_empty_a", "") + _vi.get("cs.cn_tab_sanco", "") + _vi.get("cs.cn_empty_b", "")
 check("ô trống chỉ đúng tab cần mở, không chỉ xuống 'Kho bên dưới' nữa",
-      "mở tab <b>Kết nối sẵn có</b>" in src_js and "trong Kho bên dưới" not in src_js)
+      bool(_ghep_o_trong)
+      and "mở tab" in _vi.get("cs.cn_empty_a", "")
+      and "Kết nối sẵn có" in _vi.get("cs.cn_tab_sanco", "")
+      and "Kho bên dưới" not in _cau_o_trong
+      and "trong Kho bên dưới" not in src_js)
 
 # Hàng tab phải có LỚP RIÊNG. Trang này gán lại onclick cho MỌI `.cat-chip` trong trang để lọc
 # danh mục dịch vụ; dùng chung lớp là handler của tab bị đè mất sạch, và triệu chứng đánh lừa
@@ -241,8 +257,11 @@ check("lớp tab-kho có kiểu dáng riêng trong css",
 # ReferenceError giữa vòng tô chấm sức khoẻ, mà forEach không bắt lỗi, nên mọi kết nối sau cái
 # đầu tiên có `checked_at` đều không được tô - và vòng làm mới 60 giây lại ném thêm một lần.
 check("không còn gọi hàm zlAgo đã biến mất", "+ zlAgo(" not in src_js)
+# 2026-12-14: the status sentence of an account moved with the account rows to connect-accounts.js (lazy group
+# "packs"), and the helper that says how long ago a check ran is named accAgo there.
+_acc_js = (DASHBOARD / "connect-accounts.js").read_text(encoding="utf-8")
 check("và có hàm thay thế được định nghĩa thật",
-      "function _lucNao" in src_js and "_lucNao(rec.checked_at)" in src_js)
+      "function accAgo" in _acc_js and "accAgo(rec.checked_at)" in _acc_js and "zlAgo(" not in _acc_js)
 
 # ============================================================
 # Connector của app hiện TRONG kho, và gỡ rồi thì phải thấy là đã gỡ

@@ -25,15 +25,16 @@ A great many errors disappear after one of these, so try them before worrying:
 | You edited code (or just updated) and **nothing changed** | If a `.py` file changed: **restart the server** (Windows: `stop-javis.bat` then `start-javis.vbs`; Docker: `docker compose restart`). If only the interface changed: press **Ctrl+Shift+R**. |
 | **Port 7777 is held** and the new build will not come up | Kill the old process FIRST, then start again. Windows: run `stop-javis.bat`, or `taskkill /F /PID <pid>` with the PID holding the port. Docker: `docker compose down` then `docker compose up -d`. |
 | **Hostinger cannot pull the image** | Set the GHCR package to **Public** (GitHub, the repo, Packages, choose `javis-os`, Package settings, Visibility = Public). Then wait for the GitHub Action build to finish (the repo's Actions tab) and Deploy again. |
-| Opening the app **asks for a SETUP TOKEN** | Get the token in the container's App terminal: `cat /data/state/.setup_token`. If you are on the host: `docker compose logs javis` and find the line with `SETUP TOKEN`. To avoid the token entirely: preset the env vars `JAVIS_ADMIN_USER` and `JAVIS_ADMIN_PASSWORD` at deploy time and sign straight in. |
-| **Claude reports it is not signed in** (Javis cannot answer) | Sign the Claude "brain" in once. In the app: open **Models**, on the Claude Code card click **Sign in to Claude**, open the link, paste the code if asked. By command: `claude auth login --claudeai` (on Docker, run it in the App terminal). |
+| Opening the app shows the **create-admin screen** on a public server | No admin exists yet, so whoever opens the link first can create it. Create the account now (password at least 8 characters), or next time preset the env vars `JAVIS_ADMIN_USER` and `JAVIS_ADMIN_PASSWORD` at deploy time and sign straight in. Once inside, turn on 2FA. |
+| **Claude reports it is not signed in** (Javis cannot answer) | Connect the Claude "brain" once. In the app: open **Models**, on the Claude Code card click **Connect Claude**, open the link, paste the code if the page shows one and click **Confirm code**. Fallback by command: `claude auth login --claudeai` (on Docker, run it in the App terminal), though that kind of sign-in can run out midway. |
+| **The Claude token expires soon / has expired** | The long-lived Claude token lasts a year. Open **Models**, on the Claude Code card click **Get a new token** and sign in to claude.ai once more for another year. |
 | **The Files page errors at "Loading..."** | The server has no Files endpoint yet (a 404). **Restart the server** to load the new endpoint, then press **Ctrl+Shift+R**. |
 | Images in old conversations show a grey **Image expired** box | By design: `attachments/` and `inbox/` are a cache, and files over 30 days (or when the 300MB ceiling is passed) are cleared. See "Old images and files disappear" below for how to keep them or turn clearing off. |
 | Voice / microphone will not turn on | Browsers only grant microphone permission over **HTTPS** (or on localhost). Opening `http://<ip>:7777` is always blocked. Use an `https://` URL (Hostinger `*.hstgr.cloud`, Cloudflare Tunnel, or a custom domain with SSL). See [Branding and custom domains](15-branding-and-domains.md). |
 | Meeting: close-mic works, online audio from speakers does not | Tick **Capture computer audio**, Start. Zoom/Teams app: **Entire screen** + **Share audio** (do not pick the Zoom window). Meet in Chrome: the meeting tab + share audio. **Ctrl+Shift+R** if you do not see the checkbox. |
 | You updated in the app but **the version did not change** | Wait a little longer; if it still reports the old build, check the update log: `update.log` in the state folder (`server/update.log` locally, `/data/state/update.log` on Docker), or `docker compose logs`. |
-| **`javis` reports 401** or "invalid token" | The token is wrong or was revoked. Create a new one at **Account > API tokens** then run `javis login <address>` again. See [The Javis CLI](24-cli.md). |
-| **`javis task add` / `javis brain ls` report 403** | Your token is the **chat only** kind. These commands need a **full power** token, so create one at Account > API tokens. |
+| **`javis` reports 401** or "invalid token" | The token is wrong or was revoked. Create a new one at **Webhook & API > API tokens** then run `javis login <address>` again. See [The Javis CLI](24-cli.md). |
+| **`javis task add` / `javis brain ls` report 403** | Your token is the **chat only** kind. These commands need a **full power** token, so create one at Webhook & API > API tokens. |
 | **`javis up` reports it cannot find a Javis install** | Exactly as it says: the CLI package does NOT contain the server. Point `JAVIS_HOME` at the Javis folder, run the command from inside that folder, or use `javis login <address>` to connect to a Javis running elsewhere. |
 
 The sections below explain each row in more detail.
@@ -66,24 +67,31 @@ When deploying through Hostinger Docker Manager and it cannot download the image
 1. **The image is Private.** Go to GitHub, open the repo, choose **Packages**, choose `javis-os`, go to **Package settings** and set **Visibility = Public**. Only then can Hostinger pull without a registry login.
 2. **The image has not finished building.** Every push to the `main` branch starts a new GitHub Action build. Open the repo's **Actions** tab, wait for the latest build to finish (a green tick), then Deploy again on Hostinger.
 
-## Opening the app asks for a SETUP TOKEN
+## Opening the app shows the create-admin screen on a public server
 
-When Javis runs public (Docker/VPS/Hostinger), opening the app the first time shows the create-admin screen and may ask for a **SETUP TOKEN**. This stops a stranger who only has the URL from creating the account (because the engine runs with full power on the machine). Get the token like this:
+When Javis runs public (Docker/VPS/Hostinger) with no admin yet, opening the app the first time shows the create-account screen, which only asks for a username and password. That means **whoever opens the link first can create the admin** (and the engine runs with full power on the machine), so:
 
-1. **In the container's App terminal** (that terminal is INSIDE the container so it has no `docker` command): run `cat /data/state/.setup_token`, copy the string, paste it into the SETUP TOKEN field.
-2. **On the host (outside the container)**: run `docker compose logs javis` and find the line containing `SETUP TOKEN`.
-3. **Skip the token entirely**: preset the admin at deploy time with the two env vars `JAVIS_ADMIN_USER` and `JAVIS_ADMIN_PASSWORD` in the compose file. Then opening the app takes you straight to sign-in with no token question.
+1. **Preset the admin at deploy time (recommended)**: the two env vars `JAVIS_ADMIN_USER` and `JAVIS_ADMIN_PASSWORD` in the compose file or `.env`. Then opening the app takes you straight to sign-in.
+2. **Without the env vars**: create the account right after deploying, with a password of at least 8 characters.
+3. **Once inside**: turn on two-factor authentication (2FA) on the **Account** page.
 
 Security details and how to set a password: [Security and accounts](14-security-and-accounts.md).
 
 ## Claude reports it is not signed in
 
-When you run the Claude engine, Javis borrows the `claude` CLI's own login session on the machine: sign in once and it survives every restart and update. If Javis does not answer or reports it is not signed in:
+When you run the Claude engine, Javis runs Claude Code on a **long-lived token** taken from the Claude Code card: connect once and it lasts a year, survives every restart and update, and is never signed out midway. If Javis does not answer or reports it is not signed in:
 
-1. **In the interface:** open **Models** (the **Connections** group on the left nav rail). On the Claude Code card, the status line reads **○ Not signed in**. Click **Sign in to Claude**, the app shows a link; open it to sign in to claude.ai; if the page shows a code, paste it into the field and click **Send code**. When it finishes, the status changes to **● Connected**. There is a **↻ Check again** button to refresh the status.
-2. **By command:** run `claude auth login --claudeai` once (on Docker, run it in the **App terminal**), open the link, paste the code.
+1. **In the interface:** open **Models** (the **Connections** group on the left nav rail). On the Claude Code card, the status line reads **○ Not signed in**. Click **Connect Claude**, the app shows a link; open it to sign in to claude.ai; if the page shows a code, paste it into the box and click **Confirm code** (on a machine with a browser there may be no code, and the card finishes by itself in a few seconds). When it finishes, the status changes to **● Connected**. There is a **↻ Check again** button to refresh the status.
+2. **A token made elsewhere:** run `claude setup-token` on any machine (on Windows this is how to get a long-lived token, in PowerShell), then on the Claude Code card click **Paste a token**, paste the token (it starts with `sk-ant-oat01-`) and click **Save token**.
+3. **Fallback by command:** run `claude auth login --claudeai` once (on Docker, run it in the **App terminal**), open the link, paste the code. This is the old kind of sign-in, which can run out midway.
 
-The login token lives in `~/.claude` (Docker: the `claude-auth` volume), so it survives updates. If you already signed in on another machine, you can copy the `~/.claude` folder across. See also [Models and engines](10-models-and-engines.md).
+**Connect Claude answers "This machine cannot get the token automatically"** (a Windows machine, before 30/11/2026): update Javis. Since the fix this button does the full claude.ai sign-in on Windows instead of running `setup-token`.
+
+**The card shows "Claude Code ... is too old"**, or the sign-in never finishes although the code was right: Claude Code on the machine is older than 2.1.126. Click **Connect Claude** and Javis updates it before giving the link (1 to 2 minutes). If the card says it could not update, open a terminal on the machine running Javis (Windows: PowerShell), run `claude update` (installed with npm: `npm install -g @anthropic-ai/claude-code@latest`), then click **Connect Claude** again. Docker build: update Javis.
+
+A machine still on the old sign-in shows a **Switch to a long-lived token** button on the card: click it so work is not stopped midway. Javis keeps the token (encrypted) in its own settings, so it survives updates. See also [Models and engines](10-models-and-engines.md).
+
+**The token expires soon or has expired.** Anthropic lets each token run for a year. The Claude Code card always shows the expiry date and turns amber in the last two weeks; from a week before, Javis puts one notice a day in the bell. Click **Get a new token** on the card and sign in to claude.ai once more for another year.
 
 ## The Files page errors at "Loading..."
 
@@ -147,7 +155,7 @@ There are several places, depending on what you want to see:
 
 1. **The log of Javis running in the background**: open the **Work** group on the left nav rail, choose **Recurring jobs**, and scroll to **Recent log**. This is where turns of Javis waking to do a job are recorded, filterable per loop. See [Recurring jobs and reminders](08-recurring-jobs.md).
 2. **The self-learning log**: the **Self-learning** page (**Brain** group) has two separate panels, **What Javis taught itself (latest commit)** and **Learning log**. See [Self-learning](22-self-learning.md).
-3. **The Updates page** (**System** group, the page title is **Update log**): this is where you see the running version and the feature history per release. There is no separate "Logs" or "Activity log" page any more; the `logs` item on the rail is this page.
+3. **The Updates page** (**System** group): this is where you see the running version and the feature history per release. There is no separate "Logs" or "Activity log" page any more; the `logs` item on the rail is this page.
 4. **The server's technical log** (when you need to dig into an error):
    - Windows running in the background through `start-javis.vbs`: the log is at `server\javis.log`.
    - Docker / VPS: `docker compose logs javis` (add `-f` to follow: `docker compose logs -f`).
@@ -162,11 +170,15 @@ No, if you run Docker. Every note, brain, setting and even the Claude login toke
 
 ### How does in-app updating work?
 
-Open **Updates** (**System** group); the **Javis OS** card shows the running version and checks GitHub for a newer one. If there is one, the status line reads **🆕 New version available** with a **What's new** panel, and the **⬆ Update now** button appears when the environment supports it. Click it, confirm, and the app runs through the 6 steps shown on the progress bar (Prepare, Download code, Install libraries, Restart, Health check, Done) then reloads the page. If the new build is broken, Javis **rolls back by itself** and reports **↩ The new build failed, rolled back**. Below the card is the update-log timeline of released versions.
+Open **System → Settings → Updates**; the **Javis OS** card shows the running version and checks GitHub for a newer one. If there is one, the status line reads **🆕 New version available** with a **What's new** panel, and the **⬆ Update now** button appears when the environment supports it. Click it, confirm, and the app runs through the 6 steps shown on the progress bar (Prepare, Download code, Install libraries, Restart, Health check, Done) then reloads the page. If the new build is broken, Javis **rolls back by itself** and reports **↩ The new build failed, rolled back**. Below the card is the update-log timeline of released versions.
 
 An install directly on the machine (Windows, Linux, macOS) can always update itself. The Docker build only updates in place when the **Watchtower** container is running.
 
-Watchtower is under `profiles: ["update"]`, so `docker compose up -d` does **not** start it, which is the most common reason one machine has the button and another does not. Start it once with `docker compose --profile update up -d` then reload the page. The Hostinger stack deliberately omits Watchtower (it cannot reach the Docker socket), so that machine updates through **Redeploy**. The Updates panel tells you which case your machine is in.
+Since 0.55.56 Watchtower **ships by default** in both the VPS compose and the Hostinger compose, so a fresh install has the button. Still missing it means the stack is running from an older compose file: Watchtower used to sit under `profiles: ["update"]` (which `docker compose up -d` does not start) and the Hostinger stack shipped without it. The way out is to fetch the new compose and bring it up again - on a VPS run `curl -fsSLO https://git.javisos.com/javis-os/raw/docker-compose.yml` then `docker compose up -d --pull always`; on Hostinger hit **Redeploy** in Docker Manager. Not ready to swap the file? `docker compose --profile update up -d` starts it on its own. The Updates panel tells you which case your machine is in.
+
+**The stack reports "Partially running" after updating the compose file**: almost always the `<name>-watchtower` container failing to reach the host's Docker socket (Hostinger has hit exactly this). The Javis app is unaffected - it is a separate container and keeps running; you simply lose the "Update now" button and fall back to Redeploy. The real reason is in the log: `docker logs javis-watchtower`.
+
+**After an update the domain answers 404 and the Javis container is gone from Docker**: Watchtower stops Javis, removes the old container, and only then creates the new one. On a VPS with a slow disk the removal can run past Watchtower's time limit (the `javis-watchtower` log shows `Failed to remove container ... context deadline exceeded`): Watchtower gives up without creating the new one, while Docker still finishes removing the old one. Since the release that added the `javis-guard` container this heals itself: when Javis has been gone or stopped halfway for 2 minutes, `javis-guard` creates it again (on the new version) or starts it again; see what it did with `docker logs javis-guard`. A machine without `javis-guard` needs one **Redeploy** (VPS: fetch the new compose file as above, then `docker compose up -d --pull always`), which brings Javis back together with `javis-guard` for next time. Data lives in volumes, so nothing is lost.
 
 **A compose command reporting `not found`** comes in three shapes with three entirely different causes:
 
@@ -198,11 +210,11 @@ No. `attachments/` and `inbox/` are a cache: by default files over **30 days** o
 
 ### How do I change Javis's voice?
 
-The default voice is `vi-VN-HoaiMyNeural` (Vietnamese Edge TTS) at `+5%` speed. To change the voice or speed, set two variables in `.env` and restart the server:
+The default voice is `en-US-EmmaMultilingualNeural` (multilingual Edge TTS) at `+5%` speed. To change the voice or speed, set two variables in `.env` and restart the server:
 
 | Variable | Meaning | Default |
 |---|---|---|
-| `TTS_VOICE` | The voice name | `vi-VN-HoaiMyNeural` |
+| `TTS_VOICE` | The voice name | `en-US-EmmaMultilingualNeural` |
 | `TTS_RATE` | The reading speed | `+5%` |
 
 How to set variables: [.env configuration](16-env-configuration.md). Note: the speaker button in the interface only turns reading answers aloud on and off, it does not change the voice. How to use voice in a conversation: [Chat and voice](02-chat-and-voice.md).

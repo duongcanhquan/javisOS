@@ -14,7 +14,10 @@ Thêm ngôn ngữ thứ N+1 = thêm MỘT mục vào `LANGS` + một file `lexic
 """
 from __future__ import annotations
 
+import json
+import re
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Dict, Tuple
 
 
@@ -22,6 +25,12 @@ from typing import Dict, Tuple
 # rơi về tiếng Việt thì tệ nhất cũng chỉ là trả lời sai ngôn ngữ cho một người nước ngoài,
 # còn rơi về tiếng Anh thì mọi người dùng hiện tại bị đổi ngôn ngữ trong im lặng.
 MAC_DINH = "vi"
+
+# Ngôn ngữ CHỮ TRÊN MÀN HÌNH khi thiết bị chọn một thứ tiếng mà chuỗi đó chưa có bản dịch.
+# Khác MAC_DINH có chủ ý (0.67.0): người đọc tiếng Nhật gặp một câu chưa dịch thì tiếng Anh còn
+# đọc được, tiếng Việt thì không. MAC_DINH vẫn là tiếng Việt cho những chỗ KHÔNG có ai đang
+# nhìn màn hình (Telegram, việc nền) - đổi nó là đổi ngôn ngữ của người dùng hiện tại.
+DU_PHONG_GIAO_DIEN = "en"
 
 
 @dataclass(frozen=True)
@@ -59,7 +68,10 @@ class Lang:
     # Ollama Cloud) trôi theo ngôn ngữ của prompt, và prompt của Javis là tiếng Việt.
     nudge: str = ""
     weekdays: Tuple[str, ...] = ()          # thứ 2 -> chủ nhật, đúng thứ tự datetime.weekday()
-    clock_template: str = ""                # chỗ điền: {hm} {weekday} {date} {tz}
+    # Chỗ điền: {hm} {weekday} {date} {tz}, ĐÚNG bốn cái này. improvement_trial_dashboard dựng lại câu này với đúng bốn
+    # trường và phải khớp từng ký tự với prompt thật, mà file đó bị ghim mã băm trong bằng chứng chạy thật, không sửa được.
+    # Nên 0.443.0 nói "hôm qua, ngày mai tính từ {date}" bằng chữ chứ không thêm trường {yesterday}/{tomorrow}.
+    clock_template: str = ""
     lang_directive: str = ""                # câu nói rõ phải trả lời bằng ngôn ngữ nào
 
 
@@ -107,9 +119,9 @@ LANGS: Dict[str, Lang] = {
         # Việt phải ra y hệt từng ký tự so với trước khi có sổ đăng ký.
         weekdays=("Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ Nhật"),
         clock_template=(
-            "Bây giờ là {hm} {weekday} ngày {date}, giờ {tz}. Đây là giờ THẬT tại thời điểm "
-            "câu hỏi này được gửi: cứ dùng thẳng khi cần biết hôm nay/bây giờ, không phải đoán "
-            "và không cần gọi tool."
+            "Bây giờ là {hm} {weekday} ngày {date}, giờ {tz}. Đây là giờ THẬT lúc gửi câu "
+            "hỏi: dùng thẳng cho hôm nay/bây giờ, không đoán, không cần gọi tool. Hôm qua, "
+            "ngày mai và ngày gửi MCP khi kéo số liệu đều tính từ ngày này."
         ),
         lang_directive="Tiếng Việt",
     ),
@@ -159,13 +171,125 @@ LANGS: Dict[str, Lang] = {
         nudge="Answer in English.",
         weekdays=("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"),
         clock_template=(
-            "It is now {hm} {weekday}, {date}, timezone {tz}. This is the REAL time at the "
-            "moment this question was sent: use it directly whenever you need to know "
-            "today/now, no guessing and no tool call needed."
+            "It is now {hm} {weekday}, {date}, timezone {tz}. This is the REAL time when "
+            "this question was sent: use it directly for today/now, no guessing, no tool call "
+            "needed. Yesterday, tomorrow and dates sent to an MCP for report numbers all "
+            "count from this date."
         ),
         lang_directive="English",
     ),
 }
+
+
+# ---------------------------------------------------------------- reply languages (2026-11-15)
+#
+# Owner, 2026-11-15: "Javis must work and talk in ANY language, like Claude or ChatGPT", "let the
+# model handle the language", and "the language setting only sets the interface". So nothing in
+# Settings or on a bot names a reply language any more: the model answers in whatever language the
+# person writes. This catalog serves the few places that still NAME a language for a reason: a voice
+# call (the brain only sees the voice model's handoff, so it is told what the caller spoke), a direct
+# "answer in Japanese" in the message, and the voice that reads the answer (`/tts/voices`).
+#
+# `LANGS` above is the heavy registry: a language there has an interface dictionary, safety-gate
+# lexicon, clock sentence and weekday names. A REPLY language needs much less: a code, its names
+# and one sentence in that language. So it gets its own light catalog, and adding one here costs
+# nothing elsewhere. Every language of `LANGS` is a reply language too (`_REPLY` merges them).
+#
+# `nudge` is written in the language itself, like `Lang.nudge`: small models drift with the
+# language of the prompt. Only languages whose sentence is certain are listed; any other language
+# still works through "follow the person", it just cannot be pinned by name.
+
+
+@dataclass(frozen=True)
+class ReplyLang:
+    code: str                       # "ja", "zh-tw": the key, lowercase
+    english: str                    # "Japanese"
+    native: str                     # "日本語", shown in pickers
+    nudge: str                      # "日本語で答えてください。"
+    edge: str = ""                  # Edge TTS locale prefix ("ja-JP"), for the voice list
+
+
+_CATALOG: Tuple[ReplyLang, ...] = (
+    ReplyLang("zh", "Chinese (Simplified)", "简体中文", "请用简体中文回答。", "zh-CN"),
+    ReplyLang("zh-tw", "Chinese (Traditional)", "繁體中文", "請用繁體中文回答。", "zh-TW"),
+    ReplyLang("ja", "Japanese", "日本語", "日本語で答えてください。", "ja-JP"),
+    ReplyLang("ko", "Korean", "한국어", "한국어로 답해 주세요.", "ko-KR"),
+    ReplyLang("th", "Thai", "ภาษาไทย", "กรุณาตอบเป็นภาษาไทย", "th-TH"),
+    ReplyLang("id", "Indonesian", "Bahasa Indonesia", "Jawab dalam bahasa Indonesia.", "id-ID"),
+    ReplyLang("ms", "Malay", "Bahasa Melayu", "Jawab dalam bahasa Melayu.", "ms-MY"),
+    ReplyLang("tl", "Filipino", "Filipino", "Sumagot sa Filipino.", "fil-PH"),
+    ReplyLang("km", "Khmer", "ភាសាខ្មែរ", "សូមឆ្លើយជាភាសាខ្មែរ។", "km-KH"),
+    ReplyLang("lo", "Lao", "ພາສາລາວ", "ກະລຸນາຕອບເປັນພາສາລາວ", "lo-LA"),
+    ReplyLang("hi", "Hindi", "हिन्दी", "कृपया हिन्दी में उत्तर दें।", "hi-IN"),
+    ReplyLang("bn", "Bengali", "বাংলা", "বাংলায় উত্তর দিন।", "bn-BD"),
+    ReplyLang("ar", "Arabic", "العربية", "يرجى الرد باللغة العربية.", "ar-SA"),
+    ReplyLang("he", "Hebrew", "עברית", "ענה בעברית.", "he-IL"),
+    ReplyLang("fa", "Persian", "فارسی", "لطفاً به فارسی پاسخ دهید.", "fa-IR"),
+    ReplyLang("tr", "Turkish", "Türkçe", "Lütfen Türkçe cevap ver.", "tr-TR"),
+    ReplyLang("ru", "Russian", "Русский", "Отвечай на русском языке.", "ru-RU"),
+    ReplyLang("uk", "Ukrainian", "Українська", "Відповідай українською мовою.", "uk-UA"),
+    ReplyLang("pl", "Polish", "Polski", "Odpowiadaj po polsku.", "pl-PL"),
+    ReplyLang("cs", "Czech", "Čeština", "Odpovídej česky.", "cs-CZ"),
+    ReplyLang("de", "German", "Deutsch", "Antworte auf Deutsch.", "de-DE"),
+    ReplyLang("nl", "Dutch", "Nederlands", "Antwoord in het Nederlands.", "nl-NL"),
+    ReplyLang("fr", "French", "Français", "Réponds en français.", "fr-FR"),
+    ReplyLang("es", "Spanish", "Español", "Responde en español.", "es-ES"),
+    ReplyLang("pt", "Portuguese", "Português", "Responda em português.", "pt-BR"),
+    ReplyLang("it", "Italian", "Italiano", "Rispondi in italiano.", "it-IT"),
+    ReplyLang("sv", "Swedish", "Svenska", "Svara på svenska.", "sv-SE"),
+    ReplyLang("da", "Danish", "Dansk", "Svar på dansk.", "da-DK"),
+    ReplyLang("no", "Norwegian", "Norsk", "Svar på norsk.", "nb-NO"),
+    ReplyLang("fi", "Finnish", "Suomi", "Vastaa suomeksi.", "fi-FI"),
+    ReplyLang("el", "Greek", "Ελληνικά", "Απάντησε στα ελληνικά.", "el-GR"),
+    ReplyLang("hu", "Hungarian", "Magyar", "Válaszolj magyarul.", "hu-HU"),
+    ReplyLang("ro", "Romanian", "Română", "Răspunde în limba română.", "ro-RO"),
+)
+
+# Codes people and browsers write for the same language.
+_REPLY_ALIASES = {"zh-cn": "zh", "zh-hans": "zh", "zh-sg": "zh", "zh-hant": "zh-tw", "zh-hk": "zh-tw",
+                  "zh-mo": "zh-tw", "fil": "tl", "nb": "no", "nn": "no", "iw": "he"}
+
+
+def _reply_table() -> Dict[str, ReplyLang]:
+    out: Dict[str, ReplyLang] = {}
+    for l in LANGS.values():
+        voice = l.tts.get("edge") or ""
+        out[l.code] = ReplyLang(l.code, l.english, l.native, l.nudge,
+                                "-".join(voice.split("-")[:2]) if voice else "")
+    for r in _CATALOG:
+        out.setdefault(r.code, r)
+    return out
+
+
+_REPLY: Dict[str, ReplyLang] = _reply_table()
+
+
+def reply_code(code: str) -> str:
+    """A reply-language code ("ja", "zh-tw") for any spelling ("ja-JP", "zh_Hant", "FIL"), "" when unknown.
+
+    Wider than `chuan_hoa`, which only knows the languages with a full registry entry. Use this
+    where a person NAMES the language Javis answers in; use `chuan_hoa` for the interface.
+    """
+    s = str(code or "").strip().lower().replace("_", "-")
+    if not s:
+        return ""
+    if s in _REPLY:
+        return s
+    for k in (s, "-".join(s.split("-")[:2]), s.split("-")[0]):
+        if k in _REPLY_ALIASES:
+            return _REPLY_ALIASES[k]
+        if k in _REPLY:
+            return k
+    return ""
+
+
+def reply_info(code: str) -> ReplyLang:
+    """Names and nudge of a reply language; unknown codes get the default language, never an error."""
+    return _REPLY.get(reply_code(code)) or _REPLY[MAC_DINH]
+
+
+def reply_codes() -> Tuple[str, ...]:
+    return tuple(_REPLY.keys())
 
 
 def chuan_hoa(code: str) -> str:
@@ -188,7 +312,26 @@ def get(code: str) -> Lang:
     Prompt và giọng đọc là đường nóng của mọi lượt chat; một KeyError ở đây giết cả lượt trả
     lời chỉ vì ai đó lưu nhầm mã ngôn ngữ vào settings.
     """
-    return LANGS.get(chuan_hoa(code) or MAC_DINH, LANGS[MAC_DINH])
+    ma = chuan_hoa(code)
+    if not ma and reply_code(code):
+        # A reply language without a full entry ("ja", "fr", 2026-11-15): its clock line, weekday names
+        # and skill descriptions fall back to English, which its reader is far likelier to read than
+        # Vietnamese. Before, a Japanese pin got a Vietnamese clock and a Vietnamese voice.
+        ma = DU_PHONG_GIAO_DIEN
+    return LANGS.get(ma or MAC_DINH, LANGS[MAC_DINH])
+
+
+def chon_ban_dich(code: str, ban: dict) -> str:
+    """Chọn bản chữ cho ngôn ngữ `code` từ `{"vi": ..., "en": ...}`.
+
+    Thứ tự: đúng ngôn ngữ đó -> DU_PHONG_GIAO_DIEN -> MAC_DINH -> bản nào có chữ. Không bao giờ
+    trả rỗng khi còn một bản có chữ: chữ sai ngôn ngữ vẫn hơn một ô trống trên màn hình.
+    """
+    for k in (chuan_hoa(code), DU_PHONG_GIAO_DIEN, MAC_DINH):
+        v = ban.get(k) if k else None
+        if v:
+            return v
+    return next((v for v in ban.values() if v), "")
 
 
 def ma_list() -> Tuple[str, ...]:
@@ -205,11 +348,47 @@ def cho_giao_dien() -> list:
     return [{"ma": l.code, "ten": l.native, "ten_en": l.english} for l in LANGS.values()]
 
 
+_DICT_NAME = re.compile(r"^[a-z]{2,3}(-[a-z0-9]{2,8})?$")
+_DICT_CACHE: dict = {}
+
+
+def dashboard_only_languages(i18n_dir) -> list:
+    """Dashboard dictionaries for languages this registry does NOT know (0.99.0).
+
+    A community translation can be just `dashboard/i18n/<code>.json` (CONTRIBUTING.md,
+    Translations item 2): the dashboard picks it up for that browser language, but the server,
+    the voice and the prompts stay in vi/en. The language pickers still need to offer it, or a
+    reader who switched to English could never switch back. Same shape as `cho_giao_dien`, plus
+    `chi_giao_dien: True` so the dashboard stores English on the server for it. The name comes
+    from the file's own `_meta.name`. Cached per file mtime: GET /settings calls this often.
+    """
+    out = []
+    try:
+        files = sorted(Path(i18n_dir).glob("*.json"))
+    except OSError:
+        return out
+    for f in files:
+        code = f.stem.lower()
+        if code in LANGS or not _DICT_NAME.match(code):
+            continue
+        try:
+            mtime = f.stat().st_mtime_ns
+            hit = _DICT_CACHE.get(code)
+            if not hit or hit[0] != mtime:
+                data = json.loads(f.read_text(encoding="utf-8"))
+                name = str((data or {}).get("_meta.name") or code) if isinstance(data, dict) else code
+                _DICT_CACHE[code] = hit = (mtime, name[:40])
+        except (OSError, ValueError):
+            continue      # a broken file is not offered; the dashboard loader skips it too
+        out.append({"ma": code, "ten": hit[1], "ten_en": hit[1], "chi_giao_dien": True})
+    return out
+
+
 def giong_tts(code: str, provider: str) -> str:
     """Giọng đọc cho cặp (ngôn ngữ, nhà cung cấp). "" = nhà cung cấp tự lo.
 
-    ElevenLabs trả "" có chủ ý: nó đang chạy `eleven_multilingual_v2`, một giọng đọc được
-    mọi thứ tiếng, nên ép giọng theo ngôn ngữ ở đó là làm hỏng lựa chọn của user chứ không
-    giúp được gì.
+    ElevenLabs trả "" có chủ ý: giọng ElevenLabs là giọng user tự chọn, đọc được mọi thứ tiếng
+    của model (Flash v2.5 từ 0.255.0, có tiếng Việt; xem tts_eleven.py), nên ép giọng theo ngôn
+    ngữ ở đó là làm hỏng lựa chọn của user chứ không giúp được gì.
     """
     return get(code).tts.get(str(provider or ""), "")

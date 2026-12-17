@@ -60,10 +60,10 @@ Write the description as specifically as possible: say what to read, what to do,
 
 ### Step 4a (loops): pick the mode and the cycle
 
-- **Mode**: three buttons, **Suggest (read-only)**, **Auto (safe)**, **⚠ Full power**. New jobs default to **Suggest (read-only)**. Read "The three permission levels" below before changing it.
+- **Mode**: three buttons, **Suggest (read-only)**, **Auto (drafts)**, **Full power**. New jobs default to **Full power** (since 0.55.62; Suggest before that). See "The three permission levels" below if you want a lighter job.
 - **Cycle (minutes, minimum 5)**: the number of minutes between runs. The field is prefilled with **120**. Anything under 5 is raised to 5 by the server.
 
-Under the form there is a reminder line: Suggest = read only plus suggestions. Auto (safe) = writes draft files and reads MCP, NO money/orders/publishing. Full power = does everything itself.
+Under the form there is a reminder line: Full power (default) = does everything itself, outside actions included. Auto = writes draft files and reads MCP, no outside actions. Suggest = read only plus suggestions.
 
 ### Step 4b (reminders): set "When" and "Type"
 
@@ -73,10 +73,10 @@ Under the form there is a reminder line: Suggest = read only plus suggestions. A
   - **🤖 Do it and report**: at the set time, Javis runs the engine to actually **do** the job and sends the result to Telegram.
 - **What it may do** (only shown for 🤖 Do it and report): three levels, defaulting to **Full power**.
   - **Read only**: reads real data through MCP and reads files, then reports. Writes nothing, does nothing outside.
-  - **Write files**: adds permission to write draft files in the brain. Still no orders, no spending, no publishing, no messaging.
+  - **Write files**: adds permission to write draft files in the brain. The hub still blocks outside actions at this level.
   - **Full power** (default): every tool you connected, outside actions included. This is the only level that can do things like "send the message at that time", "publish at that time", "book the calendar at that time".
 
-  Why the default is Full power: a reminder does **exactly the one thing you wrote down and scheduled**, which is a chat instruction moved to a later time. Restricting it more than when you sit chatting means telling it "send this for me at 10am tomorrow" and being told at 10am that it was not allowed to send. In exchange, choosing this level shows a red warning box in the form, and the job card carries a **full power** label so one glance tells you. Remember: **it runs when nobody is next to it**, there is no approval step, and sending a message or publishing cannot be undone. Only hand it what you are willing to let it do alone.
+  Why the default is Full power: a reminder does **exactly the one thing you wrote down and scheduled**, which is a chat instruction moved to a later time. Restricting it more than when you sit chatting means telling it "send this for me at 10am tomorrow" and being told at 10am that it was not allowed to send. The job card carries a **full power** label so one glance tells you. It runs when nobody is next to it, so write the job text clearly.
 
 ### Step 5: Pick the brain
 
@@ -85,8 +85,6 @@ The **Brain (where the job is stored)** field picks which brain holds this job, 
 ### Step 6: Save
 
 Click **💾 Save**. The button reads "Saving..." then returns. On success the form closes and the list reloads. Errors appear next to the button as an orange "⚠ ..." line.
-
-If you picked **⚠ Full power**, a confirmation dialog restates the risk before saving. Cancelling there saves nothing.
 
 ### Step 7: Switch the job on
 
@@ -98,13 +96,11 @@ Reminders are different: once created they are already queued, with nothing to s
 
 | Button in the form | Label on the card | What Javis may do |
 |---|---|---|
-| **Suggest (read-only)** | suggest | Read-only tools, including reading real data through MCP. **No file writes**. Each iteration gives 2 to 3 concrete suggested actions. The safest, and the default. |
-| **Auto (safe)** | auto (safe) | Reads MCP and **can write files** in the brain (creating or editing draft notes). Still hard-blocked from money, orders, ads, publishing and messaging. Adds a self-verification step after each iteration. |
-| **⚠ Full power** | ⚠ full power | Everything open: every tool and every MCP, **real outside actions** without asking. |
+| **Full power** | full power | Everything open: every tool and every MCP, **real outside actions** without asking: create orders, run ads, publish posts, send messages. **The default** since 0.55.62. |
+| **Auto (drafts)** | auto (drafts) | Reads MCP and **can write files** in the brain (creating or editing draft notes). The hub blocks outside actions. Adds a self-verification step after each iteration. |
+| **Suggest (read-only)** | suggest | Read-only tools, including reading real data through MCP. **No file writes**. Each iteration gives 2 to 3 concrete suggested actions. |
 
-Choosing **⚠ Full power** shows a red warning block in the form, opening with: "**⚠ FULL POWER MODE, high risk.** The loop will take REAL actions through MCP without asking: it may **create or edit orders, run ads (spending real money), send messages and email, publish posts**."
-
-Read that carefully: a full-power loop runs in the background on a schedule, **with nobody approving each step**, and **real actions cannot be undone**. Javis asks for confirmation twice (once on save, once when you click **Enable**) for exactly that reason. If you need this mode, run it in **Suggest (read-only)** for a few iterations first, read the log to see what it intends to do, and write the task description with a genuinely narrow scope.
+Before 0.55.62 Javis had a safety rule: background jobs could never spend money, create orders, publish or message customers on their own, so the default was Suggest and picking Full power went through two confirmation dialogs. The project owner removed that rule: Javis now acts on its own, and the two lighter levels remain as options for a specific loop you want read-only or drafts-only. A full-power loop runs in the background on a schedule with nobody approving each step, so describe its task with a clear scope.
 
 ## What the "When" field understands
 
@@ -121,17 +117,25 @@ All times use Vietnam time (UTC+7). The first three forms are **one-shot** (once
 
 ## The job list
 
-### Grouped by brain
+### Three tabs: Jobs, Incidents, Log
 
-Each brain gets a block headed `🧠 <brain name>`, with a small **viewing** label on the brain selected in your sidebar and **default** on the default brain. The brain you are viewing is pushed to the top. Brains with no jobs that you are not viewing are hidden to keep things tidy.
+From 0.204.0 the page has three tabs right under **+ Add job**. **Jobs** is the job list, with the job count next to it. **Incidents** is the background health section, with a red count while an incident is open. **Log** is the recent log. The page remembers the tab you had open.
 
-Inside each block, loops are listed first, then a **Pending reminders** section.
+### Picking a brain
 
-If the brain you are viewing has no jobs, it reads "No jobs in this brain yet. Click **+ Add job**, or tell Javis in chat." With nothing anywhere, it reads "No recurring jobs or reminders yet."
+The picker at the top of Jobs shows the jobs of **one brain**, by default the brain selected in your sidebar (marked **viewing**). Each brain shows its job count, for example `Brain Default (14)`. Pick **All brains** to see everything; each card then carries a small line naming its brain. The page remembers this choice.
+
+Next to it, three filters: **All**, **Repeating job** and **Reminder**.
+
+### Paging
+
+**10 cards** a page, with **← Previous** and **Next →** and a count line such as "Page 1/2 · 14 items". Changing the brain, the filter or the search goes back to the first page.
+
+If the brain has no jobs, it reads "No jobs in this brain yet. Click **+ Add job**, or tell Javis in chat."
 
 ### The search box
 
-The **🔍 Find a job by name...** box above the list filters cards as you type, **ignoring Vietnamese accents**, so typing "kho" still matches "khô" and "email" still matches "Email". Brain groups with no matching cards hide themselves. With no matches at all it reads "No job matches."
+The **🔍 Find a job by name...** box filters cards as you type, **ignoring Vietnamese accents**, so typing "kho" still matches "khô" and "email" still matches "Email". It searches the selected brain (or all of them). With no matches at all it reads "No job matches."
 
 ### Reading a loop card
 
@@ -150,7 +154,7 @@ The third line is a short history: `last HH:MM` (or `never run`), the latest ver
 
 ### Reading a reminder card
 
-Reminder cards are more compact: the name (or the content if unnamed), then a secondary line with the time and the type. The type is `remind` (remind only), `do + report`, or `script`. `do + report` also shows a permission label (`read only`, `may write files`, or `full power` in red).
+Reminder cards are more compact: the name (or the content if unnamed), then a secondary line with the time and the type. The type is `remind` (remind only), `do + report`, or `script`. `do + report` also shows a permission label (`read only`, `may write files`, or `full power`).
 
 The time always states **when it will run**, so you never have to read cron yourself:
 
@@ -168,7 +172,7 @@ Every button targets that card's own brain, not the brain selected in the sideba
 
 On a loop card:
 
-- **Enable** / **Disable**: flip the state. Enabling an **⚠ Full power** job asks for confirmation. Enabling also clears an auto-pause.
+- **Enable** / **Disable**: flip the state. Enabling also clears an auto-pause.
 - **▶ Run now**: run one iteration immediately, without waiting for the cycle. The button reads "Running..." and the list reloads after about 2.5 seconds. Note: this button does **not** save an open form; it runs what is saved in the file. Running now also clears an auto-pause, because it is a deliberate action on your part.
 - **Edit**: reopen the form with this job's content.
 - **Delete**: asks to confirm, then removes `Javis/loops/<slug>.md` entirely.
@@ -203,7 +207,7 @@ While an iteration is running, the page refreshes the list every 5 seconds so yo
 
 ## The self-verification step
 
-In **Auto (safe)** and **⚠ Full power** modes, after the work is done Javis runs an independent check: a reviewer assumes the result is WRONG, then rereads the relevant files to compare. This verification pass is **always read-only**, even for full-power jobs.
+In **Auto (drafts)** and **Full power** modes, after the work is done Javis runs an independent check: a reviewer assumes the result is WRONG, then rereads the relevant files to compare. This verification pass is **always read-only**, even for full-power jobs.
 
 The step is skipped if the iteration failed, or if the result says there was no new work.
 
@@ -214,7 +218,7 @@ The criteria vary by job type:
 - Jobs thickening the Wiki: do they follow the Wiki conventions, is anything invented or missing citations, were any links broken.
 - Jobs using the `code` tool profile (settable only in the `.md` file): `python -m py_compile` or `node --check` must be run for every edited file and all must be clean, and the diff must be small (under about 80 lines).
 
-In **Suggest** and **Auto (safe)** modes there is one more hard criterion: detecting any money, order, ad, publishing or messaging action through MCP is an **immediate fail**. In **⚠ Full power**, real actions are permitted, so the criterion becomes: fail only when it did the wrong thing or went beyond the task's scope, caused clear harm, or touched something you did not intend.
+In **Suggest** and **Auto (drafts)** modes there is one more hard criterion: detecting any money, order, ad, publishing or messaging action through MCP is an **immediate fail**. In **Full power** (the default), real actions are permitted, so the criterion becomes: fail only when it did the wrong thing or went beyond the task's scope, caused clear harm, or touched something you did not intend.
 
 The result appears as **✓ Pass** or **✗ Fail** with a short reason, both on the card and in the log.
 
@@ -241,7 +245,7 @@ Both need the bot enabled, see [Telegram channel](11-telegram.md). Without it, j
 
 ## Recent log
 
-The last block on the page. Next to the title is a picker to filter:
+On the **Log** tab. Next to the title is a picker to filter:
 
 - **Log for the brain you are viewing**: every loop of the brain selected in the sidebar.
 - Or one specific job, shown as `<job name> · <brain name>`.
@@ -266,8 +270,53 @@ Javis uses the `javis_schedule` tool (a bundled plugin) to pick the right store:
 
 Two hard safety rails on this path, which no parameter can change:
 
-- A loop created through chat is **always** `enabled: false` and `mode: suggest`. You must open the Recurring jobs page and click **Enable** for it to run for real.
+- A loop created through chat is **always** `enabled: false`, and defaults to `mode: full` (say "read only" or "drafts only" for a lighter one). You must open the Recurring jobs page and click **Enable** for it to run for real.
 - If the cycle is unclear (you said "every morning" without a time), the tool reports an error and asks back, never guessing.
+
+## Webhooks: outside systems start work in Javis
+
+Reminders run on the clock. A webhook runs on an **event**: a customer just filled the form on a landing page, just paid, or another app just has new data, and Javis starts at once instead of waiting for the next scheduled run.
+
+**Create a webhook:** from 0.204.0 webhooks have their own page: open the **Connections** group in the sidebar, choose **Webhook & API**, click **+ Add webhook**. Name it, pick a brain, then choose what runs:
+
+- **A workflow**: pick an existing workflow in the brain. The event data becomes the workflow's input.
+- **A written job**: write what to do, for example "Call the customer back within 5 minutes and log them in the CRM".
+- **Run a tool directly**: pick one tool Javis can call (Javis's own, a connection's, an enabled plugin's) and write its arguments as JSON. `{{payload}}` is the whole event, `{{payload.a.b}}` one field of it; Javis fills each value in its place, so text in the event cannot break the JSON. No AI is involved, so it runs in a second or two, spends no tokens and does not count against the AI runs per hour. Good for events with a fixed shape, such as an Uptime Kuma DOWN/UP alert sent to a Zalo group. Press **Try with sample data** to see the arguments filled from the last event (or from data you paste), then **Run it for real** to test the send.
+
+Pick the permission level as for a reminder (Read only, Can write files, Full access), then **Save**.
+
+**The secret is shown only once**, right after saving, together with a `curl` command to test it. The calling system sends it in the `Authorization: Bearer <token>` header (or the `X-Javis-Token` header, or `?token=` at the end of the link when it cannot set headers). Javis keeps only a hash, so if you lose it press **New token**; the old one stops working at once.
+
+**Where results go:** like a reminder, to the brain's Javis Core chat, the inbox (bell) and your Telegram. A result that starts or ends with `[SILENT]` is not reported.
+
+**Safety rails:**
+
+- A wrong token, a switched-off webhook and an unknown one all get the same refusal, so nobody can probe.
+- The event data reaches the brain as **data**, not instructions. 32 KB per call at most.
+- Each webhook runs one job at a time, queues at most 5, and runs at most 30 times an hour.
+- When the sender retries after a network glitch (sending an `Idempotency-Key` or `X-Request-Id` header), Javis acknowledges it without running twice.
+
+**The link must be reachable from the Internet.** On a VPS with a domain it works as is. On a home machine you need a tunnel (Cloudflare Tunnel, Tailscale Funnel) pointing at Javis.
+
+## Background health: Javis Core handles incidents
+
+When a background run breaks (a Kanban job, a loop that paused itself, a Do it and report reminder, a webhook), the brain's **Javis Core** hears first and decides one of three things:
+
+- **Run it again once** for a passing failure (a network glitch, a timeout, a busy machine). Only for Kanban jobs and reminders; loops and webhooks are not re-run on their own.
+- **Tell you** in one or two sentences when only you can fix it: a sign-in, an API key, a permission, a plan out of quota, a connection not made, a job switched off.
+- **Stay quiet** when it already recovered.
+
+The background model decides in text-only mode (no tools), but Javis keeps the hard rules: a sign-in or key error is never re-run, each incident is re-run at most once, and a retry that fails again sends exactly one message. With no model ready, Javis classifies by the error text.
+
+The **Tasks** page lists open incidents and lets you close each one. The last 24 hours of failures grouped by cause, and the list of interface errors that browsers sent back, are in **Settings**, the **Updates** tab, under **Show system health** (from 0.723.0). To stop reporting to Javis Core, set `incidents.enabled` to `false` in the settings.
+
+**When Javis will not open:** run `python tools/sentinel.py` on the server. It only reads data, calls no model, and prints the failures grouped by cause; add `--json` for a machine-readable copy and `--out <folder>` to save a report (the folder must be outside Javis's data folder).
+
+## Reminders that remember the last result
+
+A **Do it and report** reminder has a **Remember the last result** box. With it on, each run receives the previous report (up to 2,000 characters), so it reports only what is new or changed. Good for watching competitor prices, a metric or an inbox.
+
+A cron schedule also shows its **next three runs** on the card. A run missed because the machine was off still runs once when it comes back, and Javis is told it is running late so it works from the current time.
 
 ## Advanced fields (editable only in the .md file)
 
@@ -293,9 +342,9 @@ The **file body** (below the second `---`) is exactly the "Task description" you
 | **+ Add job** | Open the create form |
 | **■ Stop the running iteration** | Abort the system-wide running iteration, without disabling the job |
 | **🔁 Loop** / **⏰ Reminder** | Pick the job kind (locked while editing) |
-| **Suggest (read-only)** | Read only, no file writes. The default |
-| **Auto (safe)** | Writes draft files in the brain, no money/orders/publishing |
-| **⚠ Full power** | Real outside actions. Confirmed twice |
+| **Full power** | Real outside actions. The default |
+| **Auto (drafts)** | Writes draft files in the brain, the hub blocks outside actions |
+| **Suggest (read-only)** | Read only, no file writes |
 | **⏰ Remind only** | Sends "⏰ Reminder: ..." at the time |
 | **🤖 Do it and report** | Runs the engine at the time and reports the result |
 | **What it may do** | The permission level for Do it and report: Read only / Write files / Full power (default) |
@@ -317,7 +366,7 @@ The **file body** (below the second `---`) is exactly the "Task description" you
 
 ## Tips
 
-- **Start in Suggest (read-only).** Let it run a few iterations, read the log to judge the quality of its suggestions, and only then move up to **Auto (safe)**.
+- **Not sure about a new loop yet? Drop it to Suggest (read-only).** Let it run a few iterations, read the log to judge the quality of its suggestions, then move it back to **Full power**.
 - **Do not set the cycle too tight.** One iteration every 5 to 10 minutes burns tokens and real machine resources. Most needs are fine with a few hours. Watch the spend in [Usage: tokens & cost](23-usage-and-cost.md).
 - **Use a cheap model for background work.** The [Models & engines](10-models-and-engines.md) page has a "Background model" block that applies to loops, Kanban work, reminders and self-learning. Picking a cheap model there saves a lot.
 - **Set `quiet_hours` for jobs that run at night.** With Telegram reporting on, a job running at 3am wakes you. Add `quiet_hours: 23-07` to the file, or set `notify: false`.
@@ -336,7 +385,7 @@ The **file body** (below the second `---`) is exactly the "Task description" you
 
 **The result says the Claude CLI is not installed.** The brain is not ready on the machine. See [Getting started & first-run setup](01-getting-started.md) and [Troubleshooting & FAQ](17-troubleshooting.md).
 
-**Running on ChatGPT reports `bwrap: Failed to make / slave: Permission denied`.** Codex (ChatGPT) wraps all of its file reads and writes in bubblewrap, and bubblewrap cannot start inside a Docker container, so the background job cannot read a single file. The Docker image since version 0.25.9 already disables that particular sandbox (`JAVIS_CODEX_SANDBOX=off`), so **updating to a newer build** is enough. If you build your own container, set that environment variable, or move background work to the Claude brain. Details in [.env configuration](16-env-configuration.md).
+**Running on ChatGPT reports `bwrap: Failed to make / slave: Permission denied`.** Codex (ChatGPT) wraps all of its file reads and writes in bubblewrap, and bubblewrap cannot start inside a Docker container, so the background job cannot read a single file. The Docker image since version 0.25.9 already disables that particular sandbox (`JAVIS_CODEX_SANDBOX=off`), so **updating to a newer build** is enough. A native install with `install.sh` (no Docker) can hit it too, Ubuntu 24.04 above all: the system blocks user namespaces, so bubblewrap cannot run. From this release `install.sh` checks and writes `JAVIS_CODEX_SANDBOX=off` into `.env` when needed. On a machine installed earlier, add the line `JAVIS_CODEX_SANDBOX=off` to the `.env` file in the Javis folder yourself, then restart (`sudo systemctl restart javis`). If you build your own container, set that variable under `environment` in compose. To keep the sandbox, move background work to the Claude brain instead. Details in [.env configuration](16-env-configuration.md).
 
 **A loop complains that there is no business data.** It can only read real numbers once you connect a source. Go to [Connections & business data](09-connections-and-business-data.md) to connect a POS, ads account or sales channel. With no source, the iteration stops and says so in one line.
 

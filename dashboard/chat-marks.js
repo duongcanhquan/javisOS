@@ -1,5 +1,8 @@
 /* chat-marks.js - thanh mốc hội thoại: nhảy nhanh về một câu hỏi cũ trong khung chat.
  *
+ * 0.374.0: câu trả lời được GHIM (nút ghim dưới câu trả lời, app.js doiGhim) cũng là một mốc, đúng chỗ của nó
+ * trong cuộc chat, vẽ bằng icon ghim thay cho số thứ tự. Đây là "mục lục" của cuộc chat.
+ *
  * Người dùng Trưng Minh đề nghị qua chủ repo (2026-08-12): quen ChatGPT, ở đó cột phải có một
  * dãy vạch nhỏ, mỗi vạch là một câu mình đã hỏi; rê vào thì hiện danh sách để nhảy thẳng về
  * prompt cũ. Hội thoại dài mà thiếu cái này thì tìm lại một câu hỏi cũ phải kéo tay cả khung.
@@ -38,7 +41,8 @@
   var chatArea = null, boc = null, ray = null, hop = null, tam = null;
   var moc = [];             // [{el, text}]
   var vanTruoc = "";        // chữ ký nội dung, để bỏ qua lượt dựng lại không đổi gì
-  var choDung = null, choScroll = 0, choDong = null;
+  var choDung = null, choScroll = 0, choDong = null, choMo = null;
+  var TRE_MO = 260;         // ms dừng chuột trên dải trước khi danh sách mở
 
   // Màn hẹp dùng chế độ KHÁC HẲN, không phải dãy vạch thu nhỏ. Dãy vạch sống bằng rê chuột, mà
   // ngón tay không rê được; và một dải chạm sát mép phải thì giành mất cú vuốt để cuộn - hai
@@ -52,10 +56,12 @@
   // nhóm nút .panel-acts (cạnh nút phóng to), ở trang Trò chuyện là thanh .chatpage-bar. Tìm
   // theo KHUNG ĐANG CHỨA #chatArea chứ không theo id cố định, vì node chat bị mượn qua lại
   // giữa hai trang. Không thấy thì rơi về góc khung như cũ - còn hơn không có nút.
+  // 2026-11-30 (owner: "cái mục lục để cao lên trùng dòng với tên của agent"): the Partners page has no label row, so
+  // the button stands at the end of the partner's name row (.ws-marks-host, workspace.js) instead of over a bubble.
   function choNut() {
     if (!chatArea || !chatArea.closest) return null;
-    var khung = chatArea.closest(".hud-right, .chatpage-main");
-    return khung ? khung.querySelector(".panel-label .panel-acts, .chatpage-bar") : null;
+    var khung = chatArea.closest(".hud-right, .chatpage-main, .ws-main");
+    return khung ? khung.querySelector(".panel-label .panel-acts, .chatpage-bar, .ws-marks-host") : null;
   }
 
   function gonChu(s) {
@@ -63,17 +69,36 @@
     return s.length > DAI_XEM_TRUOC ? s.slice(0, DAI_XEM_TRUOC - 1) + "…" : s;
   }
 
+  // Tên của một câu trả lời đã ghim: dòng tiêu đề đầu tiên (# ...), không có thì dòng chữ đầu tiên, bỏ ký hiệu
+  // markdown. Đọc markdown gốc (dataset.md) chứ không đọc chữ đã vẽ: bảng, code, ảnh vẽ ra thì dòng đầu là rác.
+  function tenTraLoi(el) {
+    var md = el.dataset && el.dataset.md != null ? el.dataset.md : "";
+    if (window.JavisVisibleMarkdown) { try { md = window.JavisVisibleMarkdown(md); } catch (e) {} }
+    var dong = String(md || el.textContent || "").split("\n").map(function (x) { return x.trim(); })
+      .filter(function (x) { return x && !/^(```|\||---|!\[)/.test(x); });
+    var tieuDe = dong.filter(function (x) { return /^#{1,6}\s/.test(x); })[0];
+    var t = (tieuDe || dong[0] || "")
+      .replace(/^#{1,6}\s+/, "").replace(/^([-*+]|\d+[.)])\s+/, "")
+      .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_`~]+/g, "");
+    return gonChu(t);
+  }
+
+  // Mốc = các câu hỏi của mình, cộng (0.374.0) các câu trả lời đã ghim (`data-pinned`), đúng thứ tự trong cuộc chat.
   function docMoc() {
     var ds = [];
     if (!chatArea) return ds;
-    var els = chatArea.querySelectorAll(".msg-user");
+    var els = chatArea.querySelectorAll(".msg-user, .msg-javis[data-pinned]");
     for (var i = 0; i < els.length; i++) {
       var el = els[i];
+      if (el.classList.contains("msg-javis")) {
+        ds.push({ el: el, text: tenTraLoi(el) || window.t("cmark.answer_untitled"), ghim: true });
+        continue;
+      }
       // dataset.text là nguyên văn user gõ (app.js giữ lại để gửi lại / sửa lại). Rơi về chữ
       // hiện trên bong bóng khi thiếu, vd tin dựng từ đường khác.
       var t = el.dataset && el.dataset.text != null ? el.dataset.text : el.textContent;
       t = gonChu(t);
-      if (!t) t = "(chỉ có tệp đính kèm)";
+      if (!t) t = window.t("cmark.attachment_only");
       ds.push({ el: el, text: t });
     }
     return ds;
@@ -89,8 +114,10 @@
     //
     // Rê vào bất kỳ đâu trong khối thì mở danh sách; rời ra thì đóng. Nghe ở KHỐI BỌC chứ
     // không ở riêng thanh: chuột đi từ thanh sang danh sách phải được coi là vẫn ở trong.
-    boc.addEventListener("mouseenter", moHop);
-    boc.addEventListener("mouseleave", dongHop);
+    // Mở CÓ TRỄ khi rê chuột (0.176.0): chuột chỉ lướt qua mép phải (đi tới cuối một câu để bôi đen, kéo thanh cuộn) thì
+    // danh sách không bung ra che chữ. Dừng trên dải một nhịp ngắn mới là ý muốn mở. Bàn phím (focusin) vẫn mở ngay.
+    boc.addEventListener("mouseenter", henMo);
+    boc.addEventListener("mouseleave", function () { clearTimeout(choMo); dongHop(); });
     boc.addEventListener("focusin", moHop);
     boc.addEventListener("focusout", function (e) {
       if (!boc.contains(e.relatedTarget)) dongHop();
@@ -115,6 +142,13 @@
       var sel = window.getSelection();
       return !!(sel && !sel.isCollapsed && String(sel).trim());
     } catch (err) { return false; }
+  }
+
+  function henMo(e) {
+    clearTimeout(choMo);
+    if (hop && !hop.hidden) { moHop(e); return; }   // đang mở (chuột vòng ra rồi vào lại): giữ mở, không chờ
+    if (dangBoiDen(e)) return;
+    choMo = setTimeout(function () { moHop(); }, TRE_MO);
   }
 
   function moHop(e) {
@@ -193,10 +227,14 @@
   function mucHtml() {
     var h = "";
     for (var i = 0; i < moc.length; i++) {
-      h += '<button type="button" class="cm-muc" data-cm="' + i + '">'
-        + '<span class="cm-so">' + (i + 1) + "</span>" + escHtml(moc[i].text) + "</button>";
+      h += '<button type="button" class="cm-muc' + (moc[i].ghim ? " cm-ghim" : "") + '" data-cm="' + i + '">'
+        + '<span class="cm-so">' + (moc[i].ghim ? icGhim() : (i + 1)) + "</span>" + escHtml(moc[i].text) + "</button>";
     }
     return h;
+  }
+
+  function icGhim() {
+    return window.ic ? window.ic("pin") : "";
   }
 
   function veLai() {
@@ -207,7 +245,7 @@
 
     // Đổi chế độ (xoay ngang máy, kéo cửa sổ) phải dựng lại từ đầu: hai chế độ có cấu trúc
     // node khác hẳn nhau, giữ lại bản cũ là còn nguyên dãy vạch trên điện thoại.
-    var van = (hep ? "m|" : "d|") + moc.length + "|" + moc.map(function (m) { return m.text; }).join("");
+    var van = (hep ? "m|" : "d|") + moc.length + "|" + moc.map(function (m) { return (m.ghim ? "\u0001" : "") + m.text; }).join("");
     var chu = (hep && choNut()) || chatArea;   // nút điện thoại đứng ở hàng nhãn, dãy vạch ở trong khung
     var daGan = boc && boc.parentNode === chu;
     if (van === vanTruoc && daGan) { doCao(); capNhatDangDoc(); return; }
@@ -225,12 +263,14 @@
       ray = null; hop = null;
       boc.querySelector(".cm-nut").onclick = moTam;
     } else {
-      boc.innerHTML = '<div class="cm-ray" role="navigation" aria-label="Mốc hội thoại"></div>';
+      boc.innerHTML = '<div class="cm-ray" role="navigation" aria-label="'
+        + escHtml(window.t("cmark.ray_aria")) + '"></div>';
       ray = boc.querySelector(".cm-ray");
       var rayHtml = "";
       for (var i = 0; i < moc.length; i++) {
-        rayHtml += '<button type="button" class="cm-vach" data-cm="' + i + '" tabindex="-1" '
-          + 'aria-label="Câu hỏi ' + (i + 1) + '"></button>';
+        rayHtml += '<button type="button" class="cm-vach' + (moc[i].ghim ? " cm-ghim" : "") + '" data-cm="' + i + '" tabindex="-1" '
+          + 'aria-label="' + escHtml(moc[i].ghim ? window.t("cmark.pinned_answer", { ten: moc[i].text })
+                                               : window.t("cmark.question_n", { so: i + 1 })) + '"></button>';
       }
       // Dựng MỘT LƯỢT cả vạch lẫn hộp: hộp là con của ray nên ghi ray.innerHTML riêng sẽ xoá
       // mất nó, rồi biến `hop` thành con trỏ tới một node đã rời khỏi trang - hover không
@@ -264,9 +304,9 @@
     dongTam();
     tam = document.createElement("div");
     tam.className = "cm-tam-lop";
-    tam.innerHTML = '<div class="cm-tam" role="dialog" aria-label="Câu hỏi trong hội thoại">'
-      + '<div class="cm-tam-dau"><b>Câu hỏi trong hội thoại</b>'
-      + '<button type="button" class="cm-tam-dong" aria-label="Đóng">\u2715</button></div>'
+    tam.innerHTML = '<div class="cm-tam" role="dialog" aria-label="' + escHtml(window.t("cmark.sheet_title")) + '">'
+      + '<div class="cm-tam-dau"><b>' + window.t("cmark.sheet_title") + '</b>'
+      + '<button type="button" class="cm-tam-dong" aria-label="' + escHtml(window.t("common.close")) + '">\u2715</button></div>'
       + '<div class="cm-tam-ds">' + mucHtml() + "</div></div>";
     document.body.appendChild(tam);
     tam.addEventListener("click", function (e) {
@@ -327,6 +367,9 @@
     try {
       new MutationObserver(hen).observe(chatArea, { childList: true });
     } catch (e) {}
+    // 0.374.0: ghim/bỏ ghim một câu trả lời là đổi THUỘC TÍNH của bong bóng, không phải con của #chatArea, nên
+    // MutationObserver trên không thấy. app.js bắn sự kiện "jv-pins" lên #chatArea (vẫn không ai gọi thẳng ai).
+    chatArea.addEventListener("jv-pins", hen);
     chatArea.addEventListener("scroll", function () {
       if (choScroll) return;
       choScroll = requestAnimationFrame(function () { choScroll = 0; capNhatDangDoc(); });

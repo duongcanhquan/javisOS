@@ -34,6 +34,16 @@ Pick "All conversations" to see everything again, or "Ungrouped" to find the lef
 
 **Deleting a project does NOT delete conversations.** The conversations inside are only removed from the group and return to "Ungrouped". The confirmation box says so, along with how many conversations will be released.
 
+**Projects learn their own context.** Click the project chip under the chat box to open the project drawer. It has three tabs:
+
+- **Instructions**: rules you write yourself (up to 4000 characters), prepended to every chat turn in the project. Javis changes them only when you say so in chat, and hands back the old text so it can be restored.
+- **Learned**: what is durable and specific to the project, noted by Javis while it works (facts, settled decisions, terms). Read, edit, delete and add notes here. A note you write or edit is yours and is not replaced when the list is full (a project keeps up to 60 notes).
+- **Documents**: the project's files, folders and links in one list, told apart by their icons. **Add document** offers three ways in: search the brain, upload from your device, paste a link. A file or link you drop into the chat for long-term use is attached here by Javis, with one line saying what it holds; a dropped file is copied into the brain's sources folder. Click the pencil on a row to write or fix that line yourself.
+
+You can also just say it in chat: "remember for this project that...", "attach this file to the project", "what does this project remember". Switching off new memories for the brain also stops Javis from adding notes to projects. Javis does not store keys, passwords or commands lifted from a document in this layer.
+
+**Partners and teams work the same way.** The documents of a partner (the File & link button on the Partners page) and of a team (the team's Info tab) carry the same "what this document holds" line. In a private chat with a partner, it attaches the documents you bring for long-term use and describes them itself. A partner's descriptions live in that partner's own file, so they travel with it when you export it or copy the brain to another machine.
+
 **Project icons.** Open the group picker, hover a project and click the palette icon. The picker shows every icon Javis uses, with a name filter (type `star`, `folder`, `brain`...). A project with no icon borrows the folder icon, so every row has one and your eye can scan down the icon column.
 
 Icons exist for **Projects** only, not for individual conversations. The reason: every row in the list is a conversation, so an icon there classifies nothing and only adds a button to click. Each project genuinely is a different thing, so an icon there has work to do.
@@ -93,6 +103,8 @@ An unnamed conversation temporarily shows your first question as its title. Javi
 
 A conversation with a turn still running in the background shows an **⏳** before its title (tooltip: "Answering") and the whole row is highlighted. Go do something else; the answer keeps running on the server and saves itself into that conversation.
 
+You can still send more into that same conversation while it runs (from 0.206.0): Javis reads the message at its next step without stopping, or does it right after. See [Sending more while Javis is working](02-chat-and-voice.md). For work that should run fully apart, click **＋ New conversation**.
+
 If you send another message into that same running conversation, Javis declines and says: "This session is answering, wait for the current turn to finish." To ask something else immediately, click **＋ New conversation** and ask there.
 
 ### Full-text search
@@ -134,9 +146,18 @@ Titles are capped at about 120 characters; anything longer is trimmed. Clicking 
 
 1. In the list, hover the row you want to delete.
 2. Click the bin **🗑** (tooltip: "Delete").
-3. A confirmation box appears with the name: `Delete conversation "<name>"?`. Click OK to delete, Cancel to keep it.
-4. The conversation and all of its messages are removed from the database, and the list updates.
+3. A confirmation appears with the name: `Delete "<name>" and the files sent in it for good? ...`. Click **Delete for good** to delete, or go back to keep it.
+4. The conversation and all of its messages are removed from the database, and the list updates. The files you sent in it (pictures, PDFs, anything dropped or pasted into the chat box) are deleted from the server at the same time.
 5. If you deleted the conversation you had open, the chat switches to a new empty one.
+
+Files that are **not** deleted with the conversation:
+
+- A file you asked Javis to save to the brain (Sources, Attachments), or attached to a project or a team. That is the brain's own copy.
+- A file you picked from the brain to send (the **+** menu). Only uploaded files are deleted, never the brain's original.
+- A file another conversation still mentions. It goes when the last conversation that mentions it is deleted.
+- A file that unfinished background work still names: a Kanban task, a reminder, a loop. For example, you send an invoice and ask "remind me at 9am tomorrow to send this to the customer": deleting the conversation keeps the file for the reminder.
+
+To put a conversation away and keep its messages and files, choose **Archive** instead of deleting it.
 
 Note: deletion is permanent, with no recycle bin. Think twice before deleting something important. (Deleting a whole brain is different: that has a bin that keeps it for 30 days, see [File manager](05-file-manager.md).)
 

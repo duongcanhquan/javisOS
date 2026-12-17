@@ -111,8 +111,7 @@ def ensure_people_memory() -> int:
         if not name or name in _MEM_DONE:
             continue
         slug = name[len("javis-"):].strip().lower()
-        if (not slug or slug in ("manager", "proxy", "park")
-                or slug in ot.PROTECTED_SLUGS or ot.validate_slug(slug)):
+        if (not slug or ot.is_infra_slug(slug) or ot.validate_slug(slug)):
             _MEM_DONE.add(name)
             continue
         cid = str(item.get("Id") or name)
@@ -568,8 +567,7 @@ def _person_slug(name: str) -> str:
     if not str(name or "").startswith("javis-"):
         return ""
     slug = str(name)[len("javis-"):].strip().lower()
-    if (not slug or slug in ("manager", "proxy", "park")
-            or slug in ot.PROTECTED_SLUGS or ot.validate_slug(slug)):
+    if not slug or ot.is_infra_slug(slug) or ot.validate_slug(slug):
         return ""
     return slug
 

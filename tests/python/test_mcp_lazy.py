@@ -170,6 +170,13 @@ _AMB = [{"name": "Google Drive", "url": "https://g"}, {"name": "Gmail", "url": "
 # ---- _ambient_prefix / _match_ambient (pure) ----
 check("_ambient_prefix: 'Google Drive' → 'Google_Drive'", mcp_hub._ambient_prefix("Google Drive") == "Google_Drive")
 check("_ambient_prefix: rỗng → 'mcp'", mcp_hub._ambient_prefix("") == "mcp")
+check("_ambient_prefix keeps '-' like Claude Code: a plugin server's real tool prefix",
+      mcp_hub._ambient_prefix("plugin:small-business:hubspot") == "plugin_small-business_hubspot")
+_plug = [{"name": "plugin:small-business:hubspot", "url": ""}, {"name": "plugin:design:figma", "url": ""}]
+check("_match_ambient: a plugin server matches by its own name",
+      [s["name"] for s in mcp_hub._match_ambient(_plug, "mở file figma")] == ["plugin:design:figma"])
+check("_match_ambient: plugin and category words do not match every plugin server",
+      mcp_hub._match_ambient(_plug, "tạo plugin cho small business") == [])
 check("_match_ambient: 'tìm file trên drive' → Google Drive",
       [s["name"] for s in mcp_hub._match_ambient(_AMB, "tìm file trên drive")] == ["Google Drive"])
 check("_match_ambient: khớp theo prefix 'google_drive'",
@@ -359,6 +366,21 @@ _vault = tempfile.mkdtemp(prefix="javis-corecheck-")
 os.makedirs(os.path.join(_vault, "skills"), exist_ok=True)
 _bt, _br = mcp_hub._builtin_tools("full", _vault)
 _real = {t["fn"] for t in _bt}
+# Một số builtin CHỈ tồn tại trong phiên có thư mục làm việc (`javis_run_command`, 0.64).
+# Dựng thêm một bộ có workspace để rào hai chiều vẫn phủ được chúng: bỏ qua là mất đúng cái
+# bảo vệ chống gõ sai tên mà rào này sinh ra.
+import coding_ctx as _cc  # noqa: E402
+_bt_ws, _ = mcp_hub._builtin_tools(
+    "full", _vault, workspace_root=_vault,
+    coding_ctx_cua_phien=_cc.CodingToolContext(session_id="s", workspace_root=_vault,
+                                               permission_mode="auto"))
+_real |= {t["fn"] for t in _bt_ws}
+# 0.256.0: terminal thật chỉ có ở mức Toàn quyền của phiên Coding.
+_bt_full, _ = mcp_hub._builtin_tools(
+    "full", _vault, workspace_root=_vault,
+    coding_ctx_cua_phien=_cc.CodingToolContext(session_id="s", workspace_root=_vault,
+                                               permission_mode="full"))
+_real |= {t["fn"] for t in _bt_full}
 for _fn in sorted(mcp_hub.CORE_TOOL_FNS):
     check(f"CORE_TOOL_FNS '{_fn}' là builtin có thật", _fn in _real)
 
@@ -474,7 +496,7 @@ check("thực đơn nêu tên hiển thị của plugin", "TTS Dropship" in _men
 check("thực đơn nói plugin đó LÀM GÌ (mô tả từ manifest)", "dropship" in _menu.lower())
 check("đếm đúng số tool của riêng plugin đó", "2 tool" in _menu)
 check("builtin vẫn ở nhóm javis với mô tả nội bộ",
-      "javis (" in _menu and "skill của brain" in _menu)
+      "javis (" in _menu and "skill của brain" in _menu and "nhóm chat" in _menu)
 
 # Không có `group_desc` (plugin đời cũ) thì vẫn phải gọi tên nhóm, chỉ là thiếu mô tả - suy
 # biến nghiêng về "nói được tên" chứ không quay lại gộp chung.

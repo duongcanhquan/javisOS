@@ -67,15 +67,17 @@ check("POST /agents nhận nhóm", r.status_code == 200 and r.json().get("ok"), 
 check("agent: nhóm ghi vào frontmatter", meta.get("group") == "Marketing", meta)
 
 _, meta, _ = luu("agents", name="Khong nhom", role="x")
-check("agent: client cũ không gửi group → 'Chung' (không phải None)",
-      meta.get("group") == main.NHOM_MAC_DINH, meta)
+# 0.100.0 (docs/dev/agent-tags.md): agent dùng tag. Agent mới không gửi gì thì CHƯA gắn tag (`tags: []`),
+# không ghi nhãn "Chung" giả vào file.
+check("agent: không gửi nhóm hay tag → chưa gắn tag, không ghi 'Chung' giả",
+      meta.get("tags") == [] and "group" not in meta, meta)
 
 _, meta, _ = luu("agents", name="Nhom thua dau cach", role="x", group="  Bán hàng  ")
 check("agent: nhóm được cắt khoảng trắng thừa (khỏi đẻ 'Bán hàng ' song song)",
       meta.get("group") == "Bán hàng", meta)
 
 _, meta, _ = luu("agents", name="Nhom rong", role="x", group="   ")
-check("agent: nhóm toàn khoảng trắng → 'Chung'", meta.get("group") == main.NHOM_MAC_DINH, meta)
+check("agent: nhóm toàn khoảng trắng → chưa gắn tag", meta.get("tags") == [] and "group" not in meta, meta)
 
 r, meta, slug_wf = luu("workflows", name="Nghien cuu roi viet", description="hai bước",
                        steps="[]", group="Nội dung")
@@ -119,11 +121,14 @@ check("agent: lưu lại lần hai không làm mất nhóm", meta.get("group") =
 # 3. Chỉ mục Javis/index.md: xếp theo nhóm cho CẢ BA loại
 # ============================================================
 caps = main._gather_capabilities(BRAIN)
-check("caps: agent mang theo nhóm", all("group" in a for a in caps["agents"]))
+check("caps: agent mang theo tag (0.100.0)", all(isinstance(a.get("tags"), list) for a in caps["agents"]))
 check("caps: workflow mang theo nhóm", all("group" in w for w in caps["workflows"]))
 
 idx = main._render_javis_index(caps)
-check("index: có tiêu đề nhóm của agent", "### Marketing" in idx, idx[:400])
+# 0.100.0: agent nhiều tag không chia theo tiêu đề (chia thì agent hai tag hiện hai lần); tag ghi trên dòng.
+_agent_part = idx.split("## Agents", 1)[1].split("\n## Skills", 1)[0]
+check("index: agent ghi tag trên dòng, không chia tiêu đề theo nhóm",
+      "tags: Marketing" in _agent_part and "### " not in _agent_part, idx[:600])
 check("index: có tiêu đề nhóm của workflow", "### Nội dung" in idx)
 check("index: agent nhóm Chung vẫn được liệt kê", "agent-cu" in idx)
 
@@ -135,6 +140,16 @@ idx1 = main._render_javis_index(mot_nhom)
 check("index: chỉ một nhóm thì không chèn tiêu đề nhóm thừa", "### Chung" not in idx1)
 
 # ============================================================
+# 3b. Lưu lại mà KHÔNG gửi `group` thì GIỮ nguyên nhóm đang có
+# ============================================================
+# Trình sửa trợ lý bỏ ô nhóm (0.62.0), nên mỗi lần bấm Lưu là form không gửi field này. Mặc
+# định cũ của server là "Chung", tức bấm Lưu một cái là trợ lý bị ném khỏi nhóm của nó, im
+# lặng - đúng kiểu hỏng không ai truy ra.
+_, meta, _ = luu("agents", name="Viet email", role="Soạn email chăm khách", slug=slug_ag)
+check("agent: lưu mà không gửi group thì giữ nguyên nhóm cũ",
+      meta.get("group") == "Marketing", meta)
+
+# ============================================================
 # 4. Dây nối UI: BA trang dùng CHUNG một khung nhóm
 # ============================================================
 # Chép khung ra ba bản là ba bản trôi lệch nhau ngay lần sửa đầu (bài học của khối chọn
@@ -143,7 +158,9 @@ sj = (ROOT / "dashboard" / "studio.js").read_text(encoding="utf-8")
 check("UI: có khung nhóm dùng chung", "function khungNhomHtml(" in sj and "function locTheoNhom(" in sj)
 for trang, oId in (("workflows", "wfSearch"), ("agents", "agSearch"), ("skills", "skSearch")):
     check(f"UI: trang {trang} dùng khung nhóm chung", f'searchId: "{oId}"' in sj)
-check("UI: form Agent gửi kèm nhóm", 'box.querySelector("#agGroup")' in sj)
+# Form Agent KHÔNG còn ô nhóm từ 0.62.0 (gom nhóm chỉ còn ở thanh nhóm cột trái trang Cộng
+# sự). Nó cũng không gửi `group` nữa, và server phải GIỮ nhóm đang có - xem mục 3b bên dưới.
+check("UI: form Agent không còn ô nhóm", '#agGroupSel' not in sj and '#agGroup"' not in sj)
 check("UI: form Workflow gửi kèm nhóm", 'box.querySelector("#wfGroup")' in sj)
 
 if _fails:

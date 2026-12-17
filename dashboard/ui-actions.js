@@ -3,7 +3,7 @@
    Server bắn frame {"type":"ui_action","id","action","target","session_id"} qua /ws khi model
    gọi tool javis_ui. File này: kiểm lại target (không tin server tuyệt đối vì đây là bên thực
    hiện), chạy bằng đúng những hàm dashboard đã có (JavisNav.go, JavisOpenVaultPath,
-   JavisKanbanShow), rồi gửi {"action":"ui_result","id","ok","detail"} về để tool trả lời model
+   JavisTasks.show), rồi gửi {"action":"ui_result","id","ok","detail"} về để tool trả lời model
    ngay trong lượt.
 
    Tab đang xem phiên KHÁC với session_id trong frame thì trả `skipped=true` (server bỏ qua,
@@ -14,52 +14,66 @@
   "use strict";
 
   // Cùng danh sách với RAIL_ITEMS trong console.js và PAGES trong plugin javis-ui.
-  var PAGES = ["home", "chat", "settings", "workspace", "nhac_truong", "skills", "chatbots", "conversations", "files",
-               "drive", "terminal", "selfimprove", "learn", "meetings", "baigiang", "video", "marketing",
-               "kanban", "models", "channels", "mcp", "plugins", "packs", "tool_apis", "logs", "account",
-               "usage", "pet", "share", "org",
-               "guide_what", "guide_connect", "guide_studio", "guide_work"];
+  var PAGES = ["home", "chat", "settings", "workspace", "teams", "skills", "chatbots", "conversations", "files",
+               "terminal", "coding", "browser", "tasks", "webhooks", "learn", "models", "resources", "channels", "mcp", "plugins",
+               "packs", "logs", "account", "usage", "logins", "pet", "share"];
   // Nhóm trên thanh bên (accordion). Cùng danh sách với RAIL_GROUPS trong console.js và GROUPS
   // trong plugin javis-ui. Mở một NHÓM khác với mở một TRANG: người dùng hay muốn bung phần
   // đang gập lại để nhìn xem có gì, chứ chưa chọn trang nào.
-  var GROUPS = ["tro_ly", "bo_nao", "code", "nang_luc", "viec", "ket_noi", "huong_dan", "quan_tri", "he_thong"];
+  // "code" left the rail in 0.347.0 (Terminal moved into nang_luc); an old "code" still opens nang_luc.
+  var GROUPS = ["viec", "bo_nao", "nang_luc", "ket_noi", "he_thong"];
   var ACTIONS = ["open_page", "open_file", "open_task", "scroll", "open_group", "sidebar"];
   // Phạm vi cuộn. Cùng danh sách với SCROLL_TARGETS trong server/ui_targets.py. `top`/`bottom` để
   // TRANG NÀY tự chọn (xem khungCuonTrang): người nói "cuộn xuống" muốn cuộn thứ họ đang nhìn, mà chỉ
   // trình duyệt mới biết đang có trang nội dung nào mở và nó có cuộn được không.
   var SCROLLS = ["top", "bottom", "page_top", "page_bottom", "chat_top", "chat_bottom"];
 
+  // Hàm rào dịch. validate() chạy cả dưới node (test_ui_actions.js require thẳng file này), nơi
+  // `window` CHƯA KHAI BÁO: đọc thẳng là ReferenceError, nên phải hỏi bằng typeof. Ngoài trình
+  // duyệt thì tra vi.json để câu báo lỗi vẫn là chữ đọc được chứ không phải mã khoá.
+  // `detail`/`error` ở đây quay về model qua tool javis_ui, theo cùng ngôn ngữ giao diện như
+  // mấy câu ui.scroll_* bên dưới.
+  function tw(k, v) {
+    if (typeof window !== "undefined" && window.t) return window.t(k, v);
+    var s = k;
+    try { s = require("./i18n/vi.json")[k] || k; } catch (e) { /* không có require */ }
+    return String(s).replace(/\{(\w+)\}/g, function (m, ten) {
+      return (v && v[ten] != null) ? String(v[ten]) : m;
+    });
+  }
+
   function validate(frame) {
     frame = frame || {};
     var action = String(frame.action || "");
     var target = String(frame.target || "").trim();
-    if (ACTIONS.indexOf(action) < 0) return { ok: false, error: "action không hỗ trợ: " + action };
+    if (ACTIONS.indexOf(action) < 0) return { ok: false, error: tw("ui.err_action", { action: action }) };
     if (action === "open_page") {
-      if (PAGES.indexOf(target) < 0) return { ok: false, error: "trang không tồn tại: " + target };
+      // 0.422.0: Kanban and Scheduled became the Tasks page; an old id from a model or a saved command still opens it.
+      if (target === "kanban" || target === "selfimprove") target = "tasks";
+      if (PAGES.indexOf(target) < 0) return { ok: false, error: tw("ui.err_page", { page: target }) };
     } else if (action === "open_file") {
       var p = target.replace(/\\/g, "/");
-      if (!p) return { ok: false, error: "thiếu đường dẫn file" };
+      if (!p) return { ok: false, error: tw("ui.err_no_path") };
       if (p.charAt(0) === "/" || p.charAt(0) === "~" || /^[a-zA-Z]:/.test(p) || /^[a-z]+:\/\//i.test(p)
           || p.split("/").indexOf("..") >= 0) {
-        return { ok: false, error: "đường dẫn phải tương đối trong brain" };
+        return { ok: false, error: tw("ui.err_path_relative") };
       }
       target = p.replace(/^\.\//, "");
     } else if (action === "open_task") {
-      if (!target || !/^[\w.\-:]+$/.test(target)) return { ok: false, error: "mã việc không hợp lệ" };
+      if (!target || !/^[\w.\-:]+$/.test(target)) return { ok: false, error: tw("ui.err_task_id") };
     } else if (action === "scroll") {
-      if (SCROLLS.indexOf(target) < 0) return { ok: false, error: "scroll chỉ nhận: " + SCROLLS.join(", ") };
+      if (SCROLLS.indexOf(target) < 0) return { ok: false, error: tw("ui.err_scroll", { list: SCROLLS.join(", ") }) };
     } else if (action === "open_group") {
-      if (GROUPS.indexOf(target) < 0) return { ok: false, error: "không có nhóm: " + target };
+      if (target === "code") target = "nang_luc";
+      if (GROUPS.indexOf(target) < 0) return { ok: false, error: tw("ui.err_group", { group: target }) };
     } else if (action === "sidebar") {
-      if (target !== "open" && target !== "close") return { ok: false, error: "sidebar chỉ nhận open/close" };
+      if (target !== "open" && target !== "close") return { ok: false, error: tw("ui.err_sidebar") };
     }
     return { ok: true, action: action, target: target };
   }
 
   if (typeof module !== "undefined" && module.exports) module.exports = { validate: validate, PAGES: PAGES, GROUPS: GROUPS, SCROLLS: SCROLLS };
   if (typeof document === "undefined") return;   // node: chỉ lấy hàm thuần
-
-  function tw(k, v) { try { return window.t ? window.t(k, v) : k; } catch (e) { return k; } }
 
   function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 
@@ -94,38 +108,40 @@
   async function execute(v) {
     if (v.action === "open_page") {
       if (window.JavisNav && typeof window.JavisNav.go === "function") { window.JavisNav.go(v.target); return { ok: true, detail: "" }; }
-      return { ok: false, detail: "bộ điều hướng chưa sẵn sàng" };
+      return { ok: false, detail: tw("ui.err_nav_not_ready") };
     }
     if (v.action === "open_file") {
       if (typeof window.JavisOpenVaultPath === "function") { window.JavisOpenVaultPath(v.target); return { ok: true, detail: "" }; }
       if (typeof window.JavisEditFile === "function") { window.JavisEditFile(v.target); return { ok: true, detail: "" }; }
-      return { ok: false, detail: "trình mở file chưa sẵn sàng" };
+      return { ok: false, detail: tw("ui.err_opener_not_ready") };
     }
     if (v.action === "open_task") {
-      if (window.JavisNav && typeof window.JavisNav.go === "function") window.JavisNav.go("kanban");
-      // renderKanban là async: đợi nó gắn JavisKanbanShow (tối đa ~3 giây).
+      if (window.JavisNav && typeof window.JavisNav.go === "function") window.JavisNav.go("tasks");
+      // 0.426.0: Kanban jobs live on the Tasks page (tasks.js, lazy). Wait up to ~3 s for it to load its data.
       for (var i = 0; i < 30; i++) {
-        if (typeof window.JavisKanbanShow === "function") {
-          try { await window.JavisKanbanShow(v.target); } catch (e) {}
-          return { ok: true, detail: "" };
+        var nv = window.JavisTasks;
+        if (nv && typeof nv.ready === "function" && nv.ready()) {
+          var shown = false;
+          try { shown = await nv.show(v.target); } catch (e) {}
+          return shown ? { ok: true, detail: "" } : { ok: false, detail: tw("ui.err_task_missing") };
         }
         await sleep(100);
       }
-      return { ok: false, detail: "trang Việc không mở kịp" };
+      return { ok: false, detail: tw("ui.err_kanban_slow") };
     }
     if (v.action === "open_group") {
       if (window.JavisNav && typeof window.JavisNav.openGroup === "function") {
         return window.JavisNav.openGroup(v.target)
-          ? { ok: true, detail: "" } : { ok: false, detail: "không có nhóm đó trên thanh bên" };
+          ? { ok: true, detail: "" } : { ok: false, detail: tw("ui.err_group_missing") };
       }
-      return { ok: false, detail: "bộ điều hướng chưa sẵn sàng" };
+      return { ok: false, detail: tw("ui.err_nav_not_ready") };
     }
     if (v.action === "sidebar") {
       if (window.JavisNav && typeof window.JavisNav.setCollapsed === "function") {
         window.JavisNav.setCollapsed(v.target === "close");
         return { ok: true, detail: "" };
       }
-      return { ok: false, detail: "bộ điều hướng chưa sẵn sàng" };
+      return { ok: false, detail: tw("ui.err_nav_not_ready") };
     }
     if (v.action === "scroll") {
       var len = v.target.indexOf("top") >= 0;
@@ -153,7 +169,7 @@
       catch (e) { el.scrollTop = len ? 0 : el.scrollHeight; }
       return { ok: true, detail: ten };
     }
-    return { ok: false, detail: "không hỗ trợ" };
+    return { ok: false, detail: tw("ui.err_unsupported") };
   }
 
   function send(obj) {

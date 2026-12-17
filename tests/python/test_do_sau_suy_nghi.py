@@ -191,6 +191,14 @@ _c4 = _EngineGia2("chua-hoi-bao-gio")
 _m4 = srv._codex_do_sau(_c4, "ultra", "hỏi")
 check("chưa biết thang của model thì KHÔNG truyền gì, rơi về câu nhắc",
       _c4.extra_config == [] and _m4 != "hỏi", _c4.extra_config)
+_c6 = _EngineGia2("chua-hoi-bao-gio")
+check("chưa biết thang mà chọn medium thì VẪN truyền medium (bot nền sau khởi động lại)",
+      srv._codex_do_sau(_c6, "medium", "hỏi") == "hỏi"
+      and _c6.extra_config == ["model_reasoning_effort=medium"], _c6.extra_config)
+_c7 = _EngineGia2("hep-gia")
+srv._codex_do_sau(_c7, "medium", "hỏi")
+check("đã biết thang thì vẫn theo thang, không dùng nấc phổ thông",
+      _c7.extra_config == ["model_reasoning_effort=low"], _c7.extra_config)
 _c5 = _EngineGia2("gpt-5.5-gia")
 check("nấc off thì không đặt gì cả",
       srv._codex_do_sau(_c5, "off", "hỏi") == "hỏi" and _c5.extra_config == [])
@@ -224,6 +232,33 @@ for _mod, _ten in ((grok_cli, "Grok"), (antigravity_cli, "Antigravity")):
           _m4b != "hỏi" and "ultrathink" not in _m4b and "think hard" not in _m4b, _m4b)
     check(f"{_ten}: cờ lạ giá trị không khai cũng không truyền", _mod.co_effort("max") == [])
 
+# --- 6d. Antigravity: model TỰ MANG mức nghĩ trong tên thì cấm kèm `--effort` ---
+# Chủ repo báo 2026-09-08 kèm ảnh: chọn `gemini-3.8-flash-medium` + độ sâu "Cao" là mọi lượt
+# chat chết ngay, không một chữ trả về:
+#
+#     invalid model selection (--model "gemini-3.8-flash-medium" --effort "high"):
+#     --model gemini-3.8-flash-medium conflicts with --effort=high
+#
+# Cờ có thật, giá trị "high" cũng được `--help` khai thật, nên `co_effort` gật đầu - cái sai
+# nằm ở chỗ GHÉP cờ đúng với một model đã khoá sẵn mức nghĩ. Đây là canary cho đúng chỗ đó.
+antigravity_cli._HELP_CACHE.update(path="gia", text=_HELP_CO, ts=_t.time())
+_ag_khoa = _EngineGia2("gemini-3.8-flash-medium")
+_m_khoa = srv._cli_do_sau_khac(_ag_khoa, antigravity_cli, "high", "hỏi")
+check("CANARY: model đuôi -medium/-high thì TUYỆT ĐỐI không đặt effort (CLI thoát mã 1)",
+      _ag_khoa.effort is None, _ag_khoa.effort)
+# 2026-11-24: the model's name already sets the depth. The old fallback appended the "think it
+# through" line anyway, which tripled thinking tokens and doubled the wait for the first word.
+check("a model with its depth in its name gets the message untouched, no extra nudge", _m_khoa == "hỏi", _m_khoa)
+_ag_thuong = _EngineGia2("claude-sonnet-4-6")
+srv._cli_do_sau_khac(_ag_thuong, antigravity_cli, "high", "hỏi")
+check("model KHÔNG khoá thì vẫn đặt cờ như cũ (đừng vá quá tay)",
+      _ag_thuong.effort == "high", _ag_thuong.effort)
+for _m, _mong in (("gemini-3.8-flash-medium", True), ("gemini-3.6-flash-high", True),
+                  ("gemini-3-pro-low", True), ("claude-sonnet-4-6", False),
+                  ("gemini-3-pro", False), ("", False)):
+    check(f"model_khoa_effort({_m!r}) == {_mong}",
+          antigravity_cli.model_khoa_effort(_m) is _mong)
+
 check("mọi nấc bật đều có câu nhắc trung tính",
       all(srv._GOI_SUY_NGHI.get(r) for r in engine.REASONING_LEVELS[1:]), srv._GOI_SUY_NGHI)
 check("CANARY: câu nhắc trung tính không mượn từ khoá của Claude Code",
@@ -242,14 +277,17 @@ check("CANARY: chỉ đường lui của Claude Code còn gọi bảng từ kho�
 
 
 # ---- 7. Lọc giá trị ----
-check("giá trị lạ bị hạ về off", srv._reasoning_level({"reasoning": "bay-ba"}) == "off")
+# 29/11/2026 (owner): an unknown or missing level means the default level, "high", no longer "off".
+check("an unknown level falls back to the default (high)", srv._reasoning_level({"reasoning": "bay-ba"}) == "high")
 check("nấc mới KHÔNG bị hạ về off", srv._reasoning_level({"reasoning": "ultra"}) == "ultra")
-check("thiếu config -> off", srv._reasoning_level({}) == "off")
-check("config None -> off", srv._reasoning_level(None) == "off")
+check("no config -> high", srv._reasoning_level({}) == "high")
+check("config None -> high", srv._reasoning_level(None) == "high")
+check("off chosen explicitly stays off", srv._reasoning_level({"reasoning": "off"}) == "off")
 
 # ---- 8. Giao diện phải khớp server ----
+# 0.351.0: the Models page's Effort chips mount the composer's slider, so the slider file owns the scale there.
 for f, ten in ((ROOT / "dashboard" / "model-picker.js", "thanh chat"),
-               (ROOT / "dashboard" / "console.js", "trang Models")):
+               (ROOT / "dashboard" / "effort-slider.js", "trang Models (thanh trượt Effort)")):
     txt = f.read_text(encoding="utf-8")
     thieu = [r for r in engine.REASONING_LEVELS if '"%s"' % r not in txt]
     check("%s có đủ mọi nấc của server" % ten, not thieu, thieu)

@@ -7,7 +7,7 @@ Phủ: hash mật khẩu, require_login fail-closed, session TTL, setup token, m
 secrets_store roundtrip, ma trận quyền MCP, chống path traversal, quyết định CSRF/DNS-rebinding,
 rào _AUTH_LOCAL_EXACT (endpoint chỉ-localhost miễn đăng nhập).
 """
-from _paths import ROOT, SERVER  # noqa: E402,F401  - nạp server/ vào sys.path (xem tests/python/_paths.py)
+from _paths import ROOT, SERVER, moi_route  # noqa: E402,F401  - nạp server/ vào sys.path (xem tests/python/_paths.py)
 import os
 import sys
 import tempfile
@@ -60,17 +60,16 @@ finally:
 # ---- 3. Session có HẠN ----
 tok = cfg.new_session()
 check("session mới hợp lệ", cfg.valid_session(tok))
-cfg.SESSIONS[tok] = cfg._time.time() - (cfg._SESSION_TTL + 10)   # ép quá hạn
+cfg.SESSIONS[cfg._session_key(tok)] = cfg._time.time() - (cfg._SESSION_TTL + 10)   # ép quá hạn
 check("session quá hạn bị loại", not cfg.valid_session(tok))
-check("session quá hạn bị xoá khỏi store", tok not in cfg.SESSIONS)
+check("session quá hạn bị xoá khỏi store", cfg._session_key(tok) not in cfg.SESSIONS)
 
-# ---- 4. Setup token (chống chiếm admin lần đầu public) ----
+# ---- 4. Server public vẫn BẮT BUỘC đăng nhập ----
+# Mã thiết lập đã bỏ (0.64.47, xem test_ma_thiet_lap.py), nhưng chạy public thì vẫn phải có
+# tài khoản mới vào được: rào này là thứ giữ lại, không được mất theo.
 os.environ["JAVIS_HOST"] = "0.0.0.0"
 os.environ.pop("JAVIS_REQUIRE_LOGIN", None)
-t = cfg.get_or_create_setup_token()
-check("public+chưa admin → có setup token", bool(t))
-check("setup token đúng qua", cfg.check_setup_token(t))
-check("setup token sai chặn", not cfg.check_setup_token("saibet"))
+check("public → bắt buộc đăng nhập", cfg.require_login())
 os.environ["JAVIS_HOST"] = "127.0.0.1"
 
 # ---- 5. secrets_store roundtrip ----
@@ -204,7 +203,10 @@ check("header hoa/thường lẫn lộn vẫn chặn",
 
 # Rào chỉ có tác dụng nếu path trong SIDE_EFFECT_GET KHỚP route thật. Đổi tên route mà quên
 # sửa danh sách = mở cửa lại trong im lặng, nên khoá hai chiều ở đây.
-_get_routes = {r.path for r in main.app.routes
+# moi_route: đi đệ quy qua router con. Đọc thẳng app.routes thì từ fastapi 0.141 tập này
+# thiếu mọi route GET nằm trong router con, và khoá hai chiều dưới đây canh trên một tập
+# thiếu - một path trong SIDE_EFFECT_GET trỏ vào route con sẽ báo "không có thật" oan.
+_get_routes = {r.path for r in moi_route(main.app)
                if "GET" in (getattr(r, "methods", None) or set())}
 for _p in web_security.SIDE_EFFECT_GET:
     check(f"SIDE_EFFECT_GET '{_p}' trỏ đúng một route GET có thật", _p in _get_routes)

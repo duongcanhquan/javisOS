@@ -10,7 +10,7 @@ Mỗi brain của Javis thực chất là một thư mục trên máy/VPS chứa
 
 - Tìm file trong toàn brain theo **tên** hoặc theo **nội dung**.
 - Duyệt cây thư mục (nhấp vào thư mục để đi sâu vào, có breadcrumb để quay lại).
-- Mở file để đọc: trình sửa mở **ngay trong trang**, chiếm chỗ danh sách file (không phải cửa sổ bật lên). Đúng trình sửa mà bạn dùng ở khung chat, nên .md có soạn thảo trực quan, thanh định dạng, Lùi/Tiến giữa các note; ảnh và PDF xem tại chỗ.
+- Mở file để đọc: trình sửa mở **ngay trong trang**, chiếm chỗ danh sách file (không phải cửa sổ bật lên). Đúng trình sửa mà bạn dùng ở khung chat, nên .md có soạn thảo trực quan, thanh định dạng, Lùi/Tiến giữa các note; ảnh, PDF, Excel và Word xem tại chỗ.
 - Sửa file dạng chữ (.md, .txt, .json...) rồi bấm lưu.
 - Tải file từ máy bạn lên brain, hoặc tải file trong brain về máy (mọi loại file, không riêng .md).
 - **Copy đường dẫn** tương đối của file/thư mục (dán vào Bài giảng, chat, ô path…).
@@ -84,7 +84,15 @@ Về nút 🗑, có ba điều cần nhớ:
 - Nút **⤓ Tải thư mục**: nén cả thư mục đang mở thành .zip rồi tải về máy.
 - Nút **↻**: tải lại danh sách hiện tại.
 
-Bên dưới là danh sách. Mỗi dòng gồm biểu tượng loại file, tên, dung lượng (với file), và một nhóm nút thao tác. Nhóm nút này luôn hiện (hơi mờ) và rõ hẳn khi bạn rê chuột vào dòng; trên điện thoại và máy tính bảng nó hiện rõ sẵn vì màn hình cảm ứng không có thao tác rê chuột.
+Bên dưới là danh sách. Mỗi dòng gồm biểu tượng loại file, tên, dung lượng (với file), và một nhóm nút thao tác. Nhóm nút này luôn hiện (hơi mờ) và rõ hẳn khi bạn rê chuột vào dòng; trên máy tính bảng nó hiện rõ sẵn vì màn hình cảm ứng không có thao tác rê chuột.
+
+**Trên điện thoại** màn hình hẹp nên trang được xếp gọn lại:
+
+- Thanh phía trên chỉ còn một dòng: nút **Lên**, đường dẫn (vuốt ngang để xem phần bị khuất), nút **+** và nút **⋯**. Chạm **+** để chọn Thư mục, File hoặc Tải lên. Chạm **⋯** để về thư mục Brain, tải cả thư mục hoặc làm mới danh sách.
+- Mỗi hàng là tên file (dài thì xuống tối đa hai dòng), dung lượng ghi nhỏ ngay bên dưới, và một nút **⋯** ở cuối hàng. Chạm vào tên là mở file hoặc vào thư mục. Chạm **⋯** thì hiện menu: Sửa hoặc Xem, Đổi tên, Tải, Xoá.
+- Kết quả tìm kiếm cũng theo cách này.
+
+Các nút vẫn là những nút trên máy tính, chỉ gom vào menu cho đỡ chật.
 
 ## Cách dùng (từng bước)
 
@@ -112,16 +120,17 @@ Vài điều nên biết về tìm kiếm:
 
 1. Bấm vào **tên thư mục** (dòng có biểu tượng 📁) để đi vào trong.
 2. Dùng breadcrumb ở trên, nút **↑ Lên**, hoặc nút **⌂ Brain** để quay ra.
-3. Bấm vào **tên file** (hoặc biểu tượng của nó) cũng mở file luôn: file chữ, ảnh và PDF mở trong trình sửa ngay tại trang, các loại còn lại mở ở tab mới.
+3. Bấm vào **tên file** (hoặc biểu tượng của nó) cũng mở file luôn: file chữ, ảnh, PDF, Excel (.xlsx, .xlsm) và Word (.docx) mở trong trình sửa ngay tại trang, các loại còn lại mở ở tab mới.
 4. Thư mục trống thì danh sách hiện "Thư mục trống."
 
 ### Mở và sửa file văn bản
 
 1. Rê chuột vào dòng file, bấm nút **Sửa**. (Hoặc bấm thẳng vào tên file.)
-2. Trình sửa mở **ngay trong trang**, thế chỗ danh sách file - không phải cửa sổ bật lên đè lên màn hình. Đây đúng là trình sửa bạn vẫn dùng khi mở file từ khung chat, nên mọi thứ giống hệt: với file dạng chữ (.md, .txt, .json, .yaml, .yml, .csv, .js, .ts, .py, .html, .css, .toml, .ini, .log, .sh, .bat, .xml, .svg, .env) có ô soạn thảo, và riêng .md có thêm hai chế độ **Sửa** (soạn trực quan như Word) / **Nguồn** (markdown thô) cùng thanh định dạng.
+2. Trình sửa mở **ngay trong trang**, thế chỗ danh sách file - không phải cửa sổ bật lên đè lên màn hình. Đây đúng là trình sửa bạn vẫn dùng khi mở file từ khung chat, nên mọi thứ giống hệt: với file dạng chữ (.md, .txt, .json, .yaml, .yml, .csv, .js, .ts, .py, .html, .css, .toml, .ini, .log, .sh, .bat, .xml, .svg, .env) có ô soạn thảo, và riêng .md có thêm hai chế độ **Sửa** (soạn trực quan như Word) / **Nguồn** (markdown thô) cùng thanh định dạng. File `.html` mở ở chế độ **Xem trước**: trang chạy thật như mở bằng trình duyệt (ảnh, CSS, JS đặt cạnh file theo đường dẫn tương đối vẫn hiện đủ), bấm **Mã nguồn** để xem và sửa code. Sửa xong bấm lại Xem trước là thấy thay đổi ngay, chưa cần lưu. Trang chạy trong khung cách ly nên không đọc được dữ liệu của Javis; trang nào tự tải file dữ liệu lúc chạy (kiểu `fetch("./data.json")`) thì dùng nút **↗** mở tab mới hoặc link Chia sẻ.
 3. Sửa xong bấm **💾 Lưu** (hoặc `Ctrl` + `S`). Khi lưu thành công, nút đổi thành **✓ Đã lưu** rồi trở lại như cũ.
 4. Bấm **✕** (hoặc phím `Esc`) để đóng và quay lại danh sách file. Danh sách tự nạp lại, nên file bạn vừa đổi tên hay xoá ngay trong trình sửa hiện đúng trạng thái mới.
 5. Thanh trên trình sửa còn có: đổi tên, xoá, **↗** mở tab mới, **⤓ Tải** về máy, và nút phóng to toàn màn hình.
+6. **Số từ và số ký tự** hiện ở cuối thanh công cụ, tự cập nhật khi bạn gõ. Ghi chú `.md` chỉ đếm chữ hiện ra, không tính ký hiệu định dạng (`#`, `**`, đường link). Rê chuột vào con số để xem số ký tự không tính khoảng trắng.
 
 **Khối "Thuộc tính" ở đầu note .md.** Nếu file mở đầu bằng khối `---` (frontmatter: `type`, `status`, `created`...), Javis hiện nó thành một khối riêng, **khoá lại không cho sửa** trong chế độ Sửa. Đó là metadata chứ không phải văn bản, và khoá lại chính là thứ giữ cho nó nguyên vẹn từng ký tự sau mỗi lần lưu. Muốn sửa metadata thì chuyển sang chế độ **Nguồn**.
 
@@ -182,6 +191,16 @@ Javis chỉ sửa thứ mà **chỉ lỗi đó mới tạo ra được**: khối
 
 Các loại file còn lại (video, file nén, file dữ liệu...) không có nút Sửa cũng không có nút Xem, mà có nút **Mở** (chú thích: "Mở trong tab mới"). Nói cách khác, mỗi dòng file luôn có đúng một nút xem/mở, chỉ khác tên tuỳ loại.
 
+### Xem Excel, Word và PDF ở mức cơ bản
+
+Javis mở được ba loại file này để **xem**, không sửa. Bấm **Xem** ở dòng file, hoặc bấm vào link file trong khung chat.
+
+- **Excel (.xlsx, .xlsm):** hiện thành bảng. Chữ cái cột và số hàng luôn đứng yên khi bạn cuộn, hàng tiêu đề mà file đã cố định cũng đứng yên. Các sheet nằm thành hàng nút ở dưới, vuốt ngang để chọn. Chạm vào một ô để đọc hết nội dung ô đó ở thanh phía trên. Số, phần trăm, tiền và ngày hiện theo định dạng của file. Bảng tải từng đợt 200 hàng khi bạn cuộn xuống, tối đa 5.000 hàng và 200 cột mỗi sheet.
+- **Word (.docx):** hiện tiêu đề, đoạn văn, chữ đậm nghiêng, danh sách đánh số và bảng, chữ tự xuống dòng theo bề ngang màn hình. Hình trong file chỉ hiện thành ô ghi "Hình ảnh".
+- **PDF:** trên máy tính và iPhone vẫn là trình xem của trình duyệt như trước, có thêm nút chuyển **Bản gốc / Bản đọc** (trên điện thoại nút này nằm trong menu **...**). Điện thoại Android không xem được PDF trong trang nên Javis mở thẳng **Bản đọc**: chỉ có chữ của từng trang, dễ đọc trên màn hình hẹp. Trang nào là ảnh chụp thì ghi rõ không có chữ; bấm **Mở bản gốc** để xem bằng ứng dụng PDF của máy.
+
+Chưa xem được: file đời cũ (.xls, .doc), file có mật khẩu, biểu đồ, hình, màu ô và ô gộp trong Excel. Gặp các trường hợp đó Javis nói lý do và để sẵn nút tải về.
+
 ### Tạo file mới
 
 1. Bấm **+ File** trên thanh công cụ.
@@ -220,6 +239,7 @@ Có hai đường, dùng đường nào cũng ra kết quả như nhau:
 
 Javis đo thư mục trước, rồi nén toàn bộ bên trong (giữ nguyên cây thư mục con) thành một file .zip đặt theo tên thư mục, ví dụ `attachments.zip`. Vài điều nên biết:
 
+- Trong lúc nén, cuối màn hình hiện một dòng báo "Đang nén..." kèm số file và dung lượng, bên dưới là thanh tiến độ với số phần trăm đã nén xong. Đây là số thật Javis đếm trong lúc nén, không phải ước lượng. Thư mục lớn có thể mất vài chục giây tới vài phút, và trình duyệt chưa hiện thanh tải cho tới khi nén xong. Dòng báo tự tắt khi file bắt đầu tải về; chạm vào nó để tắt sớm.
 - Thư mục nặng hơn 200MB thì Javis hỏi lại trước khi nén, kèm số file và dung lượng ước tính, để bạn khỏi ngồi chờ oan.
 - Trần an toàn là 20.000 file hoặc 2GB. Vượt trần Javis báo thẳng và đề nghị bạn tải từng thư mục con - rào này để một cú bấm nhầm ở thư mục gốc ổ đĩa không kéo cả ổ đĩa vào file nén.
 - Thư mục rỗng thì Javis báo không có gì để tải thay vì đưa bạn một file .zip trống.
@@ -241,6 +261,20 @@ Ký tự lạ trong tên sẽ được Javis thay bằng dấu gạch dưới ch
 3. Với thư mục, thao tác xoá sẽ xoá luôn toàn bộ file bên trong.
 
 Cảnh báo: thao tác xoá không có thùng rác, không hoàn tác được. Hãy chắc chắn trước khi xác nhận. Javis không cho phép xoá thư mục gốc của brain cũng như thư mục trần duyệt, báo "Không thể xoá thư mục gốc / brain".
+
+### Chia sẻ một file ra ngoài (link `/s/`)
+
+Trong khung mở file có nút **Chia sẻ**: nó cho ra một đường link gửi cho ai người đó cũng xem được, không cần đăng nhập Javis. File `.md` hiện thành trang đã dựng sẵn (đậm, nghiêng, ảnh), còn file `.html` thì **chạy thật** như một app nhỏ.
+
+Trang chia sẻ chạy trong một hộp cách ly: script trong đó không đọc được cookie đăng nhập của bạn và không gọi được API của Javis. Đó là điều kiện để dám mở một file `.html` do AI viết ra cho người lạ xem. Cái giá của nó là ba điều cần biết khi làm app để chia sẻ:
+
+- **Đọc dữ liệu bằng đường dẫn tương đối** (`./data.json`), đừng trỏ vào `/files/raw`. Link chia sẻ phục vụ được các file nằm **cạnh** trang; còn `/files/raw` đòi cookie đăng nhập nên người xem nhận lỗi 401 và app hiện trống trơn.
+- **Để app trong một thư mục riêng** (`apps/bang-gia/index.html` cùng dữ liệu của nó), đừng để ngay gốc brain. Chỉ trang nằm trong thư mục riêng mới được đọc file dữ liệu bên cạnh, vì "thư mục" của một trang ở gốc brain chính là cả kho ghi chú của bạn.
+- **Lưu tạm (localStorage) vẫn dùng được** nhưng chỉ sống tới khi đóng tab. Javis tự vá chỗ này khi phục vụ trang, nên app không bị chết giữa chừng như trước; đừng để trong đó thứ người xem không được phép mất.
+
+Thu hồi link: bấm lại nút Chia sẻ rồi chọn thu hồi. Link chết ngay, và mọi file kèm theo nó cũng ngừng phục vụ.
+
+Mọi link đang sống nằm ở trang **Chia sẻ**. Mỗi link có một **tên** tự lấy theo tiêu đề file: thẻ `<title>` của trang `.html`, `title:` hoặc dòng `#` đầu tiên của ghi chú `.md`. File không có tiêu đề thì lấy tên file, riêng `index.html` lấy tên thư mục chứa nó, nên năm app nhỏ không còn cùng hiện là "index.html". Bấm **Đổi tên** để đặt tên khác; để trống là quay về tên theo tiêu đề. Đổi tên không đổi đường link đã gửi đi. Ô tìm kiếm tìm theo tên link, tên file và thư mục.
 
 ## Hai thư mục là vùng cache, đừng để dữ liệu quý ở đó
 
@@ -267,7 +301,7 @@ Kết luận thực dụng: tài liệu bạn muốn giữ lâu dài thì chuy�
 | Về gốc brain | ⌂ Brain | Cần khi bạn duyệt lạc ra ngoài brain |
 | Làm mới danh sách | ↻ | Đổi brain thì tự làm mới, không cần bấm |
 | Đọc/sửa file chữ | Sửa → 💾 Lưu | Chỉ với file văn bản, dưới 2MB |
-| Xem ảnh / PDF | Xem | Kèm nút ↗ Tab mới và ⤓ Tải |
+| Xem ảnh / PDF / Excel / Word | Xem | Kèm nút ↗ Tab mới và ⤓ Tải |
 | Mở file loại khác | Mở | Mở ở tab mới |
 | Tạo file rỗng | + File | Nhớ gõ đuôi, vd `.md` |
 | Tạo thư mục | + Thư mục | |

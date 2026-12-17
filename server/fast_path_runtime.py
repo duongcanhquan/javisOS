@@ -20,6 +20,7 @@ import context_runtime
 import lang as lang_mod
 import lang_registry
 import lexicon
+import localefmt
 
 
 CANARY_POLICY_VERSION = "fast-path-canary-v1"
@@ -41,6 +42,29 @@ def stable_bucket(session_id: str, salt: str, buckets: int = 10_000) -> int:
         )
     ).digest()
     return int.from_bytes(digest[:8], "big") % max(1, int(buckets or 10_000))
+
+
+# 0.345.0: pure small talk ("chào em", "cảm ơn em nhé", "hi Javis") takes the fast path on every
+# engine, whatever the saving level. On Claude Code the full path costs ~48k tokens for a greeting;
+# the lean fast path costs a few hundred. The match is deliberately strict: EVERY word must be a
+# greeting, a thanks, or an address/particle word, so "chào em, doanh thu hôm nay?" or "ok làm đi"
+# never qualifies. "ok" is left out on purpose: it is how people say "go ahead".
+_ST_GREET = r"xin chao|chao|hello|helo|hi|hey|alo|good morning|good afternoon|good evening"
+_ST_THANK = r"cam on|thanks|thank you|thank u|thank|thx|tks|many thanks"
+_ST_FILL = (r"em|anh|chi|ban|minh|javis|a|nhe|nha|nhieu|lam|oi|ha|ca nha|rat|very much|so much|"
+            r"buoi sang|buoi chieu|buoi toi")
+_ST_FULL = re.compile(rf"^(?:(?:{_ST_GREET}|{_ST_THANK}|{_ST_FILL})\b\s*)+$")
+_ST_CORE = re.compile(rf"\b(?:{_ST_GREET}|{_ST_THANK})\b")
+SMALL_TALK_MAX_CHARS = 60
+
+
+def is_small_talk(text: str) -> bool:
+    """True when the whole message is a greeting or a thanks and nothing else."""
+    raw = str(text or "").strip()
+    if not raw or len(raw) > SMALL_TALK_MAX_CHARS:
+        return False
+    words = " ".join(re.sub(r"[^a-z0-9\s]", " ", _norm(raw)).split())
+    return bool(words) and bool(_ST_FULL.match(words)) and bool(_ST_CORE.search(words))
 
 
 @dataclass(frozen=True)
@@ -115,6 +139,15 @@ class QuotaRule:
     window_seconds: int
     priority: int
     rule_id: str
+
+
+# Budget for a small-talk capsule when the engine has no quota rule of its own (a subscription with
+# no `subscription_context`). Generous on purpose: the capsule is about 1k tokens, and this only
+# keeps the compiler's preflight honest, it never rejects a greeting.
+SMALL_TALK_RULE = QuotaRule(
+    provider="*", model_pattern="*", rolling_tpm=1_000_000, hard_max_input_tokens=32_000,
+    reserved_output_tokens=1_024, window_seconds=60, priority=-2, rule_id="small-talk",
+)
 
 
 @dataclass(frozen=True)
@@ -270,19 +303,34 @@ class FastPathCanary:
         if not trace:
             return FastPathPlan("legacy", "trace_unavailable", "legacy")
         bucket = stable_bucket(trace.session_id, policy.salt)
-        if policy.mode not in ("canary", "on"):
-            return self._legacy(trace, policy, bucket, "mode_not_canary")
-        if policy.allocation_basis_points <= bucket:
-            return self._legacy(trace, policy, bucket, "outside_allocation")
-        if channel not in policy.channels:
-            return self._legacy(trace, policy, bucket, "channel_not_allowed")
-        if provider_kind not in policy.provider_kinds:
-            return self._legacy(trace, policy, bucket, "provider_kind_not_allowed")
+        # Small talk skips the saving-level gates (mode, allocation, channel, engine kind), the
+        # language-dependent intent classifier (a 7-character greeting is too short to detect its
+        # language) and the capability resolver (a greeting needs no tool). Quota and the compiler's
+        # preflight below still apply.
+        small_talk = not has_attachments and is_small_talk(objective)
+        if not small_talk:
+            if policy.mode not in ("canary", "on"):
+                return self._legacy(trace, policy, bucket, "mode_not_canary")
+            if policy.allocation_basis_points <= bucket:
+                return self._legacy(trace, policy, bucket, "outside_allocation")
+            if channel not in policy.channels:
+                return self._legacy(trace, policy, bucket, "channel_not_allowed")
+            if provider_kind not in policy.provider_kinds:
+                return self._legacy(trace, policy, bucket, "provider_kind_not_allowed")
         rule = policy.quota_rule(provider, model)
         if rule is None and str(provider_kind or "") in ("cli", "oauth"):
             rule = policy._rule_thue_bao(self.settings_reader() or {})
+        if rule is None and small_talk:
+            rule = SMALL_TALK_RULE
         if rule is None:
             return self._legacy(trace, policy, bucket, "hard_quota_unknown")
+        if small_talk:
+            self.runtime.record_runtime_event(trace, "fast_path.small_talk", {"chars": len(objective)})
+            return self._compile_and_admit(
+                trace, policy, bucket, rule, objective, brain, channel, provider, model,
+                provider_kind, lang_tra_loi,
+                {"ranked": [], "selected": [], "selected_count": 0, "candidate_count": 0},
+            )
 
         intent = self.classifier.classify(
             objective, has_attachments=has_attachments,
@@ -310,12 +358,24 @@ class FastPathCanary:
             diem_cao = max(float(x.get("score") or 0.0) for x in _ranked) if _ranked else 0.0
         except (TypeError, ValueError):
             diem_cao = 0.0
+        # Điểm cao nhất của thứ khớp NHƯNG bị hard filter vì KIND. Skill và workflow không
+        # phải tool schema nên resolver loại chúng khỏi `ranked`; hệ quả là gọi đúng tên một
+        # workflow của chính mình ("dùng workflow viết bài chuyên sâu") không hề làm điểm
+        # trên nhúc nhích, và lượt đó đi tắt - nơi không có skill router lẫn workflow runner.
+        # Các lý do chặn khác (quyền, health, side_effect) cố ý KHÔNG xét: đường đầy đủ cũng
+        # không gọi được chúng, chặn đường tắt chẳng cứu được ai mà chỉ tốn token.
+        _blocked = resolution.get("blocked_best") or {}
+        try:
+            diem_chan_kind = float(_blocked.get("capability_kind") or 0.0)
+        except (TypeError, ValueError):
+            diem_chan_kind = 0.0
         self.runtime.record_runtime_event(trace, "resolver.canary", {
             "policy_version": resolution.get("policy_version") or "",
             "registry_revision": resolution.get("registry_revision") or "",
             "candidate_count": resolution.get("candidate_count", 0),
             "selected_count": resolution.get("selected_count", 0),
             "top_score": round(diem_cao, 6),
+            "blocked_kind_score": round(diem_chan_kind, 6),
             "min_resolver_score": policy.min_resolver_score,
             "miss_class": resolution.get("miss_class") or "",
             "intent_class": intent.intent_class,
@@ -339,7 +399,18 @@ class FastPathCanary:
         # chặn quyền thì đi đường thường cũng không gọi được, chặn đường tắt chẳng cứu ai.
         if diem_cao >= policy.min_resolver_score:
             return self._legacy(trace, policy, bucket, "capability_ambiguous")
+        if diem_chan_kind >= policy.min_resolver_score:
+            return self._legacy(trace, policy, bucket, "capability_kind_blocked")
 
+        return self._compile_and_admit(
+            trace, policy, bucket, rule, objective, brain, channel, provider, model,
+            provider_kind, lang_tra_loi, resolution,
+        )
+
+    def _compile_and_admit(self, trace, policy: CanaryPolicy, bucket: Optional[int],
+                           rule: QuotaRule, objective: str, brain: str, channel: str,
+                           provider: str, model: str, provider_kind: str, lang_tra_loi: str,
+                           resolution: dict) -> FastPathPlan:
         compile_resolution = dict(resolution)
         # Resolver miss "index_or_alias" nghĩa là không tìm thấy capability, không đồng nghĩa
         # chat-thuần bị lỗi. Classifier bảo thủ ở trên là authority để chọn path fast.
@@ -353,6 +424,9 @@ class FastPathCanary:
                 hard_max_input_tokens=rule.hard_max_input_tokens,
                 reserved_output_tokens=rule.reserved_output_tokens,
                 execution_mode="canary",
+                # #1349: this capsule replaces the whole regular prompt, so the person's profile must ride along.
+                # Every caller is an owner lane; a bot that talks to customers never reaches the fast path.
+                profile=context_compiler.owner_profile(),
             ),
             compile_resolution,
         )
@@ -374,9 +448,11 @@ class FastPathCanary:
             return FastPathPlan(
                 "reject", "compile_rejected", "fast", bucket=bucket,
                 policy_version=policy.version,
-                rejection_message=(
+                rejection_message=localefmt.chu(
                     "Request này vượt ngân sách context đã xác minh của model hiện tại. "
-                    "Javis chưa gửi request; bạn hãy rút gọn nội dung hoặc đổi model/provider."
+                    "Javis chưa gửi request; bạn hãy rút gọn nội dung hoặc đổi model/provider.",
+                    "This request exceeds the verified context budget of the current model. "
+                    "Javis did not send it; shorten the content or switch model/provider."
                 ),
             )
         if report.get("path") != "fast" or report.get("preflight_decision") != "would_allow":
@@ -400,9 +476,11 @@ class FastPathCanary:
                 estimated_input_tokens=estimate, reserved_input_tokens=reserved_input,
                 reserved_output_tokens=rule.reserved_output_tokens,
                 policy_version=policy.version,
-                rejection_message=(
+                rejection_message=localefmt.chu(
                     "Request này quá sát hard limit của model sau khi cộng biên an toàn. "
-                    "Javis chưa gửi request; bạn hãy rút gọn nội dung hoặc đổi model/provider."
+                    "Javis chưa gửi request; bạn hãy rút gọn nội dung hoặc đổi model/provider.",
+                    "This request is too close to the model's hard limit once the safety margin is added. "
+                    "Javis did not send it; shorten the content or switch model/provider."
                 ),
             )
         admission = self.runtime.admit_quota(
@@ -415,9 +493,11 @@ class FastPathCanary:
                 estimated_input_tokens=estimate, reserved_input_tokens=reserved_input,
                 reserved_output_tokens=rule.reserved_output_tokens,
                 policy_version=policy.version,
-                rejection_message=(
+                rejection_message=localefmt.chu(
                     "Model hiện tại đã hết ngân sách token trong cửa sổ quota. "
-                    "Javis chưa gửi request; bạn chờ hết cửa sổ hoặc đổi model/provider."
+                    "Javis chưa gửi request; bạn chờ hết cửa sổ hoặc đổi model/provider.",
+                    "The current model has used up its token budget for this quota window. "
+                    "Javis did not send the request; wait for the window to reset or switch model/provider."
                 ),
             )
         rendered = compiled.capsule.rendered_request

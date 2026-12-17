@@ -40,6 +40,27 @@ Muốn chuyển một cuộc sang nhóm khác thì rê chuột vào nó và bấ
 **Xoá project KHÔNG xoá hội thoại.** Các cuộc bên trong chỉ được gỡ khỏi nhóm và quay về
 "Chưa xếp nhóm". Hộp xác nhận cũng nói rõ điều này kèm số cuộc sẽ được gỡ.
 
+**Project tự học ngữ cảnh.** Bấm chip project dưới khung chat để mở khung project, gồm ba tab:
+
+- **Hướng dẫn**: luật riêng do bạn viết (tối đa 4000 ký tự), ghép vào mọi lượt chat trong project. Javis chỉ sửa
+  phần này khi bạn bảo thẳng trong chat, và trả lại bản cũ để khôi phục.
+- **Đã học**: những điều bền và riêng của project mà Javis tự ghi trong lúc làm việc (sự thật, quyết định đã chốt,
+  thuật ngữ). Bạn xem, sửa, xoá, thêm ngay ở đây. Ghi chú bạn viết hay sửa là của bạn và không bị thay khi đầy
+  (mỗi project giữ tối đa 60 ghi chú).
+- **Tài liệu**: file, thư mục và link của project chung một danh sách, phân biệt bằng biểu tượng. Nút **Thêm tài
+  liệu** có ba cách: tìm trong brain, tải từ máy lên, dán link. File hay link bạn thả vào chat để dùng lâu dài được
+  Javis tự gắn vào đây kèm một dòng nói nó chứa gì; file thả vào chat được chép vào thư mục sources của brain. Bấm
+  cây bút trên một hàng để tự viết hay sửa dòng mô tả.
+
+Bạn cũng có thể nói thẳng trong chat: "ghi nhớ cho project này là...", "gắn file này vào project", "project này
+đang nhớ gì". Tắt việc ghi nhớ mới của brain thì Javis cũng ngừng tự ghi vào project. Javis không lưu khoá, mật
+khẩu hay câu mệnh lệnh lấy từ tài liệu vào phần này.
+
+**Cộng sự và nhóm cũng vậy.** Tài liệu của một cộng sự (nút File & link trong trang Cộng sự) và của một nhóm (tab
+Thông tin của nhóm) có cùng dòng mô tả "tài liệu này chứa gì". Khi bạn chat riêng với một cộng sự, nó tự gắn tài
+liệu bạn đưa vào để dùng lâu dài và tự ghi mô tả. Mô tả của cộng sự nằm ngay trong file của cộng sự đó, nên đi
+theo nó khi bạn xuất ra hay chép brain sang máy khác.
+
 **Icon cho Project.** Mở menu chọn nhóm, rê chuột vào một project rồi bấm biểu tượng bảng
 màu. Bảng chọn hiện toàn bộ icon Javis đang dùng, kèm ô lọc theo tên (gõ `star`, `folder`,
 `brain`...). Project chưa đặt icon thì mượn tạm icon thư mục, nên hàng nào cũng có icon và mắt
@@ -107,7 +128,7 @@ Cuộc chưa được đặt tên sẽ hiện tạm câu hỏi đầu tiên củ
 
 Cuộc nào còn một lượt đang chạy nền sẽ có biểu tượng **⏳** đứng trước tên (chú thích khi rê chuột: "Đang trả lời") và cả dòng được làm nổi. Bạn cứ đi làm việc khác, câu trả lời vẫn chạy tiếp trên máy chủ và tự lưu vào cuộc đó.
 
-Trong lúc đó nếu bạn gửi thêm một câu nữa vào chính cuộc đang chạy, Javis từ chối và báo: "Phiên này đang trả lời - đợi lượt hiện tại xong đã." Muốn hỏi việc khác ngay thì bấm **＋ Hội thoại mới** rồi hỏi ở cuộc mới.
+Trong lúc đó bạn vẫn gửi thêm được vào chính cuộc đang chạy (từ 0.206.0): Javis đọc tin đó ở bước kế tiếp mà không dừng việc đang làm, hoặc làm nó ngay sau khi xong. Xem [Gửi thêm việc khi Javis đang làm](02-tro-chuyen-va-giong-noi.md). Muốn một việc chạy hoàn toàn riêng thì bấm **＋ Hội thoại mới**.
 
 ### Tìm kiếm toàn văn
 
@@ -148,9 +169,18 @@ Tên tối đa khoảng 120 ký tự, phần thừa sẽ bị cắt bớt. Nếu
 
 1. Trong danh sách, đưa chuột vào dòng cuộc cần xoá.
 2. Bấm biểu tượng thùng rác **🗑** (chú thích khi rê chuột: "Xoá").
-3. Một hộp xác nhận hiện ra kèm tên cuộc: `Xoá hội thoại "<tên cuộc>"?`. Bấm OK để xoá, bấm Huỷ để giữ lại.
-4. Cuộc và toàn bộ tin nhắn của nó bị xoá khỏi cơ sở dữ liệu, danh sách tự cập nhật.
+3. Một hộp xác nhận hiện ra kèm tên cuộc: `Xoá hẳn "<tên cuộc>" cùng các file đã gửi trong đó? ...`. Bấm **Xoá hẳn** để xoá, hoặc quay lại để giữ.
+4. Cuộc và toàn bộ tin nhắn của nó bị xoá khỏi cơ sở dữ liệu, danh sách tự cập nhật. File bạn đã gửi trong cuộc đó (ảnh, PDF, file dán vào khung chat) cũng bị xoá khỏi máy chủ ngay lúc đó.
 5. Nếu cuộc vừa xoá đúng là cuộc bạn đang mở, khung chat tự chuyển sang một hội thoại mới trống.
+
+File **không** bị xoá theo cuộc:
+
+- File bạn đã bảo Javis lưu vào brain (Sources, Attachments), hay đã gắn vào một project hoặc một nhóm. Đó là bản của brain, sống riêng.
+- File bạn chọn từ brain để gửi kèm (menu **+**). Javis chỉ xoá file tải lên, không xoá file gốc trong brain.
+- File mà một cuộc khác vẫn còn nhắc tới. File đó chỉ bị xoá khi cuộc cuối cùng nhắc tới nó bị xoá.
+- File mà một việc nền chưa xong vẫn còn nhắc tới: một việc Kanban, một lời nhắc, một vòng lặp. Ví dụ bạn gửi hoá đơn rồi dặn "9h mai nhắc gửi file này cho khách": xoá cuộc đi thì file vẫn còn cho lời nhắc dùng.
+
+Muốn cất cuộc đi mà vẫn giữ tin nhắn và file thì chọn **Lưu trữ** thay vì xoá.
 
 Lưu ý: xoá là vĩnh viễn, không có thùng rác khôi phục. Cân nhắc kỹ trước khi xoá cuộc quan trọng. (Khác với xoá cả một bộ não - cái đó có thùng rác giữ 30 ngày, xem [Quản lý tệp tin](05-quan-ly-tep-tin.md).)
 
@@ -226,7 +256,7 @@ Danh sách chỉ nạp 20 cuộc một lần. Cuộn xuống cuối và bấm **
 Kiểm tra bạn có đang ở đúng bộ não chứa cuộc đó không. Nếu vẫn không ra, thử từ khoá ngắn hơn hoặc một từ đơn giản hơn thay vì cả câu dài.
 
 **Gửi câu mới thì báo "Phiên này đang trả lời - đợi lượt hiện tại xong đã."**
-Cuộc đó còn một lượt đang chạy (dòng tương ứng có ⏳). Đợi lượt đó xong, hoặc bấm **＋ Hội thoại mới** để hỏi việc khác song song.
+Từ 0.206.0 tin gõ trong lúc đang chạy đi vào việc đang làm (xem [Gửi thêm việc khi Javis đang làm](02-tro-chuyen-va-giong-noi.md)), nên câu này chỉ còn gặp ở các đường khác như nút Chạy lại. Đợi lượt đó xong, hoặc bấm **＋ Hội thoại mới** để hỏi việc khác song song.
 
 **Mở lại cuộc cũ nhưng Javis không nhớ ngữ cảnh trước.**
 Với engine Claude, khả năng nhớ đầy đủ phụ thuộc vào phiên gốc còn được lưu hay không. Với engine Codex, thread native có thể đã bị dọn khỏi máy - Javis sẽ tự khôi phục từ lịch sử đã lưu và báo một dòng trong khung chat. Với engine API, phần rất cũ có thể đã ở dạng tóm tắt nén thay vì nguyên văn, nên chi tiết vụn có thể mờ đi; khi đó nhắc lại ngắn gọn thông tin quan trọng trong câu hỏi mới là đủ.

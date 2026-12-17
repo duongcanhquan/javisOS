@@ -29,6 +29,10 @@ const ROOT = path.join(__dirname, "..", "..");
 const D = (f) => fs.readFileSync(path.join(ROOT, "dashboard", f), "utf8");
 const CONSOLE = D("console.js");
 const CR = D("chat-render.js");
+// 0.55.14: chu tieng Viet cua giao dien da doi vao tu dien i18n, nen kiem mot chuoi
+// literal trong .js khong con dung. Cach kiem gio phai du HAI VE: file giao dien goi DUNG
+// khoa, va khoa do trong vi.json mang DUNG cau can co.
+const VI = JSON.parse(fs.readFileSync(path.join(ROOT, "dashboard", "i18n", "vi.json"), "utf8"));
 
 const fails = [];
 const check = (name, cond) => { console.log((cond ? "ok   " : "FAIL ") + name); if (!cond) fails.push(name); };
@@ -66,8 +70,10 @@ check("HTML có lối về VMOS trên thanh trình sửa",
 // 3. Chữ trên link phải đúng việc cú bấm đó LÀM
 // ============================================================
 check("có phân biệt đuôi sửa được khi đặt title", /EDIT_EXT_RE\s*=/.test(CR));
-check("file sửa được -> 'Mở ra sửa'", /Mở ra sửa/.test(CR));
-check("thư mục -> 'Mở vị trí trong Tệp tin'", /Mở vị trí trong Tệp tin/.test(CR));
+check("file sửa được -> 'Mở ra sửa'",
+      CR.includes("crender.open_edit") && VI["crender.open_edit"].includes("Mở ra sửa"));
+check("thư mục -> 'Mở vị trí trong Tệp tin'",
+      CR.includes("crender.open_loc") && VI["crender.open_loc"].includes("Mở vị trí trong Tệp tin"));
 check("CANARY: không còn dán một câu 'mở vị trí' cho MỌI thứ (bấm .html mà hứa mở thư mục)",
       !/class="jv-floc[^"]*"[^']*title="Mo vi tri trong Tep tin"/.test(CR));
 check("html + htm đều tính là sửa được", /html\?/.test(CR) || /\bhtml\b[\s\S]{0,40}\bhtm\b/.test(CR));
@@ -77,6 +83,16 @@ check("html + htm đều tính là sửa được", /html\?/.test(CR) || /\bhtml
 // ============================================================
 check("vẫn giữ nhánh tải file cho ảnh/video/pdf/nén", /DOWNLOAD_EXT_RE\s*=/.test(CR));
 check("CANARY: .html KHÔNG bị xếp vào nhóm tải về", !/DOWNLOAD_EXT_RE = [^\n]*\bhtml\b/.test(CR));
+// 0.59.2: ảnh đi tới openVaultPath (wikilink [[hinh.png]], deep-link #open=) trước đây rơi
+// xuống openFilesAt, tức là ĐỔI TRANG sang Tệp tin. Ở trang Cộng sự cú bấm đó ném người dùng
+// ra khỏi cuộc trò chuyện đang mở với trợ lý, chỉ để xem một tấm ảnh. Nay mở lightbox tại chỗ.
+check("ảnh mở lightbox tại chỗ chứ không đổi trang",
+      /VT_IMG_EXTS\.includes\(duoi\) && window\.JavisLightbox/.test(than)
+      && /window\.JavisLightbox\.open\(_vtRaw\(clean\), base\)/.test(than));
+check("CANARY: nhánh ảnh đứng TRƯỚC đường lui về trang Tệp tin",
+      than.lastIndexOf("JavisLightbox") < than.lastIndexOf("openFilesAt"));
+check("lightbox là bản CÓ SẴN của chat-render, không dựng khung xem thứ hai",
+      /window\.JavisLightbox = \{ open: moLightbox/.test(CR));
 
 console.log();
 if (fails.length) { console.log(fails.length + " test HỎNG: " + fails.join(", ")); process.exit(1); }

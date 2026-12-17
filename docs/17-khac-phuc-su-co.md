@@ -25,17 +25,15 @@ Rất nhiều lỗi biến mất sau một trong hai việc này, nên thử tr�
 | Sửa code (hoặc vừa cập nhật) mà **không thấy đổi** | Nếu đổi file `.py`: **khởi động lại server** (Windows: `stop-javis.bat` rồi `start-javis.vbs`; Docker: `docker compose restart`). Nếu chỉ đổi giao diện: nhấn **Ctrl+Shift+R**. |
 | **Cổng 7777 bị giữ**, bản mới không lên được | Tắt tiến trình cũ TRƯỚC rồi mới bật lại. Windows: chạy `stop-javis.bat`, hoặc `taskkill /F /PID <pid>` với PID đang giữ cổng. Docker: `docker compose down` rồi `docker compose up -d`. |
 | **Hostinger không pull được image** | Đặt package GHCR ở chế độ **Public** (GitHub, repo, mục Packages, chọn `javis-os`, Package settings, Visibility = Public). Sau đó đợi GitHub Action build xong (xem tab Actions của repo) rồi Deploy lại. |
-| Mở app **báo cần MÃ THIẾT LẬP** | Lấy mã trong App terminal của container: `cat /data/state/.setup_token`. Nếu chạy trên host: `docker compose logs javis` rồi tìm dòng có `SETUP TOKEN`. Cách khỏi cần mã: đặt sẵn env `JAVIS_ADMIN_USER` và `JAVIS_ADMIN_PASSWORD` lúc deploy để đăng nhập luôn. |
-| **Claude báo chưa đăng nhập** (Javis không trả lời được) | Đăng nhập lại "bộ não" Claude 1 lần. Cách trong app: mở **Models**, ở thẻ Claude Code bấm **Đăng nhập Claude**, mở link, dán code nếu được yêu cầu. Cách bằng lệnh: `claude auth login --claudeai` (Docker: chạy trong App terminal). |
-| **`agy: command not found`** sau khi cài Antigravity | Session cũ chưa nạp PATH. Chạy `export PATH="$HOME/.local/bin:$PATH"` hoặc mở terminal mới; thử `~/.local/bin/agy`. Nhiều VPS đã có `/usr/local/bin/agy`. Chi tiết: [30 - Nhiều bản & đấu nối bộ não](30-nhieu-ban-va-dau-nao.md). |
-| Tenant khác không có skill vừa thêm trên manager | Skill không tự lan. Trên bản manager: **Tổng quan** hoặc **Cài đặt** → **Đồng bộ ngay**. |
+| Mở app ra **màn tạo tài khoản admin** trên server public | Chưa có admin nên ai mở link trước sẽ tạo được admin. Tạo tài khoản ngay (mật khẩu tối thiểu 8 ký tự), hoặc lần sau đặt sẵn env `JAVIS_ADMIN_USER` và `JAVIS_ADMIN_PASSWORD` lúc deploy để đăng nhập luôn. Vào được rồi thì bật 2FA. |
+| **Claude báo chưa đăng nhập** (Javis không trả lời được) | Kết nối lại "bộ não" Claude 1 lần. Cách trong app: mở **Models**, ở thẻ Claude Code bấm **Kết nối Claude**, mở link, dán mã nếu trang hiện mã rồi bấm **Xác nhận mã**. Đường lui bằng lệnh: `claude auth login --claudeai` (Docker: chạy trong App terminal), nhưng kiểu đăng nhập này có thể hết hạn giữa chừng. |
+| **Claude token sắp hết hạn / đã hết hạn** | Token dài hạn của Claude dùng được 1 năm. Mở **Models**, ở thẻ Claude Code bấm **Lấy token mới** rồi đăng nhập claude.ai thêm một lần là có thêm một năm. |
 | **Trang Tệp tin báo lỗi ở "Đang tải..."** | Máy chủ chưa có endpoint Tệp tin (báo lỗi 404). **Khởi động lại server** để nạp endpoint mới, rồi nhấn **Ctrl+Shift+R**. |
 | Ảnh trong hội thoại cũ hiện ô xám **Ảnh đã hết hạn** | Đúng thiết kế: `attachments/` và `inbox/` là vùng cache, file quá 30 ngày (hoặc khi vượt trần 300MB) bị dọn. Xem mục "Ảnh và file cũ biến mất" bên dưới để biết cách giữ lại hoặc tắt hẳn. |
 | Voice / micro không bật được | Trình duyệt chỉ cấp quyền micro trên **HTTPS** (hoặc localhost). Mở qua `http://<ip>:7777` sẽ luôn bị chặn. Dùng URL `https://` (Hostinger `*.hstgr.cloud`, Cloudflare Tunnel, hoặc tên miền riêng có SSL). Xem [Thương hiệu & tên miền riêng](15-thuong-hieu-ten-mien.md). |
-| Cuộc họp: nói gần mic ra chữ, họp online qua loa thì không | Tick **Ghi tiếng máy**, Bắt đầu. Zoom/Teams app: **Toàn màn hình** + **Chia sẻ âm thanh** (đừng chọn cửa sổ Zoom). Meet trên Chrome: đúng tab họp + chia sẻ âm thanh. **Ctrl+Shift+R** nếu chưa thấy ô tick. |
 | Cập nhật trong app xong mà **phiên bản không đổi** | Đợi thêm; nếu vẫn báo bản cũ, kiểm tra log cập nhật: `update.log` trong thư mục state (`server/update.log` khi chạy local, `/data/state/update.log` trên Docker), hoặc `docker compose logs`. |
-| **`javis` báo 401** hoặc "token không hợp lệ" | Token sai hoặc đã bị thu hồi. Tạo cái mới ở **Tài khoản > Token API** rồi `javis login <địa-chỉ>` lại. Xem [Javis CLI](24-cli-terminal.md). |
-| **`javis task add` / `javis brain ls` báo 403** | Token của bạn là loại **chỉ chat**. Những lệnh này cần token **toàn quyền** - tạo thêm một cái ở Tài khoản > Token API. |
+| **`javis` báo 401** hoặc "token không hợp lệ" | Token sai hoặc đã bị thu hồi. Tạo cái mới ở **Webhook & API > Token API** rồi `javis login <địa-chỉ>` lại. Xem [Javis CLI](24-cli-terminal.md). |
+| **`javis task add` / `javis brain ls` báo 403** | Token của bạn là loại **chỉ chat**. Những lệnh này cần token **toàn quyền** - tạo thêm một cái ở Webhook & API > Token API. |
 | **`javis up` báo không thấy bản cài Javis** | Đúng như nó nói: gói CLI KHÔNG chứa server bên trong. Đặt `JAVIS_HOME` trỏ tới thư mục Javis, chạy lệnh từ trong thư mục đó, hoặc `javis login <địa-chỉ>` để nối tới một Javis đang chạy nơi khác. |
 
 Các mục dưới đây giải thích chi tiết hơn từng dòng trong bảng.
@@ -68,24 +66,31 @@ Khi deploy bằng Hostinger Docker Manager mà nó không tải được image, 
 1. **Image ở chế độ riêng tư (Private).** Vào GitHub, mở repo, chọn mục **Packages**, chọn `javis-os`, vào **Package settings**, đặt **Visibility = Public**. Có vậy Hostinger mới pull được mà không cần đăng nhập registry.
 2. **Image chưa build xong.** Mỗi lần đẩy code mới lên nhánh `main`, GitHub Action mới bắt đầu build. Mở tab **Actions** của repo, đợi lượt build gần nhất chạy xong (dấu tích xanh), rồi bấm Deploy lại trên Hostinger.
 
-## Mở app báo cần MÃ THIẾT LẬP
+## Mở app ra màn tạo tài khoản admin trên server public
 
-Khi Javis chạy public (Docker/VPS/Hostinger), lần đầu mở app sẽ ra màn tạo tài khoản admin và có thể hỏi **MÃ THIẾT LẬP**. Đây là cơ chế chống người lạ chỉ có URL cũng tạo được tài khoản (vì engine chạy toàn quyền trên máy). Lấy mã như sau:
+Khi Javis chạy public (Docker/VPS/Hostinger) mà chưa có admin, lần đầu mở app sẽ ra màn tạo tài khoản, chỉ hỏi tên đăng nhập và mật khẩu. Nghĩa là **ai mở link trước sẽ tạo được admin** (mà engine chạy toàn quyền trên máy), nên:
 
-1. **Trong App terminal của container** (terminal này ở BÊN TRONG container nên không có lệnh `docker`): chạy `cat /data/state/.setup_token`, copy chuỗi, dán vào ô MÃ THIẾT LẬP.
-2. **Trên host (ngoài container)**: chạy `docker compose logs javis` rồi tìm dòng có chữ `SETUP TOKEN`.
-3. **Khỏi cần mã**: đặt sẵn admin lúc deploy bằng hai env `JAVIS_ADMIN_USER` và `JAVIS_ADMIN_PASSWORD` trong compose. Khi đó mở app là đăng nhập luôn, không hỏi mã.
+1. **Đặt sẵn admin lúc deploy (khuyến nghị)**: hai env `JAVIS_ADMIN_USER` và `JAVIS_ADMIN_PASSWORD` trong compose hoặc `.env`. Khi đó mở app là đăng nhập luôn.
+2. **Không đặt env**: tạo tài khoản ngay sau khi deploy, mật khẩu tối thiểu 8 ký tự.
+3. **Vào được rồi**: bật xác thực 2 lớp (2FA) ở trang **Tài khoản**.
 
 Chi tiết bảo mật và cách đặt mật khẩu xem [Bảo mật & tài khoản](14-bao-mat-tai-khoan.md).
 
 ## Claude báo chưa đăng nhập
 
-Khi bạn chạy engine Claude, Javis mượn đúng phiên đăng nhập của `claude` CLI trên máy: đăng nhập 1 lần và giữ qua mọi restart/update. Nếu Javis không trả lời hoặc báo chưa đăng nhập:
+Khi bạn chạy engine Claude, Javis chạy Claude Code bằng một **token dài hạn** lấy từ thẻ Claude Code: kết nối 1 lần là dùng được 1 năm, giữ qua mọi restart/update, và không bị đăng xuất giữa chừng. Nếu Javis không trả lời hoặc báo chưa đăng nhập:
 
-1. **Cách trong giao diện:** mở **Models** (nhóm **Kết nối** trên thanh nav trái). Ở thẻ Claude Code, dòng trạng thái sẽ hiện **○ Chưa đăng nhập**. Bấm **Đăng nhập Claude**, app hiện một link; mở link để đăng nhập claude.ai; nếu trang hiện một mã code thì dán vào ô rồi bấm **Gửi code**. Khi xong, trạng thái đổi thành **● Đã kết nối**. Có nút **↻ Kiểm tra lại** để làm mới trạng thái.
-2. **Cách bằng lệnh:** chạy `claude auth login --claudeai` một lần (trên Docker thì chạy trong **App terminal**), mở link, dán code.
+1. **Cách trong giao diện:** mở **Models** (nhóm **Kết nối** trên thanh nav trái). Ở thẻ Claude Code, dòng trạng thái sẽ hiện **○ Chưa đăng nhập**. Bấm **Kết nối Claude**, app hiện một link; mở link để đăng nhập claude.ai; nếu trang hiện một mã code thì dán vào ô rồi bấm **Xác nhận mã** (máy có trình duyệt có thể không hiện mã, thẻ tự xong sau vài giây). Khi xong, trạng thái đổi thành **● Đã kết nối**. Có nút **↻ Kiểm tra lại** để làm mới trạng thái.
+2. **Dán token làm ở nơi khác:** chạy `claude setup-token` trên một máy bất kỳ (Windows: muốn có token dài hạn thì làm cách này, trong PowerShell), rồi ở thẻ Claude Code bấm **Dán token**, dán token (bắt đầu bằng `sk-ant-oat01-`) và bấm **Lưu token**.
+3. **Đường lui bằng lệnh:** chạy `claude auth login --claudeai` một lần (trên Docker thì chạy trong **App terminal**), mở link, dán code. Đây là kiểu đăng nhập cũ, có thể hết hạn giữa chừng.
 
-Token đăng nhập nằm trong `~/.claude` (Docker: volume `claude-auth`) nên không mất khi update. Nếu đã đăng nhập trên máy khác, có thể copy thư mục `~/.claude` sang. Xem thêm [Models & engine](10-models-va-engine.md).
+**Bấm Kết nối Claude mà báo "Máy này không chạy được bước lấy token tự động"** (máy Windows, bản trước 30/11/2026): cập nhật Javis. Từ bản sửa, trên Windows nút này đăng nhập claude.ai đầy đủ thay vì chạy `setup-token`.
+
+**Thẻ hiện "Claude Code bản ... đã cũ"**, hoặc đăng nhập mãi không xong dù đã dán đúng mã: Claude Code trên máy cũ hơn 2.1.126. Bấm **Kết nối Claude**, Javis tự cập nhật rồi mới đưa link (1 đến 2 phút). Nếu thẻ báo không cập nhật được, mở terminal trên máy chạy Javis (Windows: PowerShell), gõ `claude update` (cài bằng npm thì `npm install -g @anthropic-ai/claude-code@latest`), xong bấm lại **Kết nối Claude**. Bản Docker: cập nhật Javis.
+
+Máy còn chạy bằng kiểu đăng nhập cũ thì thẻ hiện nút **Chuyển sang token dài hạn**: bấm vào để khỏi bị dừng giữa chừng. Javis lưu token (đã mã hoá) trong cài đặt của chính nó nên không mất khi update. Xem thêm [Models & engine](10-models-va-engine.md).
+
+**Token sắp hết hạn hoặc đã hết hạn.** Anthropic cho mỗi token dùng 1 năm. Thẻ Claude Code luôn hiện ngày hết hạn và chuyển màu vàng trong hai tuần cuối; từ một tuần trước, Javis để một thông báo mỗi ngày trong chuông. Bấm **Lấy token mới** trên thẻ, đăng nhập claude.ai thêm một lần là có thêm một năm.
 
 ## Trang Tệp tin báo lỗi ở "Đang tải..."
 
@@ -147,9 +152,9 @@ Hết ba lần vẫn hỏng thì Javis báo nguyên văn lỗi của nhà cung c
 
 Có vài nơi xem "nhật ký" tùy loại thông tin:
 
-1. **Nhật ký Javis tự chạy nền**: mở nhóm **Việc** ở thanh nav trái, chọn **Việc định kỳ**, kéo xuống mục **Nhật ký gần đây**. Đây là nơi ghi lại các lượt Javis tự thức làm nhiệm vụ, lọc được theo từng loop. Xem [Việc định kỳ & Nhắc hẹn](08-viec-dinh-ky.md).
+1. **Nhật ký Javis tự chạy nền**: mở nhóm **Làm việc** ở thanh nav trái, chọn **Việc định kỳ**, kéo xuống mục **Nhật ký gần đây**. Đây là nơi ghi lại các lượt Javis tự thức làm nhiệm vụ, lọc được theo từng loop. Xem [Việc định kỳ & Nhắc hẹn](08-viec-dinh-ky.md).
 2. **Nhật ký tự học**: trang **Tự học** (nhóm **Bộ não**) có hai khung riêng là **Javis đã tự học gì (commit gần nhất)** và **Nhật ký học**. Xem [Tự học](22-tu-hoc.md).
-3. **Trang Cập nhật** (nhóm **Hệ thống**, tiêu đề trang là **Nhật ký cập nhật**): đây là nơi xem phiên bản đang chạy và lịch sử tính năng mới theo từng bản. Không còn trang "Logs" hay "Nhật ký hoạt động" riêng nào nữa; mục `logs` trên rail chính là trang này.
+3. **Trang Cập nhật** (nhóm **Hệ thống**): đây là nơi xem phiên bản đang chạy và lịch sử tính năng mới theo từng bản. Không còn trang "Logs" hay "Nhật ký hoạt động" riêng nào nữa; mục `logs` trên rail chính là trang này.
 4. **Log kỹ thuật của server** (khi cần soi lỗi sâu):
    - Windows chạy ngầm bằng `start-javis.vbs`: log ghi ở `server\javis.log`.
    - Docker / VPS: `docker compose logs javis` (thêm `-f` để xem trực tiếp: `docker compose logs -f`).
@@ -164,11 +169,17 @@ Không, nếu chạy bằng Docker. Mọi ghi chú, brain, settings và cả tok
 
 ### Cập nhật trong app hoạt động thế nào?
 
-Mở **Cập nhật** (nhóm **Hệ thống**); thẻ **Javis OS** hiện phiên bản đang chạy và tự kiểm tra bản mới trên GitHub. Nếu có bản mới, dòng trạng thái hiện **🆕 Có bản mới** kèm khung **Bản mới có gì**, và nút **⬆ Cập nhật ngay** xuất hiện khi môi trường hỗ trợ. Bấm nút, xác nhận, app chạy qua 6 bước hiện trên thanh tiến trình (Chuẩn bị, Tải code, Cài thư viện, Khởi động lại, Kiểm tra sức khoẻ, Xong) rồi tự tải lại trang. Nếu bản mới lỗi, Javis **tự quay về bản cũ** và báo **↩ Bản mới lỗi, đã tự quay về bản cũ**. Bên dưới thẻ là timeline nhật ký cập nhật của các bản đã ra.
+Mở **Hệ thống → Cài đặt → Cập nhật**; thẻ **Javis OS** hiện phiên bản đang chạy và tự kiểm tra bản mới trên GitHub. Nếu có bản mới, dòng trạng thái hiện **🆕 Có bản mới** kèm khung **Bản mới có gì**, và nút **⬆ Cập nhật ngay** xuất hiện khi môi trường hỗ trợ. Bấm nút, xác nhận, app chạy qua 6 bước hiện trên thanh tiến trình (Chuẩn bị, Tải code, Cài thư viện, Khởi động lại, Kiểm tra sức khoẻ, Xong) rồi tự tải lại trang. Nếu bản mới lỗi, Javis **tự quay về bản cũ** và báo **↩ Bản mới lỗi, đã tự quay về bản cũ**. Bên dưới thẻ là timeline nhật ký cập nhật của các bản đã ra.
 
 Bản cài trực tiếp trên máy (Windows, Linux, macOS) luôn tự cập nhật được. Bản Docker chỉ tự cập nhật tại chỗ khi container **Watchtower** đang chạy.
 
-Watchtower nằm trong `profiles: ["update"]`, nên `docker compose up -d` **không** bật nó - đó là lý do phổ biến nhất khiến máy này có nút mà máy kia không. Bật một lần bằng `docker compose --profile update up -d` rồi tải lại trang. Stack Hostinger cố tình không kèm Watchtower (không đụng được Docker socket), máy đó cập nhật bằng **Redeploy**. Khung Cập nhật tự nói máy bạn rơi vào trường hợp nào.
+Từ 0.55.56 Watchtower **đi kèm sẵn** trong cả compose VPS lẫn compose Hostinger, nên cài mới là có nút. Còn thiếu nút nghĩa là stack đang chạy bằng file compose cũ: trước đó Watchtower nằm trong `profiles: ["update"]` (lệnh `docker compose up -d` không bật nó) và stack Hostinger thì không kèm nó. Cách ra là lấy compose mới rồi dựng lại - VPS chạy `curl -fsSLO https://git.javisos.com/javis-os/raw/docker-compose.yml` rồi `docker compose up -d --pull always`, Hostinger bấm **Redeploy** trong Docker Manager. Chưa muốn đổi file thì bật riêng bằng `docker compose --profile update up -d`. Khung Cập nhật tự nói máy bạn rơi vào trường hợp nào.
+
+**Muốn khỏi bấm nút, để Javis tự cập nhật**: thêm `JAVIS_AUTO_UPDATE=true` vào `.env` (Hostinger: ô Environment) rồi dựng lại stack. Mặc định tắt, vì tự cập nhật nghĩa là app tự khởi động lại bất cứ lúc nào có bản mới, cắt ngang việc nền đang chạy. Chu kỳ mặc định 24 giờ, đổi bằng `JAVIS_AUTO_UPDATE_INTERVAL` (giây).
+
+**Stack báo "Partially running" sau khi cập nhật compose**: gần như luôn là container `<tên>-watchtower` không đụng được Docker socket của host (Hostinger từng dính đúng lỗi này). App Javis KHÔNG bị ảnh hưởng - nó là container riêng, vẫn chạy bình thường; chỉ là nút "Cập nhật ngay" không dùng được và bạn quay lại cách Redeploy. Xem lý do thật trong log: `docker logs javis-watchtower`.
+
+**Cập nhật xong thì tên miền báo 404 và container Javis biến mất khỏi Docker**: Watchtower dừng Javis, xoá container cũ, rồi mới dựng bản mới. Trên VPS ổ đĩa chậm, bước xoá có thể chạy quá hạn giờ của Watchtower (log `javis-watchtower` có dòng `Failed to remove container ... context deadline exceeded`): Watchtower bỏ dở, không dựng bản mới, còn Docker vẫn xoá xong container cũ. Từ bản có container `javis-guard`, chuyện này tự lành: thấy Javis biến mất hay bị dừng giữa chừng quá 2 phút là `javis-guard` dựng lại (lên đúng bản mới) hoặc bật lại, xem nó làm gì bằng `docker logs javis-guard`. Máy chưa có `javis-guard` thì bấm **Redeploy** (VPS: lấy compose mới như trên rồi `docker compose up -d --pull always`) một lần là Javis lên lại, kèm luôn `javis-guard` cho các lần sau. Dữ liệu nằm trong volume nên không mất.
 
 **Gõ lệnh compose mà báo `not found`** - ba kiểu, ba nguyên nhân khác hẳn:
 
@@ -200,11 +211,11 @@ Không. `attachments/` và `inbox/` là vùng cache: mặc định file quá **3
 
 ### Đổi giọng nói của Javis thế nào?
 
-Giọng đọc mặc định là `vi-VN-HoaiMyNeural` (Edge TTS tiếng Việt), tốc độ `+5%`. Muốn đổi giọng hoặc tốc độ, đặt hai biến trong file `.env` rồi khởi động lại server:
+Giọng đọc mặc định là `en-US-EmmaMultilingualNeural` (Edge TTS đa ngôn ngữ), tốc độ `+5%`. Muốn đổi giọng hoặc tốc độ, đặt hai biến trong file `.env` rồi khởi động lại server:
 
 | Biến | Ý nghĩa | Mặc định |
 |---|---|---|
-| `TTS_VOICE` | Tên giọng đọc | `vi-VN-HoaiMyNeural` |
+| `TTS_VOICE` | Tên giọng đọc | `en-US-EmmaMultilingualNeural` |
 | `TTS_RATE` | Tốc độ đọc | `+5%` |
 
 Xem cách đặt biến ở [Cấu hình .env](16-cau-hinh-env.md). Lưu ý: nút loa trên giao diện chỉ để **bật/tắt** việc đọc trả lời bằng giọng, không phải để đổi giọng. Cách dùng giọng nói trong trò chuyện xem [Trò chuyện & giọng nói](02-tro-chuyen-va-giong-noi.md).

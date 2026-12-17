@@ -8,6 +8,7 @@ parent=None khi ở trần (ẩn nút Lên).
 """
 from _paths import ROOT, SERVER  # noqa: E402,F401  - nạp server/ vào sys.path (xem tests/python/_paths.py)
 import asyncio
+import json
 import os
 import sys
 import tempfile
@@ -87,7 +88,7 @@ try:
     _set_env(host="127.0.0.1")   # trần = ổ đĩa
 
     async def _list(path_arg):
-        return await main.files_list(brain="brain", path=path_arg)
+        return main.files_list(brain="brain", path=path_arg)   # a plain def since 2026-11-08 (thread pool)
 
     d0 = asyncio.run(_list(None))   # None = mặc định
     check("list(None) = BRAIN (không phải ổ đĩa)", d0["path"] == main._files_rel(_ANCHOR, BRAIN)
@@ -102,6 +103,13 @@ try:
     check("list(''): ở trần → parent=None (ẩn nút Lên)", d_ceil["parent"] is None)
 
     # ---- 5. Tìm file: tách rõ chế độ tên / nội dung, vẫn hỗ trợ tiếng Việt không dấu ----
+    (BRAIN / "Thư mục trống").mkdir()
+    folders = asyncio.run(main.files_search(brain="brain", q="thu muc trong", limit=50,
+                                            mode="name", include_dirs=True))
+    check("search folders: tìm được thư mục rỗng bằng tên không dấu",
+          len(folders["items"]) == 1 and folders["items"][0]["type"] == "dir")
+    files_only = asyncio.run(main.files_search(brain="brain", q="thu muc trong", limit=50, mode="name"))
+    check("search folders: các nơi chỉ tìm file không bị đổi kết quả", files_only["items"] == [])
     async def _search(q, mode):
         return await main.files_search(brain="brain", q=q, limit=50, mode=mode)
 
@@ -129,14 +137,24 @@ try:
     check("UI gửi mode thật xuống /files/search",
           "/files/search?brain=${encodeURIComponent(fbrain())}" in console_js
           and "&mode=${searchMode}" in console_js)
+    # Chữ trên nút đã vào từ điển i18n ở 0.55.14: console.js gọi khoá, câu tiếng Việt nằm
+    # trong vi.json. Kiểm CẢ HAI vế (giao diện gọi đúng khoá + khoá mang đúng câu) để gỡ nút
+    # khỏi giao diện hay đổi nội dung khoá đều làm test đỏ.
+    VI = json.loads((ROOT / "dashboard" / "i18n" / "vi.json").read_text(encoding="utf-8"))
     check("UI Tệp tin có nút Tải về ở danh sách thường và kết quả tìm kiếm",
-          console_js.count('data-act="dl"') >= 2 and "Tải file về máy" in console_js)
-    check("UI Tệp tin có nút Copy đường dẫn ở danh sách và kết quả tìm",
-          console_js.count('data-act="copy-path"') >= 2
-          and "Copy đường dẫn" in console_js
-          and "navigator.clipboard.writeText" in console_js)
+          console_js.count('data-act="dl"') >= 2
+          and console_js.count('title="${window.t("cs.fm_dl_title")}"') >= 2
+          and VI.get("cs.fm_dl_title") == "Tải file về máy")
+    # 2026-11-11: the tree row keeps ONE "..." button; download is a line of the menu it opens (_vtRowMenu), worded
+    # "Download" for a file and "Download folder" for a folder.
     check("UI cây file Javis có nút tải cạnh file và trong editor",
-          'data-a="dl"' in console_js and 'mk("⤓ Tải", "Tải file về máy"' in console_js)
+          '{ icon: "download", label: window.t(isDir ? "cs.fm_zip_btn" : "common.download"), '
+          'run: () => { if (isDir) _dlFolder(rel, it.name); else _dlFile(rel); } }' in console_js
+          and VI.get("common.download") == "Tải về" and VI.get("cs.fm_zip_btn") == "Tải thư mục"
+          and '"cs.fm_dl_title"' in console_js
+          # 2026-11-30 (owner, editor-bar.js): the editor's download moved from the title row into its More menu.
+          and '{ icon: "download", label: window.t("cs.ne_dl_link"), tile: true, run: () => _dlFile(rel) }' in console_js
+          and VI.get("cs.ne_dl_link") == "Tải về" and VI.get("cs.fm_dl_title") == "Tải file về máy")
     check("UI có nút tải CẢ thư mục (nén .zip): danh sách, thanh công cụ, cây file",
           'data-act="zip"' in console_js and 'id="fmZipCur"' in console_js
           and console_js.count("_dlFolder(rel, it.name)") >= 2)
@@ -166,6 +184,83 @@ try:
           and "My Vault/attachments/anh.png" in names
           and "My Vault/01 - Daily/2026-07-30.md" in names)
     check("zip: giữ nguyên cây thư mục", "My Vault/attachments/" in names)
+    # 2026-12-14: the dashboard shows a "zipping" note until the download starts. A page cannot see that moment, so it
+    # sends a short token and the .zip answers with a cookie named after it (dashboard/folder-download.js).
+    def _cookies(resp):
+        return [v.decode() for k, v in resp.raw_headers if k == b"set-cookie"]
+    check("zip: không có token thì không đặt cookie nào", _cookies(zip_resp) == [])
+    marked = asyncio.run(main.files_zip(brain="brain", path=brain_rel, probe=0, t="abc12345"))
+    ck = _cookies(marked)
+    check("zip: có token thì trả cookie đánh dấu mang đúng tên token, trang đọc được, tự hết hạn",
+          len(ck) == 1 and ck[0].startswith("jvdl_abc12345=1;") and "Max-Age=60" in ck[0] and "Path=/" in ck[0]
+          and "httponly" not in ck[0].lower())
+    for bad in ("ab", "ABC12345", "abc;x=1", "a" * 17, "abc 123", "../../etc"):
+        odd = asyncio.run(main.files_zip(brain="brain", path=brain_rel, probe=0, t=bad))
+        check(f"zip: token lạ ({bad[:10]!r}) thì không đặt cookie", _cookies(odd) == [])
+    probed = asyncio.run(main.files_zip(brain="brain", path=brain_rel, probe=1, t="abc12345"))
+    check("zip probe: lần đo không đặt cookie (chưa có gì để tải)", isinstance(probed, dict) and probed.get("ok") is True)
+
+    # 2026-12-14: the note shows a real percentage. While a .zip is built the server counts the raw bytes it has put
+    # in under the download's token, and the page reads that count (/files/zip?progress=1).
+    idle = asyncio.run(main.files_zip(brain="brain", path=brain_rel, progress=1, t="abc12345"))
+    check("zip progress: không có lượt nén nào mang token đó thì done là null", idle == {"done": None})
+    _real_add, _seen = main._zip_add, []
+
+    def _spy_add(zf, p, arcname, tick=None):
+        _real_add(zf, p, arcname, tick)
+        _seen.append(asyncio.run(main.files_zip(brain="brain", path=brain_rel, progress=1, t="abc12345"))["done"])
+
+    main._zip_add = _spy_add
+    try:
+        counted = asyncio.run(main.files_zip(brain="brain", path=brain_rel, probe=0, t="abc12345"))
+        _n_with = len(_seen)
+        plain = asyncio.run(main.files_zip(brain="brain", path=brain_rel, probe=0))
+    finally:
+        main._zip_add = _real_add
+    check("zip progress: đang nén thì số byte tăng dần theo từng file và kết thúc đúng bằng tổng đã đo",
+          _n_with == probe["files"] and _seen[:_n_with] == sorted(_seen[:_n_with]) and _seen[0] > 0
+          and _seen[_n_with - 1] == probe["bytes"])
+    check("zip progress: lượt nén không có token thì không đếm gì", _seen[_n_with:] == [None] * probe["files"])
+    check("zip progress: nén xong thì xoá số đếm, không để rác trong bộ nhớ", main._ZIP_DONE == {})
+    with _zipfile.ZipFile(counted.path) as _z:
+        check("zip: gói có đếm tiến độ vẫn đủ file, đúng nội dung",
+              _z.testzip() is None and _z.namelist() == names
+              and _z.read("My Vault/attachments/anh.png") == (BRAIN / "attachments" / "anh.png").read_bytes()
+              and _z.read("My Vault/01 - Daily/2026-07-30.md").decode("utf-8") == "nhật ký hôm nay")
+
+    def _boom(zf, p, arcname, tick=None):
+        tick(1)
+        raise RuntimeError("disk gone")          # an OSError only skips that one file, this stops the whole zip
+
+    main._zip_add = _boom
+    try:
+        broken = asyncio.run(main.files_zip(brain="brain", path=brain_rel, probe=0, t="abc12345"))
+    finally:
+        main._zip_add = _real_add
+    check("zip progress: nén hỏng giữa chừng thì báo lỗi và cũng xoá số đếm",
+          getattr(broken, "status_code", 0) == 500 and main._ZIP_DONE == {})
+    odd_ask = asyncio.run(main.files_zip(brain="brain", path="../../etc", progress=1, t="../../etc"))
+    check("zip progress: hỏi bằng token lạ chỉ nhận null, không đụng tới thư mục nào", odd_ask == {"done": None})
+    # One big file is read in 1 MB pieces, so the percentage moves inside it too. The entry is the one zf.write makes.
+    with tempfile.TemporaryDirectory() as _td:
+        _big = Path(_td) / "big.bin"
+        _big.write_bytes(os.urandom(1024) * 2560)                       # 2.5 MB
+        _ticks = []
+        with _zipfile.ZipFile(Path(_td) / "a.zip", "w", _zipfile.ZIP_DEFLATED, compresslevel=6) as _za:
+            main._zip_add(_za, _big, "d/big.bin", _ticks.append)
+        with _zipfile.ZipFile(Path(_td) / "b.zip", "w", _zipfile.ZIP_DEFLATED, compresslevel=6) as _zb:
+            _zb.write(_big, "d/big.bin")
+        check("zip: file lớn được đọc từng khúc 1 MB, cộng lại đúng kích thước file",
+              _ticks == [1048576, 1048576, 2560 * 1024 - 2 * 1048576])
+        with _zipfile.ZipFile(Path(_td) / "a.zip") as _za, _zipfile.ZipFile(Path(_td) / "b.zip") as _zb:
+            _ia, _ib = _za.getinfo("d/big.bin"), _zb.getinfo("d/big.bin")
+            check("zip: mục ghi theo khúc giống hệt mục zf.write tạo ra (nội dung, giờ, quyền, kiểu nén, cỡ nén)",
+                  _za.read("d/big.bin") == _big.read_bytes()
+                  and (_ia.date_time, _ia.external_attr, _ia.compress_type, _ia.file_size, _ia.CRC, _ia.compress_size)
+                  == (_ib.date_time, _ib.external_attr, _ib.compress_type, _ib.file_size, _ib.CRC, _ib.compress_size))
+        with _zipfile.ZipFile(Path(_td) / "c.zip", "w", _zipfile.ZIP_DEFLATED, compresslevel=6) as _zc:
+            main._zip_add(_zc, _big, "big.bin")
+            check("zip: không có ai nghe tiến độ thì vẫn ghi bình thường", _zc.namelist() == ["big.bin"])
 
     dl_dir = asyncio.run(main.files_download(brain="brain", path=brain_rel))
     check("download trỏ vào thư mục → tự nén .zip (không 404 nữa)",
@@ -196,7 +291,7 @@ try:
     check("link /brains không được rơi nhầm sang brain mặc định",
           hasattr(missing_brain, "status_code") and missing_brain.status_code == 404)
 
-    for _tmp_resp in (zip_resp, dl_dir):
+    for _tmp_resp in (zip_resp, dl_dir, counted, plain):
         try:
             os.unlink(_tmp_resp.path)
         except OSError:

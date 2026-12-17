@@ -40,8 +40,17 @@ check("có docker/entrypoint.sh", EP.is_file())
 check("entrypoint có quyền thực thi (git giữ bit +x)", os.access(EP, os.X_OK))
 
 
-def chay_ep(home, persist, cmd=("sh", "-c", "echo DA_CHAY")):
-    env = dict(os.environ, HOME=str(home), JAVIS_HOME_PERSIST=str(persist))
+def chay_ep(home, persist, cmd=("sh", "-c", "echo DA_CHAY"), node_major=None):
+    # Tự cài agy/grok (0.85.1) TẮT ở đây: test này canh việc giữ HOME, không được ra mạng thật.
+    # Phần tự cài có test riêng với curl giả: test_docker_tu_cai_cli.py.
+    env = dict(os.environ, HOME=str(home), JAVIS_HOME_PERSIST=str(persist), JAVIS_AUTO_INSTALL_CLIS="0")
+    if node_major is not None:
+        # A stand-in `node` first on PATH, so the test decides which Node major the "image" has.
+        gia = Path(home).parent / f"node-gia-{node_major}"
+        gia.mkdir(exist_ok=True)
+        (gia / "node").write_text(f"#!/bin/sh\necho {node_major}\n")
+        os.chmod(gia / "node", 0o755)
+        env["PATH"] = str(gia) + os.pathsep + env.get("PATH", "")
     return subprocess.run(["sh", str(EP), *cmd], env=env, capture_output=True,
                           text=True, timeout=30)
 
@@ -61,6 +70,10 @@ else:
         (home / ".local" / "bin" / "grok").write_text("#!/bin/sh\necho grok\n")
         (home / ".grok").mkdir()
         (home / ".grok" / "auth.json").write_text('{"oauth": {"accessToken": "xai-cu"}}')
+        # ...và có cấu hình Claude Code + phiên Google Workspace MCP (báo cáo 13/10/2026).
+        (home / ".claude.json").write_text('{"mcpServers": {"x": {}}}')
+        (home / ".google_workspace_mcp").mkdir()
+        (home / ".google_workspace_mcp" / "token.json").write_text("gws-cu")
 
         r = chay_ep(home, persist)
         check("entrypoint exec lệnh chính (server vẫn lên)", r.returncode == 0
@@ -72,7 +85,7 @@ else:
         # là grok lại bị logout". Đúng hạng lỗi của `agy` hồi 16/08, chỉ khó thấy hơn một
         # bậc - binary `grok` nằm ở ~/.local/bin nên VẪN CÒN sau update, thẻ Models vẫn báo
         # "Đã cài CLI", nên trông như một lỗi đăng nhập chứ không phải lỗi ổ đĩa.
-        for d in (".local", ".antigravity", ".config", ".gemini", ".grok"):
+        for d in (".local", ".antigravity", ".config", ".gemini", ".grok", ".google_workspace_mcp"):
             check(f"CANARY: ~/{d} thành symlink vào volume",
                   (home / d).is_symlink()
                   and str((home / d).resolve()).startswith(str(persist.resolve())))
@@ -96,6 +109,11 @@ else:
               == '{"oauth": {"accessToken": "xai-cu"}}')
         check("binary grok cũng còn (nó vốn đã còn - đó là lý do lỗi này khó thấy)",
               (home2 / ".local" / "bin" / "grok").is_file())
+        check("~/.claude.json sống qua update (link sang volume)",
+              (home2 / ".claude.json").is_symlink()
+              and (home2 / ".claude.json").read_text() == '{"mcpServers": {"x": {}}}')
+        check("phiên Google Workspace MCP sống qua update",
+              (home2 / ".google_workspace_mcp" / "token.json").read_text() == "gws-cu")
 
         # Bản trên volume là bản SỐNG QUA UPDATE - nội dung mới tinh trong HOME không đè nó.
         home3 = Path(td) / "home3"
@@ -104,6 +122,40 @@ else:
         chay_ep(home3, persist)
         check("nội dung volume THẮNG nội dung home mới (không mất đăng nhập)",
               (persist / ".antigravity" / "auth.db").read_text() == "token-cu")
+
+        # 2026-11-13: what npx and uvx installed for the MCP sources lives through an update too. Lost with the
+        # container, every such source reinstalled itself right after each update, all at once, and the VPS froze.
+        home5 = Path(td) / "home5"
+        (home5 / ".npm" / "_npx" / "abc123" / "node_modules" / "some-mcp").mkdir(parents=True)
+        (home5 / ".npm" / "_npx" / "abc123" / "node_modules" / "some-mcp" / "package.json").write_text("{}")
+        (home5 / ".npm" / "_cacache").mkdir()
+        (home5 / ".npm" / "_cacache" / "tarball").write_text("tgz")
+        (home5 / ".cache" / "uv" / "archive-v0").mkdir(parents=True)
+        (home5 / ".cache" / "uv" / "archive-v0" / "wheel").write_text("whl")
+        persist5 = Path(td) / "data5" / "home"
+        chay_ep(home5, persist5, node_major=22)
+        for d in (".npm", ".cache"):
+            check(f"CANARY: ~/{d} becomes a link into the volume",
+                  (home5 / d).is_symlink() and str((home5 / d).resolve()).startswith(str(persist5.resolve())))
+        home6 = Path(td) / "home6"
+        home6.mkdir()
+        r6 = chay_ep(home6, persist5, node_major=22)
+        check("CANARY: after an 'update' (new HOME) the packages npx installed are still there",
+              r6.returncode == 0
+              and (home6 / ".npm" / "_npx" / "abc123" / "node_modules" / "some-mcp" / "package.json").is_file())
+        check("CANARY: and so is what uvx downloaded",
+              (home6 / ".cache" / "uv" / "archive-v0" / "wheel").read_text() == "whl")
+        check("the Node major the packages were installed under is recorded",
+              (persist5 / ".npm" / ".javis-node-major").read_text().strip() == "22")
+        home7 = Path(td) / "home7"
+        home7.mkdir()
+        r7 = chay_ep(home7, persist5, node_major=24)
+        check("an update to another Node major drops the installed packages (built for the old one)",
+              r7.returncode == 0 and not (persist5 / ".npm" / "_npx").exists())
+        check("but keeps the download cache, so the reinstall needs little network",
+              (persist5 / ".npm" / "_cacache" / "tarball").read_text() == "tgz")
+        check("and records the new major",
+              (persist5 / ".npm" / ".javis-node-major").read_text().strip() == "24")
 
         # /data hỏng (mkdir fail) → bỏ link nhưng server VẪN LÊN, không chết app.
         hong = Path(td) / "chan.txt"
@@ -122,13 +174,28 @@ check("CANARY: cài codex KHÔNG còn nuốt lỗi (thiếu codex là build đ�
 check("codex --version vẫn là cổng kiểm sau cài", "codex --version" in df)
 check("ENTRYPOINT chạy qua entrypoint.sh", "/app/docker/entrypoint.sh" in df)
 
+# #2251: máy dựng clone với umask 077 thì COPY giữ quyền chỉ-root, `USER javis` không exec nổi
+# entrypoint.sh và container khởi động lại mãi. Dòng chmod phải nằm SAU `COPY . .`, TRƯỚC
+# compileall (để .pyc cũng đọc được) và trước `USER javis`.
+_dong_df = [l.strip() for l in df.splitlines()]
+def _vi_tri(dk):
+    return next((i for i, l in enumerate(_dong_df) if dk(l)), -1)
+_i_copy = _vi_tri(lambda l: l == "COPY . .")
+_i_chmod = _vi_tri(lambda l: l.startswith("RUN chmod -R a+rX /app"))
+_i_compile = _vi_tri(lambda l: l.startswith("RUN python -m compileall"))
+_i_user = _vi_tri(lambda l: l == "USER javis")
+check("CANARY: Dockerfile mở quyền đọc cho mã nguồn sau COPY (umask 077 không làm chết container)",
+      _i_chmod != -1 and "chmod 755 /app/docker/entrypoint.sh" in _dong_df[_i_chmod])
+check("dòng chmod nằm sau COPY . ., trước compileall và trước USER javis",
+      -1 < _i_copy < _i_chmod < _i_compile < _i_user)
+
 # Danh sách thư mục nằm trong MỘT dòng `for` của entrypoint. Canh thẳng vào đó: thêm một
 # engine CLI mới mà quên dòng này là người dùng bị đăng xuất mỗi lần cập nhật, im lặng, và
 # triệu chứng trông giống hệt lỗi đăng nhập nên đi lần nhầm hướng (đã xảy ra hai lần).
 _ep = EP.read_text(encoding="utf-8")
 _dong_for = next((l for l in _ep.splitlines() if l.startswith("for d in ")), "")
-for _d in (".local", ".antigravity", ".config", ".gemini", ".grok"):
-    check(f"CANARY: entrypoint còn giữ {_d} trong danh sách", _d in _dong_for)
+for _d in (".local", ".antigravity", ".config", ".gemini", ".grok", ".npm", ".cache"):
+    check(f"CANARY: entrypoint còn giữ {_d} trong danh sách", _d in _dong_for.replace(";", " ").split())
 
 # ---- Trang Models nói thật khi thiếu binary ----
 src = (SERVER / "main.py").read_text(encoding="utf-8")
@@ -136,7 +203,8 @@ check("CANARY: thẻ Codex lộ cli_found (OAuth xanh không còn che được m
       'item["cli_found"] = bool(find_codex_cli())' in src)
 check("thẻ Claude Code cũng kiểm binary", 'item["cli_found"] = bool(find_claude_cli())' in src)
 
-cjs = (ROOT / "dashboard" / "console.js").read_text(encoding="utf-8")
+# 2026-12-14: the Models page moved from console.js to console-models.js and the Apps page to console-apps.js (lazy groups "models" and "apps").
+cjs = (ROOT / "dashboard" / "console-models.js").read_text(encoding="utf-8")
 check("UI có cảnh báo thiếu CLI ngay trên thẻ provider",
       "cliWarn" in cjs and 'cliWarn("codex")' in cjs and 'cliWarn("claude")' in cjs)
 check("cảnh báo chỉ nổ khi cli_found === false (thẻ không thuộc diện thì im)",

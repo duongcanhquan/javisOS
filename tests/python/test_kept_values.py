@@ -1,4 +1,4 @@
-﻿"""The event loop reads from memory instead of waiting for the disk (server/kept.py, 2026-11-13).
+"""The event loop reads from memory instead of waiting for the disk (server/kept.py, 2026-11-13).
 
     python tests/run.py kept_values      (no network)
 
@@ -221,8 +221,7 @@ def test_report_lists_the_reads_the_loop_went_on_without(monkeypatch, gates):
     row = [r for r in kept.report()["slow"] if r["what"] == "slow thing"]
     assert row and row[0]["late"] == 1 and kept.report()["late_total"] >= 1
     src = (SERVER / "main.py").read_text(encoding="utf-8")
-    # Bản fork không có GET /health/loop. Khối disk nằm trên GET /health.
-    assert '"disk": kept.report()' in src
+    assert 'return {**loop_watch.report(), "disk": kept.report()}' in src   # shown by GET /health/loop
 
 
 # ---------- the places moved onto it: a stalled disk must not hold the event loop ----------
@@ -287,10 +286,9 @@ def test_settings_do_not_hold_the_loop_and_a_save_shows_at_once(tmp_path, monkey
     config._SETTINGS_SIG.drop()
 
 
-def test_settings_read_uses_the_kept_signature():
-    """Bản fork này không có auth_guard_check. Chữ ký settings đi qua kept ở read_settings."""
+def test_the_account_check_of_every_signed_in_request_uses_the_same_kept_signature():
     src = (SERVER / "config.py").read_text(encoding="utf-8")
-    check = src.split("def read_settings(", 1)[1].split("\ndef ", 1)[0]
+    check = src.split("def auth_guard_check(", 1)[1].split("\ndef ", 1)[0]
     assert "sig = _SETTINGS_SIG.get()" in check and "SETTINGS_PATH.stat()" not in check
 
 
@@ -371,7 +369,7 @@ def test_main_wiring():
     for name in ("share_xem", "share_raw", "share_asset", "share_sibling", "share_xem_html", "connect_catalog"):
         assert f"\ndef {name}(" in src and f"async def {name}(" not in src, name
     # the health probe answers from memory, and the values are read once on a worker thread at start-up
-    health = src.split("async def health():", 1)[1].split("\n\n\n", 1)[0]
+    health = src.split("async def health(request: Request):", 1)[1].split("\n\n\n", 1)[0]
     assert "cli = _HEALTH_CLI.get()" in health and "find_claude_cli()" not in health
     prime = src.split("async def _prime_kept_values():", 1)[1].split("\n\n\n", 1)[0]
     assert "await asyncio.wait_for(asyncio.to_thread(run), timeout=10)" in prime
@@ -381,8 +379,11 @@ def test_connection_health_reads_on_worker_threads():
     src = (SERVER / "connect_health.py").read_text(encoding="utf-8")
     loop = src.split("async def _loop():", 1)[1].split("\ndef ", 1)[0]
     assert "await asyncio.to_thread(probe_engines)" in loop
+    assert "await startup_smoke(await asyncio.to_thread(_app_version))" in loop
     assert "for conn in await asyncio.to_thread(mcp_store.resolved, True):" in src
     assert "await asyncio.to_thread(_oauth_facts, oauth_mcp, conn[\"id\"])" in src
+    assert "await asyncio.to_thread(_last_notified)" in src
+    assert "await asyncio.to_thread(_save_notified, fingerprint)" in src
 
 
 def test_engine_notice_reaches_the_loop_from_a_worker_thread():
@@ -424,6 +425,6 @@ if __name__ == "__main__":
     try:
         import pytest  # noqa: F811
     except ImportError:
-        print("bß╗Å qua: ch╞░a c├ái pytest")
+        print("bỏ qua: chưa cài pytest")
         sys.exit(0)
     sys.exit(pytest.main([__file__, "-q"]))

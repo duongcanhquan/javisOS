@@ -254,6 +254,190 @@ _goi.clear()
 r_sai = asyncio.run(image_gen.generate_chatgpt("x", vault_root=vault, images=["attachments/khong-co.png"]))
 check("ảnh sai đường dẫn: báo lỗi và KHÔNG gọi ChatGPT", r_sai.get("ok") is False and not _goi)
 
+# Hoàn tất ở tầng SSE không nhất thiết đóng socket ngay. Không được đọc tiếp để chờ EOF.
+async def _terminal_case(lines):
+    state = {"closed": False, "reads_past_terminal": False}
+
+    class Stream:
+        status_code = 200
+        async def __aenter__(self): return self
+        async def __aexit__(self, *args): state["closed"] = True
+        async def aiter_lines(self):
+            for item in lines:
+                yield "data: " + (item if isinstance(item, str) else json.dumps(item))
+            state["reads_past_terminal"] = True
+            await asyncio.Event().wait()
+
+    class Client:
+        def __init__(self, *args, **kwargs): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *args): pass
+        def stream(self, *args, **kwargs): return Stream()
+
+    image_gen.httpx.AsyncClient = Client
+    openai_oauth.valid_creds = lambda: {"access_token": "fake", "account_id": "fake"}
+    try:
+        result = await asyncio.wait_for(image_gen.generate_chatgpt("test", vault_root=vault), 0.3)
+    except asyncio.TimeoutError:
+        result = {"ok": False, "error": "TEST: vẫn chờ EOF"}
+    return result, state
+
+
+_preview = {"type": "response.image_generation_call.partial_image", "partial_image_b64": _PNG_B64}
+_final_item = {"type": "image_generation_call", "status": "completed", "result": _PNG_B64}
+_completed = {"type": "response.completed", "response": {"output": [_final_item]}}
+for label, lines in [
+    ("response.completed", [_preview, _completed]),
+    ("DONE sau ảnh cuối", [_preview, {"type": "response.output_item.done", "item": _final_item}, "[DONE]"]),
+]:
+    result, state = asyncio.run(_terminal_case(lines))
+    check(label + ": trả ảnh khi socket còn mở", result.get("ok") is True)
+    check(label + ": đóng response, không đọc quá tín hiệu kết thúc",
+          state["closed"] and not state["reads_past_terminal"])
+    check(label + ": lấy ảnh cuối thay vì bản nháp",
+          result.get("ok") and base64.b64decode(_PNG_B64)[_IHDR_END:] in open(result["abs_path"], "rb").read())
+
+for kind in ("response.failed", "response.error", "error", "response.incomplete"):
+    failure = {"type": kind, "response": {"error": {"message": "provider failed"},
+                                         "incomplete_details": {"reason": "max_output_tokens"}}}
+    result, state = asyncio.run(_terminal_case([_preview, failure]))
+    check(kind + ": báo lỗi ngay, không lưu bản nháp thành ảnh hoàn tất",
+          result.get("ok") is False and "TEST:" not in result.get("error", ""))
+    check(kind + ": đóng response", state["closed"] and not state["reads_past_terminal"])
+
+for label, lines in [("partial + DONE", [_preview, "[DONE]"]),
+                     ("completed không có ảnh cuối", [_preview, {"type": "response.completed", "response": {"output": []}}])]:
+    result, state = asyncio.run(_terminal_case(lines))
+    check(label + ": không trả ảnh nháp và không chờ EOF",
+          result.get("ok") is False and "TEST:" not in result.get("error", "")
+          and not state["reads_past_terminal"])
+
+_install_fake(["data: " + json.dumps(_preview)])
+result = asyncio.run(image_gen.generate_chatgpt("test", vault_root=vault))
+check("EOF chỉ có ảnh nháp: không báo thành công", result.get("ok") is False)
+
+
+# ---- 10. Gói ChatGPT không có model 'chủ' mặc định: tự đổi sang model của chính tài khoản ----
+# Chủ repo gửi ảnh 15/10: "ChatGPT 400: The 'gpt-5.5' model is not supported when using Codex
+# with a ChatGPT account", trong khi gpt-6-luna / gpt-5.6-luna của cùng tài khoản tạo ảnh được.
+_goc_cat = image_gen._catalog_models
+image_gen._host_ok[0] = ""
+image_gen._catalog_models = lambda: ["gpt-5.3-codex", "gpt-6-luna", "chatgpt-web", "gpt-5.6-luna"]
+_ung = image_gen.host_model_candidates()
+check("danh mục không có gpt-5.5 thì KHÔNG thử gpt-5.5", image_gen.HOST_MODEL not in _ung)
+check("model thường xếp trước model -codex, bỏ id đã gỡ",
+      _ung == ["gpt-6-luna", "gpt-5.6-luna", "gpt-5.3-codex"])
+image_gen._catalog_models = lambda: ["gpt-6-luna", image_gen.HOST_MODEL]
+check("tài khoản có HOST_MODEL thì thử nó đầu tiên",
+      image_gen.host_model_candidates()[0] == image_gen.HOST_MODEL)
+image_gen._catalog_models = lambda: []
+check("chưa có danh mục: chỉ còn HOST_MODEL", image_gen.host_model_candidates() == [image_gen.HOST_MODEL])
+
+_loi_55 = "ChatGPT 400: The 'gpt-5.5' model is not supported when using Codex with a ChatGPT account."
+check("nhận ra lỗi 'model is not supported'", image_gen.model_rejected(400, _loi_55))
+_loi_854 = "ChatGPT 400: Tool choice ' image_generation' not found in 'tools' parameter."
+check("issue #854: model không có công cụ tạo ảnh cũng là lý do đổi model", image_gen.model_rejected(400, _loi_854))
+check("lỗi khác không bị coi là từ chối model", not image_gen.model_rejected(401, "ChatGPT 401: unauthorized")
+      and not image_gen.model_rejected(400, "ChatGPT 400: prompt too long"))
+
+
+def _install_theo_model(ok_models):
+    """Backend giả: model nằm trong ok_models thì trả ảnh, model khác trả 400 như ảnh chụp."""
+    goi = []
+
+    class Stream:
+        def __init__(self, model):
+            self.model = model
+            self.status_code = 200 if model in ok_models else 400
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        async def aiter_lines(self):
+            for ln in sse:
+                yield ln
+        async def aread(self):
+            return (f"{{\"detail\":\"The '{self.model}' model is not supported when using Codex "
+                    f"with a ChatGPT account.\"}}").encode()
+
+    class Client:
+        def __init__(self, *a, **k): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        def stream(self, *a, **k):
+            m = (k.get("json") or {}).get("model")
+            goi.append(m)
+            return Stream(m)
+
+    image_gen.httpx.AsyncClient = Client
+    return goi
+
+
+openai_oauth.valid_creds = lambda: {"access_token": "faketoken", "account_id": "acc_1"}
+image_gen._catalog_models = lambda: ["gpt-5.5", "gpt-6-luna"]
+_goi_m = _install_theo_model({"gpt-6-luna"})
+r_doi = asyncio.run(image_gen.generate_chatgpt("hình vuông xanh", vault_root=vault))
+check("gpt-5.5 bị từ chối thì tự thử model kế và RA ẢNH", r_doi.get("ok") is True and _goi_m == ["gpt-5.5", "gpt-6-luna"])
+check("kết quả nói model nào đã tạo ảnh", r_doi.get("model") == "gpt-6-luna")
+_goi_m.clear()
+asyncio.run(image_gen.generate_chatgpt("lần hai", vault_root=vault))
+check("lượt sau thử ngay model vừa chạy được, không đốt lượt 400", _goi_m == ["gpt-6-luna"])
+
+# Danh mục đã lưu cũ (chỉ toàn model gói không cho): hỏi danh sách live đúng một lần.
+image_gen._host_ok[0] = ""
+image_gen._catalog_models = lambda: ["gpt-5.5"]
+_goc_live = openai_oauth.list_models
+_hoi_live = []
+openai_oauth.list_models = lambda account_key=None: (_hoi_live.append(account_key), ["gpt-5.6-luna"])[1]
+_goi_m = _install_theo_model({"gpt-5.6-luna"})
+r_live = asyncio.run(image_gen.generate_chatgpt("x", vault_root=vault))
+check("danh mục cũ: hỏi danh sách live rồi tạo ảnh được", r_live.get("ok") is True
+      and _goi_m == ["gpt-5.5", "gpt-5.6-luna"] and len(_hoi_live) == 1)
+check("the live list is asked of the account making the image, not whichever account 1 is",
+      _hoi_live == ["main"])
+
+# Không model nào chạy: báo lỗi gốc, kèm các model đã thử và chỗ cần làm.
+image_gen._host_ok[0] = ""
+openai_oauth.list_models = lambda account_key=None: []
+_goi_m = _install_theo_model(set())
+r_het = asyncio.run(image_gen.generate_chatgpt("x", vault_root=vault))
+check("hết model: ok False, giữ mã lỗi và nêu model đã thử",
+      r_het.get("ok") is False and "400" in r_het["error"] and "gpt-5.5" in r_het["error"] and "Models" in r_het["error"])
+
+# Lỗi KHÔNG phải do model (401...) thì không đổi model thử lại vô ích.
+image_gen._catalog_models = lambda: ["gpt-5.5", "gpt-6-luna"]
+_goi_401 = []
+
+
+def _install_401():
+    class Stream:
+        status_code = 401
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        async def aread(self): return b"unauthorized"
+
+    class Client:
+        def __init__(self, *a, **k): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        def stream(self, *a, **k):
+            _goi_401.append(1)
+            return Stream()
+
+    image_gen.httpx.AsyncClient = Client
+
+
+_install_401()
+r_401 = asyncio.run(image_gen.generate_chatgpt("x", vault_root=vault))
+check("lỗi 401: chỉ gọi một lần", r_401.get("ok") is False and len(_goi_401) == 1)
+
+# Env ghim thì chỉ đúng model đó.
+_goc_env = image_gen._HOST_ENV
+image_gen._HOST_ENV = "gpt-ghim"
+check("env JAVIS_IMAGE_HOST_MODEL ghim một model", image_gen.host_model_candidates() == ["gpt-ghim"])
+image_gen._HOST_ENV = _goc_env
+openai_oauth.list_models = _goc_live
+image_gen._catalog_models = _goc_cat
+image_gen._host_ok[0] = ""
+
 print()
 if _fails:
     print(f"THẤT BẠI {len(_fails)}: {_fails}")

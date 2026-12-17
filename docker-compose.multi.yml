@@ -7,8 +7,8 @@
 # CÁCH DÙNG - mỗi bản một THƯ MỤC RIÊNG:
 #
 #   mkdir -p ~/javis-shop && cd ~/javis-shop
-#   curl -fsSLO https://raw.githubusercontent.com/duongcanhquan/javisOS/main/docker-compose.yml
-#   curl -fsSLO https://raw.githubusercontent.com/duongcanhquan/javisOS/main/docker-compose.multi.yml
+#   curl -fsSLO https://git.javisos.com/javis-os/raw/docker-compose.yml
+#   curl -fsSLO https://git.javisos.com/javis-os/raw/docker-compose.multi.yml
 #   cat > .env <<'EOF'
 #   JAVIS_NAME=javis-shop
 #   JAVIS_HOST_PORT=7777
@@ -46,7 +46,7 @@ services:
       - javis-web
     labels:
       # Proxy dùng chung đọc đúng hai nhãn này rồi tự dựng site + xin chứng chỉ.
-      caddy: "${DOMAIN_NAME:?DOMAIN_NAME chưa đặt - thêm DOMAIN_NAME=ten-mien-cua-ban vào .env}"
+      caddy: ${DOMAIN_NAME:?DOMAIN_NAME chưa đặt - thêm DOMAIN_NAME=ten-mien-cua-ban vào .env}
       caddy.reverse_proxy: "{{upstreams 7777}}"
 
 networks:

@@ -3,7 +3,7 @@
     python tests/run.py mcp_phien_het_han      (KHÔNG mạng - giả lập httpx)
 
 Lỗi thật, chủ repo báo 03/09/2026 với Pancake POS "Làng Chài Xưa", và đã tái diễn nhiều lần
-trước đó (05/07, 26/08, 02/09): trang Kết nối chấm XANH, quyền đủ, `javis_connections` báo
+trước đó (05/07, 26/08, 02/09): trang Ứng dụng chấm XANH, quyền đủ, `javis_connections` báo
 "ổn", mà không bộ não nào tìm ra một tool POS nào. Người dùng đi tìm lỗi ở token, ở quyền, ở
 brain - trong khi cả ba đều đúng.
 
@@ -133,7 +133,10 @@ async def _kich_ban():
 
     may.song.clear()          # Pancake deploy lại / phiên hết hạn
     may.rpc.clear()
-    t = await mcp_client.pool.list_tools(SPEC)
+    # fresh=True: since 2026-11-09 a plain list_tools answers from the live session's recent list
+    # (SessionPool.cached_tools) and never reaches the server. The health check and the Test button
+    # ask for real, which is the request that meets the deleted session here.
+    t = await mcp_client.pool.list_tools(SPEC, fresh=True)
     check("CANARY: máy chủ vừa xoá phiên -> VẪN đủ tool (tự bắt tay lại)", len(t) == 3, len(t))
     check("và đúng là đã gửi initialize mới chứ không phải may rủi",
           "initialize" in may.rpc, may.rpc)

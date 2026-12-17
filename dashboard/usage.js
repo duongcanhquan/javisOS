@@ -23,16 +23,25 @@
   // ngôn ngữ giao diện thì ngày giờ phải đổi theo, nếu không thì nửa màn hình tiếng Anh
   // mà ngày vẫn dd/mm/yyyy kiểu Việt.
   const LOC = () => (window.JavisI18n && JavisI18n.locale()) || "vi-VN";
-  var PERIODS = [
-    ["today", "Hôm nay"], ["yesterday", "Hôm qua"],
-    ["this_week", "Tuần này"], ["last_week", "Tuần trước"],
-    ["this_month", "Tháng này"], ["last_month", "Tháng trước"],
-    ["last_3_months", "3 tháng"], ["this_year", "Năm nay"],
-  ];
-  var PROVS = [["", "Tất cả"], ["claude", "Claude Code"], ["codex", "ChatGPT"], ["api", "API"]];
-  var PROV_LABEL = { claude: "Claude Code", codex: "ChatGPT/Codex", api: "API (OpenRouter...)", "grok-cli": "Grok Build" };
-  var SRC_LABEL = { manual: "Bạn gõ tay", javis: "VMOS (tự chạy)" };
-  var ACT_LABEL = { chat: "Chat", background: "Nền (loop/lịch)", subagent: "Subagent", manual: "Thủ công" };
+  // Nhãn hiện ra màn hình phải tra từ điển LÚC VẼ chứ không lúc nạp file: từ điển về sau
+  // (fetch bất đồng bộ), nên một hằng dựng sẵn sẽ đóng băng bản tiếng Việt vĩnh viễn.
+  function PERIODS() {
+    return [
+      ["today", window.t("usage.ky.hom_nay")], ["yesterday", window.t("usage.ky.hom_qua")],
+      ["this_week", window.t("usage.ky.tuan_nay")], ["last_week", window.t("usage.ky.tuan_truoc")],
+      ["this_month", window.t("usage.ky.thang_nay")], ["last_month", window.t("usage.ky.thang_truoc")],
+      ["last_3_months", window.t("usage.ky.ba_thang")], ["this_year", window.t("usage.ky.nam_nay")],
+    ];
+  }
+  function PROVS() {
+    return [["", window.t("studio.all")], ["claude", "Claude Code"], ["codex", "ChatGPT"], ["api", "API"]];
+  }
+  var PROV_LABEL = { claude: "Claude Code", codex: "ChatGPT/Codex", api: "API (OpenRouter...)", "grok-cli": "Grok Build",
+    "antigravity-cli": "Antigravity CLI", local: "Ollama (Local)" };
+  function SRC_LABEL() { return { manual: window.t("usage.nguon.tay"), javis: window.t("usage.nguon.javis") }; }
+  function ACT_LABEL() {
+    return { chat: "Chat", background: window.t("usage.hd.nen"), subagent: "Subagent", manual: window.t("usage.hd.thu_cong") };
+  }
   var PROV_COLOR = { claude: "var(--accent)", codex: "var(--green)", api: "var(--link-ink)" };
   var MOC_ICO = { muc: "zap", model: "brain", ngan_sach: "shield" };
 
@@ -40,6 +49,7 @@
     period: "this_month", provider: "", el: null, busy: false,
     muc: null, tq: null, viec: null, toast: "", nsToast: "", nsForm: null,
     moMuc: false, moNganSach: false,
+    nho: {}, dangHien: null,   // "kỳ|nhánh" -> kết quả lần nạp trước, để mở lại trang hay đổi qua đổi lại kỳ là thấy số NGAY (0.421.0)
   };
 
   function esc(s) {
@@ -63,17 +73,34 @@
   }
   function model(m) { return String(m || "").split("/").pop().replace(/^(claude-|gpt-)/, "").slice(0, 26); }
   function pct(x) { return Math.round((+x || 0) * 100) + "%"; }
+  // (i) button from info-tip.js: explanations sit behind it, next to the title they belong to.
+  function infoBtn() { var J = typeof window !== "undefined" && window.JavisInfo; return J ? J.btn(window.t("info.more")) : ""; }
+  function infoBody(html) {
+    var J = typeof window !== "undefined" && window.JavisInfo;
+    return J ? J.body(html) : '<div class="info-body">' + html + "</div>";
+  }
+  function infoPair(html) {
+    var J = typeof window !== "undefined" && window.JavisInfo;
+    return J ? J.pair(html, window.t("info.more")) : '<div class="info-body">' + html + "</div>";
+  }
 
   var _css = false;
   function injectCss() {
     if (_css) return; _css = true;
     var css = ""
-      + ".tk-wrap{max-width:1180px;margin:0 auto;width:100%}"
+      // Không để phần nào trong trang thò ra ngoài mép (0.421.0): chỉ một nhãn số ngày dưới biểu đồ lòi ra
+      // vài px là khung cuộn của trang đã trượt ngang được, và trên iPhone cả trang lệch sang trái, hụt mép phải
+      // (ảnh chủ repo 30/10/2026). `clip` chặn mà không biến khối thành một khung cuộn nữa; `hidden` cho máy cũ.
+      + ".tk-wrap{max-width:1000px;min-width:0;overflow-x:hidden;overflow-x:clip}"
       + ".tk-bar1{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:18px}"
-      + ".tk-chips{display:flex;gap:6px;flex-wrap:wrap}"
-      + ".tk-chip{padding:6px 12px;border-radius:20px;border:1px solid var(--glass-brd);background:var(--glass);color:var(--text2);font-size:13px;cursor:pointer;transition:.12s;white-space:nowrap}"
-      + ".tk-chip:hover{color:var(--text)}"
-      + ".tk-chip.on{background:var(--accent-solid);border-color:var(--accent-solid);color:var(--on-accent);font-weight:600}"
+      // Chọn kỳ là MỘT ô thả xuống (0.421.0, chủ repo: "cho gọn"). Tám nút cũ chiếm ba hàng trên điện thoại.
+      + ".tk-sel{padding:7px 32px 7px 12px;border-radius:9px;border:1px solid var(--glass-brd);background-color:var(--glass);color:var(--text);font:inherit;font-size:13.5px;font-weight:600;cursor:pointer;"
+      + "-webkit-appearance:none;appearance:none;background-image:linear-gradient(45deg,transparent 50%,currentColor 50%),linear-gradient(135deg,currentColor 50%,transparent 50%);"
+      + "background-position:calc(100% - 17px) 55%,calc(100% - 12px) 55%;background-size:5px 5px;background-repeat:no-repeat}"
+      + ".tk-sel:focus-visible{outline:2px solid var(--accent);outline-offset:2px}"
+      // Điện thoại: chữ 16px (dưới mức đó iOS tự phóng to trang khi chạm vào ô chọn), ô cao đủ để chạm.
+      // Hàng điều khiển trên điện thoại: ô kỳ và nút Làm mới chung một hàng, bốn nút nhánh xuống hàng dưới.
+      + "@media(max-width:640px){.tk-sel{font-size:16px;min-height:42px}.tk-seg button{font-size:15px;padding:8px 11px}.tk-refresh{font-size:15px;padding:8px 13px;order:2}.tk-seg{order:3}}"
       + ".tk-seg{display:flex;border:1px solid var(--glass-brd);border-radius:9px;overflow:hidden}"
       + ".tk-seg button{padding:6px 12px;background:transparent;border:0;color:var(--text2);font-size:12.5px;cursor:pointer}"
       + ".tk-seg button.on{background:var(--glass);color:var(--text);font-weight:600}"
@@ -109,7 +136,8 @@
       + ".tk-ns .chk input{flex:0 0 auto;width:15px;height:15px;margin:0;accent-color:var(--accent-solid)}"
       + ".tk-ns .acts{display:flex;gap:8px;margin-top:12px;align-items:center}"
       + ".tk-ns button.save{padding:7px 15px;border-radius:9px;border:0;background:var(--accent-solid);color:var(--on-accent);font-size:13px;font-weight:600;cursor:pointer}"
-      + ".tk-ns .hint{font-size:11.5px;color:var(--text3);line-height:1.6;margin-top:10px}"
+      + ".tk-ns .kw-row{display:flex;align-items:center;gap:6px;margin-top:11px}"
+      + ".tk-ns .kw-row .chk{margin-top:0}"
       // --- Ô số phụ
       + ".tk-cards{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:22px}"
       + ".tk-card{flex:1 1 140px;background:var(--glass);border:1px solid var(--glass-brd);border-radius:12px;padding:13px 15px}"
@@ -120,13 +148,21 @@
       + ".tk-up{color:var(--red)}.tk-down{color:var(--green)}"
       + ".tk-sec{font-size:11.5px;color:var(--text3);text-transform:uppercase;letter-spacing:1px;margin:22px 0 12px;font-weight:600}"
       // --- Biểu đồ ngày + hàng mốc sự kiện ngay dưới trục
-      + ".tk-chart{display:flex;align-items:flex-end;gap:3px;height:160px;padding:6px 2px 0;overflow-x:auto}"
-      + ".tk-col{flex:0 0 auto;width:9px;display:flex;flex-direction:column-reverse;align-items:stretch;height:100%;cursor:default}"
+      // Cột GIÃN hết bề ngang (0.329.0): cột cố định 9px dồn cả tháng vào một phần ba bên trái,
+      // nhãn ngày 8px thì không đọc nổi. Nhãn chỉ hiện cách quãng khi kỳ dài (xem paint).
+      + ".tk-chart{display:flex;align-items:flex-end;gap:3px;height:160px;padding:6px 2px 0;border-bottom:1px solid var(--glass-brd)}"
+      + ".tk-col{flex:1 1 0;min-width:3px;max-width:40px;display:flex;flex-direction:column-reverse;align-items:stretch;height:100%;cursor:default}"
+      + ".tk-col:hover{background:rgba(127,127,127,.12)}"
       + ".tk-seg2{width:100%;min-height:0}"
-      + ".tk-xrow{display:flex;gap:3px;border-top:1px solid var(--glass-brd);padding-top:5px;overflow-x:auto}"
-      + ".tk-x{flex:0 0 auto;width:9px;text-align:center;font-size:8px;color:var(--text3)}"
-      + ".tk-mrow{display:flex;gap:3px;overflow-x:auto;margin-top:2px;height:14px}"
-      + ".tk-m{flex:0 0 auto;width:9px;text-align:center;line-height:1;color:var(--accent);cursor:default}"
+      + ".tk-xrow{display:flex;gap:3px;padding-top:5px}"
+      + ".tk-x{flex:1 1 0;min-width:3px;max-width:40px;text-align:center;font-size:11px;color:var(--text3);white-space:nowrap;overflow:visible}"
+      // Nhãn đầu và cuối canh vào trong: canh giữa một cột hẹp hơn chữ là chữ lòi ra ngoài mép trang.
+      + ".tk-x:first-child{text-align:left}.tk-x:last-child{text-align:right;direction:rtl}"
+      // Kỳ dài (3 tháng, Năm nay): 90-365 cột, mỗi cột tối thiểu 3px cộng khe 3px là rộng gấp mấy màn hình.
+      // Cột co về 0 và khe hẹp lại để cả kỳ nằm gọn trong bề ngang.
+      + ".tk-dai .tk-col,.tk-dai .tk-x,.tk-dai .tk-m{min-width:0}"
+      + ".tk-mrow{display:flex;gap:3px;margin-top:2px;height:14px}"
+      + ".tk-m{flex:1 1 0;min-width:3px;max-width:40px;text-align:center;line-height:1;color:var(--accent);cursor:default}"
       + ".tk-m svg{width:11px;height:11px;vertical-align:top}"
       + ".tk-legend{display:flex;gap:14px;font-size:12px;color:var(--text2);margin-top:9px;flex-wrap:wrap}"
       + ".tk-dot{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px;vertical-align:middle}"
@@ -152,7 +188,6 @@
       + ".tk-ins .ico{font-size:16px;flex:0 0 auto}"
       + ".tk-ins .t{font-weight:600;color:var(--text);font-size:13.5px}"
       + ".tk-ins .d{color:var(--text2);font-size:12.5px;margin-top:2px;line-height:1.5}"
-      + ".tk-note{margin-top:22px;font-size:12px;color:var(--text3);line-height:1.55;max-width:760px}"
       // Dải chế độ tiết kiệm. Vẫn nằm ĐẦU trang (chủ repo chốt vậy), nhưng thu về MỘT DÒNG:
       // đây là cái công tắc chỉnh vài tháng một lần, không đáng chiếm trọn màn hình đầu mỗi
       // lần mở trang. Bấm vào mới bung ba nút với đầy đủ số liệu.
@@ -175,7 +210,6 @@
       + ".tk-muc-b small{display:block;font-size:12px;line-height:1.5;color:var(--text2)}"
       + ".tk-muc-now{display:inline-block;margin-top:8px;font-size:11px;padding:1px 8px;border-radius:999px;background:var(--accent-solid);color:var(--on-accent)}"
       + ".tk-muc-na{display:inline-block;margin-top:8px;font-size:11px;color:var(--text3)}"
-      + ".tk-muc-note{font-size:12px;color:var(--text3);line-height:1.55;margin-top:10px;max-width:720px}"
       + ".tk-muc-do{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px;margin-top:14px;padding:13px 15px;border:1px solid var(--glass-brd);border-radius:12px;background:var(--glass)}"
       + ".tk-muc-do .k{font-size:12px;color:var(--text2)}"
       + ".tk-muc-do .v{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums;margin-top:3px}"
@@ -187,10 +221,49 @@
       + ".tk-tien .v{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums;margin-top:3px}"
       + ".tk-tien .s{font-size:11px;color:var(--text3);margin-top:2px}"
       + ".tk-tien .tien .v{color:var(--accent2,var(--accent))}"
-      + ".tk-tien-note{font-size:11.5px;color:var(--text3);line-height:1.65;margin-top:11px}"
       + ".tk-muc-toast{padding:9px 13px;border-radius:10px;font-size:13px;margin-top:10px;border:1px solid var(--glass-brd)}"
       + ".tk-muc-toast.ok{border-color:var(--accent)}"
-      + ".tk-muc-toast.err{color:var(--red)}";
+      + ".tk-muc-toast.err{color:var(--red)}"
+      // --- 24 giờ qua (gioHtml)
+      + ".tg-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:6px}"
+      + "@media(max-width:760px){.tg-grid{grid-template-columns:1fr}}"
+      + ".tg-card{border:1px solid var(--glass-brd);background:var(--glass);border-radius:14px;padding:14px 16px;min-width:0}"
+      + ".tg-full{grid-column:1/-1}"
+      + ".tg-h{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-bottom:10px;font-size:14px;font-weight:600;color:var(--text)}"
+      + ".tg-h b{font-size:16px;font-variant-numeric:tabular-nums}"
+      + ".tg-now.ok{color:var(--green)}.tg-now.warn{color:var(--accent)}.tg-now.bad{color:var(--red)}"
+      + ".tg-plot{display:flex;gap:8px;height:150px}"
+      + ".tg-y{position:relative;width:38px;flex:0 0 auto;font-size:11px;color:var(--text3);font-variant-numeric:tabular-nums}"
+      + ".tg-y span{position:absolute;right:0;transform:translateY(-50%)}"
+      + ".tg-box{position:relative;flex:1;min-width:0;border-left:1px solid var(--glass-brd);border-bottom:1px solid var(--glass-brd)}"
+      + ".tg-box svg{position:absolute;inset:0;width:100%;height:100%}"
+      + ".tg-area{fill:var(--accent);opacity:.14}.tg-area.ok{fill:var(--green)}.tg-area.bad{fill:var(--red)}"
+      + ".tg-line{fill:none;stroke:var(--accent);stroke-width:2.2;vector-effect:non-scaling-stroke;stroke-linejoin:round}"
+      + ".tg-line.ok{stroke:var(--green)}.tg-line.bad{stroke:var(--red)}"
+      + ".tg-dot{position:absolute;width:10px;height:10px;margin:-5px 0 0 -5px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 3px var(--bg2)}"
+      + ".tg-dot.ok{background:var(--green)}.tg-dot.bad{background:var(--red)}"
+      + ".tg-moc{position:absolute;left:0;right:0;border-top:1.5px dashed var(--yellow,#e8b500)}"
+      + ".tg-moc span{position:absolute;right:4px;bottom:2px;font-size:11px;color:var(--yellow,#e8b500);background:var(--bg2);padding:0 4px;border-radius:4px}"
+      + ".tg-hover{position:absolute;inset:0;display:flex}"
+      + ".tg-hover div{flex:1}"
+      + ".tg-hover div:hover{background:rgba(127,127,127,.12)}"
+      + ".tg-x{display:flex;margin:5px 0 0 46px;font-size:11px;color:var(--text3)}"
+      + ".tg-card .tg-bars+.tg-x{margin-left:0}"
+      + ".tg-x span{flex:1;text-align:left;white-space:nowrap;overflow:visible}"
+      + ".tg-bars{display:flex;align-items:flex-end;gap:2px;height:150px;border-bottom:1px solid var(--glass-brd)}"
+      + ".tg-col{flex:1;display:flex;flex-direction:column-reverse;height:100%;cursor:default}"
+      + ".tg-col div{width:100%;border-radius:2px 2px 0 0}"
+      + ".tg-col:hover{background:rgba(127,127,127,.12)}"
+      + ".tg-s{margin-top:10px;font-size:13px;color:var(--text2);line-height:1.5}"
+      + ".tg-heat{display:grid;grid-template-columns:repeat(24,1fr);gap:3px}"
+      + "@media(max-width:640px){.tg-heat{grid-template-columns:repeat(12,1fr)}}"
+      + ".tg-o{height:34px;border-radius:6px;display:flex;align-items:flex-end;justify-content:center;padding-bottom:3px;font-size:10.5px;color:var(--text3);background:var(--surface-2);cursor:default}"
+      + ".tg-o.l1{background:rgba(253,97,0,.18)}.tg-o.l2{background:rgba(253,97,0,.38)}"
+      + ".tg-o.l3{background:rgba(253,97,0,.62);color:var(--text)}.tg-o.l4{background:rgba(253,97,0,.9);color:#fff}"
+      + ".tg-thang{display:flex;align-items:center;gap:3px;font-size:11.5px;font-weight:400;color:var(--text3)}"
+      + ".tg-thang i{display:inline-block;width:12px;height:12px;border-radius:3px}"
+      + ".tg-thang i.l1{background:rgba(253,97,0,.18)}.tg-thang i.l2{background:rgba(253,97,0,.38)}"
+      + ".tg-thang i.l3{background:rgba(253,97,0,.62)}.tg-thang i.l4{background:rgba(253,97,0,.9)}";
     var s = document.createElement("style"); s.textContent = css; document.head.appendChild(s);
   }
 
@@ -208,9 +281,11 @@
   function render(el) {
     injectCss();
     state.el = el;
-    el.innerHTML = '<div class="tk-wrap"><div class="cview-placeholder" style="min-height:220px"><div class="ph-ico">' + ic("loader", { cls: "ic-xl ic-spin" }) + '</div><div class="dim">Đang dựng chỉ số token...</div></div></div>';
-    load(false);
-    quetNen(el);
+    state.dangHien = null;
+    el.innerHTML = '<div class="tk-wrap"><div class="cview-placeholder" style="min-height:220px"><div class="ph-ico">' + ic("loader", { cls: "ic-xl ic-spin" }) + '</div><div class="dim">' + window.t("usage.dang_dung") + "</div></div></div>";
+    // Quét nền đi SAU khi trang đã vẽ (0.421.0). Đo 30/10/2026: chạy song song với lượt nạp đầu, nó và sáu lượt hỏi
+    // kia tranh nhau một nhân Python, mỗi lượt từ 0,05 s thành 0,7-1,7 s, nên trang hiện chậm gấp mấy lần.
+    load(false).then(function () { quetNen(el); });
   }
 
   function _co_thay_doi(r) {
@@ -249,7 +324,7 @@
       .catch(function () { return state.viec || null; });
   }
 
-  // fetch KHÔNG reject với status 4xx/5xx, mà middleware đăng nhập của VMOS lại trả 401 kèm
+  // fetch KHÔNG reject với status 4xx/5xx, mà middleware đăng nhập của Javis lại trả 401 kèm
   // một THÂN JSON. Nên `.then(r => r.json())` trơn sẽ resolve ngon lành với {error:...}, khối
   // .catch không bao giờ chạy, và trang vẽ ra "0 token / $0.00 / Chưa có dữ liệu" ở mọi ô -
   // trông y hệt một tháng chưa dùng gì. Phiên hết hạn mà báo là "bạn chưa tiêu đồng nào" là
@@ -257,8 +332,8 @@
   function jsonOk(r) {
     if (!r.ok) {
       var e = new Error(r.status === 401 || r.status === 403
-        ? "Phiên đăng nhập đã hết hạn. Tải lại trang để đăng nhập lại."
-        : "Máy chủ trả lỗi " + r.status + ".");
+        ? window.t("usage.err.het_phien")
+        : window.t("usage.err.http", { ma: r.status }));
       e.httpStatus = r.status;
       throw e;
     }
@@ -267,10 +342,11 @@
 
   function loi(msg) {
     if (!state.el) return;
+    state.dangHien = null;
     state.el.innerHTML = '<div class="tk-wrap"><div class="cview-placeholder">'
       + '<div class="ph-ico">' + ic("chart-column", { cls: "ic-xl ic-dim" }) + "</div>"
-      + "<div>" + esc(msg || "Không tải được số liệu token.") + "</div>"
-      + '<button class="tk-mini" data-act="thu-lai" style="margin:12px auto 0">Thử lại</button>'
+      + "<div>" + esc(msg || window.t("usage.err.tai")) + "</div>"
+      + '<button class="tk-mini" data-act="thu-lai" style="margin:12px auto 0">' + window.t("common.retry") + "</button>"
       + "</div></div>";
     var b = state.el.querySelector('[data-act="thu-lai"]');
     if (b) b.onclick = function () { render(state.el); };
@@ -293,17 +369,31 @@
     var q = "?period=" + encodeURIComponent(state.period)
       + (state.provider ? "&provider=" + state.provider : "")
       + "&refresh=" + (doRefresh ? 1 : 0);
-    Promise.all([
+    // Vừa mở trang hay vừa đổi kỳ mà đã có số của đúng kỳ đó từ lần trước: vẽ ngay bằng nó, số mới về thì vẽ lại.
+    // Chỉ khi màn hình đang KHÔNG hiện kỳ này: lượt nạp sau khi bấm lưu, đổi mức... vẽ một lần bằng số mới, kẻo
+    // câu báo "Đã lưu" hiện trên bản cũ rồi bị lượt vẽ sau xoá mất.
+    var khoa = state.period + "|" + state.provider, cu = state.dangHien !== khoa && state.nho[khoa];
+    if (cu) { state.tq = cu.tq; paint(cu.s, cu.ins); state.dangHien = khoa; }
+    return Promise.all([
       fetch("/usage/summary" + q).then(jsonOk),
       fetch("/usage/insights?period=" + encodeURIComponent(state.period)).then(jsonOk).catch(function () { return { items: [] }; }),
       fetch("/usage/tong-quan?period=" + encodeURIComponent(state.period)).then(jsonOk).catch(function () { return null; }),
       loadMuc(false),
       loadViec(false),
+      fetch("/cache-keepwarm").then(jsonOk).catch(function () { return null; }),
+      fetch("/usage/theo-gio").then(jsonOk).catch(function () { return null; }),
     ]).then(function (res) {
+      state.kw = res[5] || null;
+      state.gio = res[6] || null;
+      state.nho[khoa] = { s: res[0] || {}, ins: (res[1] || {}).items || [], tq: res[2] || null };
+      // Người dùng đã đổi kỳ trong lúc chờ: giữ số này cho lần sau, đừng vẽ đè lên kỳ họ vừa chọn.
+      if (khoa !== state.period + "|" + state.provider) return;
       state.tq = res[2] || null;
       paint(res[0] || {}, (res[1] || {}).items || []);
+      state.dangHien = khoa;
     }).catch(function (e) {
-      loi(e && e.message ? e.message : "");
+      // Đang hiện số của lần trước thì giữ nguyên, đừng thay bằng trang lỗi.
+      if (!cu) loi(e && e.message ? e.message : "");
     });
   }
 
@@ -330,32 +420,34 @@
     var t = dod.tien || {};
     if (!dod.token_tiet_kiem) return "";
     var eng = d.engine || {};
-    var thueBao = eng.loai === "Gói thuê bao";
+    var thueBao = eng.thue_bao === true || eng.loai === "Gói thuê bao";
     var usdThang = fCost(t.usd_thang || 0);
     var cachTinh = t.nguon_gia === "tay"
-      ? "theo đơn giá bạn tự đặt"
+      ? window.t("usage.gia.tay")
       : (t.nguon_gia === "bang"
-        ? "theo giá tham khảo của model đang dùng"
-        : "theo một mức giá phổ biến, vì chưa nhận ra model đang dùng");
+        ? window.t("usage.gia.bang")
+        : window.t("usage.gia.pho_bien"));
+    var gioDo = dod.gio_do || 24;
+    var noteVars = {
+      do_duoc: "<b>" + window.t("usage.tien.do_duoc") + "</b>",
+      uoc_luong: "<b>" + window.t("usage.tien.uoc_luong") + "</b>",
+      gio: gioDo, cach: esc(cachTinh), gia: (t.gia_1m_usd || 0),
+    };
+    var hdVars = { a: "<code>gia_input_1m</code>", b: "<code>settings.json</code>", c: "<code>model</code>" };
     return '<div class="tk-tien">'
       + '<div class="tk-tien-row">'
-      + '<div><div class="k">Đã tiết kiệm</div><div class="v">' + fTok(dod.token_tiet_kiem)
-      + '</div><div class="s">token, trong ' + (dod.gio_do || 24) + ' giờ qua</div></div>'
-      + '<div><div class="k">Theo nhịp này</div><div class="v">' + fTok(dod.token_thang)
-      + '</div><div class="s">token mỗi tháng</div></div>'
-      + '<div class="tien"><div class="k">Quy ra tiền</div><div class="v">~' + usdThang + "</div>"
-      + '<div class="s">mỗi tháng, theo giá API</div></div>'
+      + '<div><div class="k">' + window.t("usage.tk.tieu_de") + '</div><div class="v">' + fTok(dod.token_tiet_kiem)
+      + '</div><div class="s">' + window.t("usage.tien.token_trong_gio", { gio: gioDo }) + "</div></div>"
+      + '<div><div class="k">' + window.t("usage.tien.theo_nhip") + '</div><div class="v">' + fTok(dod.token_thang)
+      + '</div><div class="s">' + window.t("usage.tien.token_thang") + "</div></div>"
+      + '<div class="tien"><div class="k">' + window.t("usage.tien.quy_ra_tien") + infoBtn() + '</div><div class="v">~' + usdThang + "</div>"
+      + '<div class="s">' + window.t("usage.tien.moi_thang_gia_api") + "</div></div>"
       + "</div>"
-      + '<div class="tk-tien-note">Số token là <b>đo được</b>; phần mỗi tháng là phép chiếu'
-      + ' theo đúng nhịp dùng của ' + (dod.gio_do || 24) + ' giờ vừa rồi. Tiền là <b>ước lượng</b> '
-      + esc(cachTinh) + ' ($' + (t.gia_1m_usd || 0) + ' cho 1 triệu token vào).'
-      + (thueBao
-        ? ' Bạn đang dùng <b>gói thuê bao</b> nên không trả theo token: con số này là mức tiết kiệm'
-        + ' quy đổi nếu tính theo giá API, và trên thực tế nó thể hiện thành việc lâu chạm trần gói hơn.'
-        : '')
-      + " Muốn con số đúng với hợp đồng của bạn thì đặt <code>gia_input_1m</code> trong"
-      + " <code>settings.json</code> (mục <code>model</code>)."
-      + "</div></div>";
+      // How each number was got (measured, projected, estimated): behind the (i) on the money label.
+      + infoBody(window.t("usage.tien.note", noteVars)
+        + (thueBao ? " " + window.t("usage.tien.thue_bao", { goi: "<b>" + window.t("usage.tien.goi") + "</b>" }) : "")
+        + " " + window.t("usage.tien.hop_dong", hdVars))
+      + "</div>";
   }
 
   function mucHtml(d) {
@@ -369,11 +461,12 @@
       var pct = (p.id !== "off" && m.phan_tram)
         ? '<span class="tk-muc-pct">-' + (+m.phan_tram || 0) + "% token</span>" : "";
       var tok = m.token_moi_request != null
-        ? '<span class="tk-muc-tok">' + (+m.token_moi_request || 0).toLocaleString(LOC()) + " token mỗi lượt</span>" : "";
+        ? '<span class="tk-muc-tok">'
+          + window.t("usage.token_moi_luot", { n: (+m.token_moi_request || 0).toLocaleString(LOC()) }) + "</span>" : "";
       // Bộ não đang chạy không ăn được mức này thì phải nói NGAY trên nút. Khoe một con số
       // không bao giờ tới là dạy người dùng thôi tin cả trang.
-      var na = m.ap_dung === false ? '<span class="tk-muc-na">không áp cho bộ não đang dùng</span>' : "";
-      var now = p.id === d.muc ? '<span class="tk-muc-now">đang dùng</span>' : "";
+      var na = m.ap_dung === false ? '<span class="tk-muc-na">' + window.t("usage.muc.na") + "</span>" : "";
+      var now = p.id === d.muc ? '<span class="tk-muc-now">' + window.t("usage.muc.dang_dung") + "</span>" : "";
       return '<button class="tk-muc-b' + (p.id === d.muc ? " on" : "") + '" data-muc="' + esc(p.id) + '">'
         + '<span class="tk-muc-top"><b>' + esc(p.nhan) + "</b>" + pct + "</span>"
         + tok + "<small>" + esc(m.ghi_chu || p.mo_ta) + "</small>" + na + now + "</button>";
@@ -383,36 +476,38 @@
     if (dod.du_du_lieu) {
       var gio = dod.gio_do || 24;
       doHtml = '<div class="tk-muc-do">'
-        + '<div><div class="k">Chế độ Đầy đủ</div><div class="v">' + fTok(dod.tb_cu) + '</div><div class="s">token mỗi lượt, ' + (dod.so_luot_cu || 0) + " lượt</div></div>"
-        + '<div><div class="k">Khi tiết kiệm</div><div class="v">' + fTok(dod.tb_moi) + '</div><div class="s">token mỗi lượt, ' + (dod.so_luot_moi || 0) + " lượt</div></div>"
-        + '<div class="pct"><div class="k">Giảm được</div><div class="v">' + (dod.phan_tram || 0) + '%</div><div class="s">số thật đo trong ' + gio + ' giờ qua</div></div>'
+        + '<div><div class="k">' + window.t("usage.muc.day_du") + '</div><div class="v">' + fTok(dod.tb_cu)
+        + '</div><div class="s">' + window.t("usage.muc.do_sub", { count: (dod.so_luot_cu || 0) }) + "</div></div>"
+        + '<div><div class="k">' + window.t("usage.muc.khi_tk") + '</div><div class="v">' + fTok(dod.tb_moi)
+        + '</div><div class="s">' + window.t("usage.muc.do_sub", { count: (dod.so_luot_moi || 0) }) + "</div></div>"
+        + '<div class="pct"><div class="k">' + window.t("usage.muc.giam") + '</div><div class="v">' + (dod.phan_tram || 0)
+        + '%</div><div class="s">' + window.t("usage.muc.do_trong", { gio: gio }) + "</div></div>"
         + "</div>";
       doHtml += tienHtml(dod, d);
     }
 
-    var chuaChon = d.tu_chon ? "" : " Mức đang chạy là mặc định của bản này, bạn chưa tự chọn bao giờ."
-      + " Bấm một mức bất kỳ là VMOS ghim lại, từ đó không bản cập nhật nào đổi nữa.";
+    var mucVars = { tat: "<b>" + window.t("usage.muc.tat") + "</b>" };
 
     // Dải một dòng luôn hiện; phần thân chỉ dựng khi người dùng bung ra.
     var mm = (dangDung && dangDung.m) || {};
     var strip = '<button class="tk-muc-strip" data-act="mo-muc">'
       + ic("zap", { cls: "ic-sm ic-accent" })
-      + "<span>Chế độ tiết kiệm token: <b>" + esc((dangDung && dangDung.nhan) || d.muc || "?") + "</b>"
+      + "<span>" + window.t("usage.muc.strip", { ten: "<b>" + esc((dangDung && dangDung.nhan) || d.muc || "?") + "</b>" })
       + (mm.phan_tram ? ' <span class="pc">-' + (+mm.phan_tram || 0) + "%</span>" : "")
       + (mm.token_moi_request != null
-        ? " · " + (+mm.token_moi_request || 0).toLocaleString(LOC()) + " token mỗi lượt" : "")
+        ? " · " + window.t("usage.token_moi_luot", { n: (+mm.token_moi_request || 0).toLocaleString(LOC()) }) : "")
       + "</span>"
-      + '<span class="sp">' + (state.moMuc ? "Thu lại" : "Đổi")
+      + '<span class="sp">' + (state.moMuc ? window.t("usage.muc.thu_lai") : window.t("usage.muc.doi"))
       + ic(state.moMuc ? "chevron-up" : "chevron-down", { cls: "ic-sm" }) + "</span></button>";
 
     var body = state.moMuc
       ? '<div class="tk-muc-body"><div class="tk-muc-list">' + btns + "</div>"
       + (state.toast ? state.toast : "")
       + doHtml
-      + '<div class="tk-muc-note">Đổi xong có hiệu lực ngay, không cần khởi động lại. Thấy VMOS'
-      + " trả lời tệ đi thì bấm <b>Tắt</b> là quay lại như cũ lập tức."
-      + " Con số phần trăm là ước lượng đo trên chính bộ não và bộ nhớ của bạn."
-      + esc(chuaChon) + "</div></div>"
+      // Takes effect at once and how to undo: behind the (i). Whether the level was ever picked is state, so it stays open.
+      + infoPair(window.t("usage.muc.note", mucVars))
+      + (d.tu_chon ? "" : '<div class="tk-muc-chua">' + esc(window.t("usage.muc.chua_chon")) + "</div>")
+      + "</div>"
       : (state.toast || "");
 
     return '<div class="tk-muc">' + strip + body + "</div>";
@@ -431,16 +526,17 @@
           .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
           .then(function (res) {
             if (!res.ok || !res.j || res.j.ok === false) {
-              state.toast = '<div class="tk-muc-toast err">' + esc((res.j && res.j.error) || "Đổi mức thất bại.") + "</div>";
+              state.toast = '<div class="tk-muc-toast err">' + esc((res.j && res.j.error) || window.t("usage.muc.err")) + "</div>";
             } else {
               var cb = (res.j.canh_bao || []).join(" ");
-              state.toast = '<div class="tk-muc-toast ok">Đã chuyển sang mức "' + esc(res.j.nhan) + '". Có hiệu lực ngay.'
+              state.toast = '<div class="tk-muc-toast ok">' + window.t("usage.muc.ok", { ten: esc(res.j.nhan) })
                 + (cb ? " " + esc(cb) : "") + "</div>";
             }
             return loadMuc(true);
           })
           .catch(function (e) {
-            state.toast = '<div class="tk-muc-toast err">Đổi mức thất bại: ' + esc(e && e.message ? e.message : e) + "</div>";
+            state.toast = '<div class="tk-muc-toast err">' + window.t("usage.muc.err2") + " "
+              + esc(e && e.message ? e.message : e) + "</div>";
           })
           .then(function () { load(false); });
       };
@@ -452,10 +548,10 @@
     var t = state.tq; if (!t) return "";
     var phu = [];
     if ((t.tiet_kiem || {}).suy_doan && (t.tiet_kiem || {}).token) {
-      phu.push("Chưa có nhật ký đổi mức nên phần tiết kiệm giả định cả kỳ chạy cùng một chế độ.");
+      phu.push(window.t("usage.hero.suy_doan"));
     }
     if (!((t.tien || {}).goi || {}).gia_thang_usd) {
-      phu.push("Khai giá gói mỗi tháng ở ô Tiền mặt bên dưới thì VMOS tính được gói đang lời hay lỗ.");
+      phu.push(window.t("usage.hero.khai_gia_goi"));
     }
     return '<div class="tk-hero"><p>' + esc(t.cau || "") + "</p>"
       + (phu.length ? '<div class="sub">' + esc(phu.join(" ")) + "</div>" : "")
@@ -474,25 +570,29 @@
         + Math.min(100, Math.round((ns.ty_le || 0) * 100)) + '%"></div></div>';
       body = '<div class="big ' + cls + '">' + fCost(ns.da_tieu) + "</div>"
         + thanh
-        + '<div class="s">trên trần ' + fCost(ns.tran) + " tháng này, còn " + fCost(ns.con)
-        + (ns.du_bao_vuot ? ". Theo nhịp này sẽ vượt trần." : "") + "</div>";
+        + '<div class="s">' + window.t("usage.tien.tren_tran", { tran: fCost(ns.tran), con: fCost(ns.con) })
+        + (ns.du_bao_vuot ? ". " + window.t("usage.tien.se_vuot") : "") + "</div>";
     } else {
       // Chưa đặt trần thì ô này nói về ĐÚNG kỳ đang chọn, nên phải gọi tên kỳ ra. Đặt trần
       // rồi thì nó chuyển sang nói về THÁNG, vì trần là trần tháng - hai nghĩa khác nhau
       // trong cùng một ô, không nói rõ là người đọc so nhầm.
       body = '<div class="big">' + fCost(that.usd) + "</div>"
-        + '<div class="s">' + esc((t.ten_ky || "Kỳ này").toLowerCase()) + ", tiền mặt thật"
-        + (that.usd ? " (nhánh dùng API key)" : ", chưa đặt trần tháng") + "</div>";
+        + '<div class="s">' + esc((t.ten_ky || window.t("usage.tien.ky_nay")).toLowerCase())
+        + ", " + window.t("usage.tien.tien_that")
+        + (that.usd ? " " + window.t("usage.tien.nhanh_api") : ", " + window.t("usage.tien.chua_tran")) + "</div>";
     }
     if (orb && orb.remaining != null) {
-      body += '<div class="s">OpenRouter còn <b style="color:var(--green)">' + fCost(orb.remaining) + "</b></div>";
+      body += '<div class="s">'
+        + window.t("usage.tien.or_con", { tien: '<b style="color:var(--green)">' + fCost(orb.remaining) + "</b>" })
+        + "</div>";
     }
     if ((ns.dang_phanh || {}).bat) {
-      body += '<div class="s" style="color:var(--accent)">Đang phanh: việc nền đã chuyển sang đường không tốn tiền.</div>';
+      body += '<div class="s" style="color:var(--accent)">' + window.t("usage.tien.dang_phanh") + "</div>";
     }
-    return '<div class="tk-a"><div class="h">' + ic("shield", { cls: "ic-sm" }) + "Tiền mặt tháng này</div>"
+    return '<div class="tk-a"><div class="h">' + ic("shield", { cls: "ic-sm" }) + window.t("usage.tien.tieu_de") + "</div>"
       + body
-      + '<button class="tk-mini" data-act="ns">' + (state.moNganSach ? "Đóng" : "Đặt ngân sách") + "</button></div>";
+      + '<button class="tk-mini" data-act="ns">'
+      + (state.moNganSach ? window.t("common.close") : window.t("usage.tien.dat_ns")) + "</button></div>";
   }
 
   // Gói Claude/ChatGPT tính hạn mức theo CỬA SỔ vài giờ chứ không theo ngày, nên "hôm nay
@@ -508,34 +608,34 @@
     var t = state.tq; if (!t) return "";
     var c = t.cua_so || {};
     var eng = t.engine || {};
-    var thueBao = eng.loai === "Gói thuê bao";
+    var thueBao = eng.thue_bao === true || eng.loai === "Gói thuê bao";
     var body;
     if (c.tran_khai) {
       var tl = Math.min(1, c.ty_le || 0);
       var cls = tl >= 0.9 ? "bad" : (tl >= 0.7 ? "warn" : "ok");
       body = '<div class="big ' + cls + '">' + pct(tl) + "</div>"
         + '<div class="track"><div class="fill ' + cls + '" style="width:' + Math.round(tl * 100) + '%"></div></div>'
-        + '<div class="s">' + fTok(c.tokens) + " token trong 5 giờ qua, trên trần bạn khai "
-        + fTok(c.tran_khai) + ".</div>";
+        + '<div class="s">' + fTok(c.tokens) + " "
+        + window.t("usage.tran.tren_khai", { tran: fTok(c.tran_khai) }) + "</div>";
     } else {
       body = '<div class="big">' + fTok(c.tokens) + "</div>";
       if (c.dinh) {
         var tl2 = Math.min(1, c.ty_le || 0);
         body += '<div class="track"><div class="fill" style="width:' + Math.round(tl2 * 100) + '%"></div></div>'
-          + '<div class="s">token trong 5 giờ qua. '
+          + '<div class="s">' + window.t("usage.tran.trong_5h") + " "
           + (tl2 >= 0.99
-            ? "Đây đang là 5 giờ bận nhất của bạn từ trước tới nay."
-            : "Bằng " + pct(tl2) + " mức cao nhất bạn từng chạm (" + fTok(c.dinh) + ").")
+            ? window.t("usage.tran.ban_nhat")
+            : window.t("usage.tran.so_dinh", { pc: pct(tl2), dinh: fTok(c.dinh) }))
           + "</div>";
       } else {
-        body += '<div class="s">token trong 5 giờ qua. Chưa đủ lịch sử để biết mốc của bạn ở đâu.</div>';
+        body += '<div class="s">' + window.t("usage.tran.trong_5h") + " " + window.t("usage.tran.chua_du_ls") + "</div>";
       }
-      body += '<div class="s">Khai trần gói ở ô Tiền mặt thì VMOS báo được lúc sắp bị chặn.</div>';
+      body += '<div class="s">' + window.t("usage.tran.khai_tran") + "</div>";
     }
     if (!thueBao) {
-      body += '<div class="s">Bạn đang dùng API key nên không có trần gói; số này chỉ để thấy nhịp dùng.</div>';
+      body += '<div class="s">' + window.t("usage.tran.api_key") + "</div>";
     }
-    return '<div class="tk-a"><div class="h">' + ic("chart-column", { cls: "ic-sm" }) + "Cửa sổ 5 giờ</div>"
+    return '<div class="tk-a"><div class="h">' + ic("chart-column", { cls: "ic-sm" }) + window.t("usage.tran.tieu_de") + "</div>"
       + body + "</div>";
   }
 
@@ -544,22 +644,23 @@
     var k = t.tiet_kiem || {};
     if (!k.du_du_lieu) {
       // Hai lý do khác hẳn nhau, và gộp làm một là nói dối theo hướng làm người ta tắt chế độ
-      // tiết kiệm đi: "chưa chạy lượt nào" với "bạn đang chỉnh tay nên VMOS không biết cấu
+      // tiết kiệm đi: "chưa chạy lượt nào" với "bạn đang chỉnh tay nên Javis không biết cấu
       // hình đó tốn bao nhiêu".
-      return '<div class="tk-a"><div class="h">' + ic("sparkles", { cls: "ic-sm" }) + "Đã tiết kiệm</div>"
-        + '<div class="big">-</div><div class="s">'
-        + (k.khong_do_duoc
-          ? "Bạn đang tự chỉnh tay từng đường nên VMOS không biết cấu hình này tốn bao nhiêu mỗi lượt. Chọn một mức có sẵn là đo được."
-          : "Chưa có lượt nào của VMOS trong kỳ này để tính.")
-        + "</div></div>";
+      if (k.khong_do_duoc) {
+        // The reason is state, like "chua_luot" below, so it stays open (review 0.214.0).
+        return '<div class="tk-a"><div class="h">' + ic("sparkles", { cls: "ic-sm" }) + window.t("usage.tk.tieu_de") + "</div>"
+          + '<div class="big">-</div><div class="s">' + window.t("usage.tk.chinh_tay") + "</div></div>";
+      }
+      return '<div class="tk-a"><div class="h">' + ic("sparkles", { cls: "ic-sm" }) + window.t("usage.tk.tieu_de") + "</div>"
+        + '<div class="big">-</div><div class="s">' + window.t("usage.tk.chua_luot") + "</div></div>";
     }
     var ti = k.tien || {};
-    return '<div class="tk-a"><div class="h">' + ic("sparkles", { cls: "ic-sm" }) + "Đã tiết kiệm</div>"
+    return '<div class="tk-a"><div class="h">' + ic("sparkles", { cls: "ic-sm" }) + window.t("usage.tk.tieu_de") + "</div>"
       + '<div class="big warn">' + fTok(k.token) + "</div>"
-      + '<div class="s">token không phải gửi, qua ' + (k.so_luot || 0) + " lượt của VMOS. "
-      + "Chế độ <b>" + esc(k.nhan_muc || "") + "</b> cắt " + (k.phan_tram || 0)
-      + "% chi phí cố định mỗi lượt.</div>"
-      + '<div class="s">Quy theo giá API khoảng <b>' + fCost(ti.usd) + "</b>.</div></div>";
+      + '<div class="s">' + window.t("usage.tk.qua_luot", { count: (k.so_luot || 0) }) + " "
+      + window.t("usage.tk.che_do", { ten: "<b>" + esc(k.nhan_muc || "") + "</b>", pc: (k.phan_tram || 0) })
+      + "</div>"
+      + '<div class="s">' + window.t("usage.tk.quy_gia", { tien: "<b>" + fCost(ti.usd) + "</b>" }) + "</div></div>";
   }
 
   function nganSachHtml() {
@@ -574,30 +675,144 @@
     function val(dangGo, daLuu) { return dangGo != null && dangGo !== "" ? dangGo : (daLuu || ""); }
     var tick = function (k, mac_dinh) { return (f[k] != null ? f[k] : mac_dinh) ? " checked" : ""; };
     return '<div class="tk-ns"><div class="row">'
-      + '<div><label>Giá gói mỗi tháng (USD)</label><input id="tk-ns-goi" type="number" min="0" step="1" value="'
-      + esc(val(f.goi, g.gia_thang_usd)) + '" placeholder="Ví dụ 200"></div>'
-      + '<div><label>Trần tiền API mỗi tháng (USD)</label><input id="tk-ns-tran" type="number" min="0" step="1" value="'
-      + esc(val(f.tran, ns.tran)) + '" placeholder="Ví dụ 30"></div>'
-      + '<div><label>Trần token cửa sổ 5 giờ</label><input id="tk-ns-5h" type="number" min="0" step="1000" value="'
-      + esc(val(f.h5, c.tran_khai)) + '" placeholder="Để trống thì VMOS tự đo"></div>'
+      + "<div><label>" + window.t("usage.ns.gia_goi") + '</label><input id="tk-ns-goi" type="number" min="0" step="1" value="'
+      + esc(val(f.goi, g.gia_thang_usd)) + '" placeholder="' + window.t("usage.ns.ph_gia_goi") + '"></div>'
+      + "<div><label>" + window.t("usage.ns.tran_api") + '</label><input id="tk-ns-tran" type="number" min="0" step="1" value="'
+      + esc(val(f.tran, ns.tran)) + '" placeholder="' + window.t("usage.ns.ph_tran_api") + '"></div>'
+      + "<div><label>" + window.t("usage.ns.tran_5h") + '</label><input id="tk-ns-5h" type="number" min="0" step="1000" value="'
+      + esc(val(f.h5, c.tran_khai)) + '" placeholder="' + window.t("usage.ns.ph_tran_5h") + '"></div>'
       + "</div>"
       + '<label class="chk"><input id="tk-ns-phanh" type="checkbox"' + tick("phanh", ns.tu_phanh) + ">"
-      + "Chạm trần thì tự đẩy việc nền sang đường không tốn tiền</label>"
+      + window.t("usage.ns.tu_phanh") + "</label>"
       + '<label class="chk"><input id="tk-ns-tuan" type="checkbox"' + tick("tuan", !!t.bao_cao_tuan) + ">"
-      + "Gửi báo cáo token về chat mỗi sáng thứ Hai</label>"
-      + '<div class="acts"><button class="save" data-act="ns-luu">Lưu</button>'
-      + '<button class="tk-mini" data-act="ns">Huỷ</button></div>'
-      + '<div class="hint">Bốn con số này VMOS không tự biết được: nhà cung cấp không cho lấy giá gói'
-      + " hay hạn mức gói qua API. Để trống thì trang chỉ nói được cái nó đo được."
-      + " Tự phanh chỉ đụng tới <b>việc chạy nền</b>, chat của bạn không bị hạ model.</div></div>";
+      + window.t("usage.ns.bao_cao_tuan") + "</label>"
+      // 0.202.0: keep a Claude Code chat's prompt cache warm across a short break (server/cache_keepwarm.py).
+      // The (i) sits beside the label, not inside it: a button inside a label is invalid markup.
+      + '<div class="kw-row"><label class="chk"><input id="tk-kw" type="checkbox"'
+      + ((state.kw || {}).enabled ? " checked" : "") + ">" + window.t("usage.kw.label") + "</label>" + infoBtn() + "</div>"
+      + infoBody(esc(window.t("usage.kw.hint")))
+      + '<div class="acts"><button class="save" data-act="ns-luu">' + window.t("common.save") + "</button>"
+      + '<button class="tk-mini" data-act="ns">' + window.t("common.cancel") + "</button>" + infoBtn() + "</div>"
+      + infoBody(window.t("usage.ns.hint", { nen: "<b>" + window.t("usage.ns.viec_nen") + "</b>" }))
+      + "</div>";
   }
 
-  function card(k, v, sub, accent) {
-    return '<div class="tk-card' + (accent ? " accent" : "") + '"><div class="k">' + esc(k) + '</div><div class="v">' + v + '</div><div class="s">' + (sub || "") + "</div></div>";
+  // ===== 24 giờ qua: cửa sổ 5 giờ theo thời gian, token từng giờ, giờ cao điểm 7 ngày =====
+  // Chủ repo 26/10 gửi ảnh một bảng theo dõi token tự dựng và bảo làm trang này "hữu dụng hơn".
+  // Ba thứ đáng lấy từ bảng đó, vì trang cũ KHÔNG trả lời được:
+  //   1. Cửa sổ 5 giờ đang lên hay xuống. Ô "Cửa sổ 5 giờ" chỉ là một điểm; gói thuê bao chặn
+  //      theo cửa sổ trượt, nên cần thấy cả đường và vạch mốc để biết sắp chạm trần chưa.
+  //   2. Sáng nay giờ nào đốt token. Biểu đồ theo NGÀY gộp cả ngày lại; chip "Hôm nay" chỉ ra
+  //      đúng một cột.
+  //   3. Giờ nào trong ngày AI dồn nhiều, giờ nào vắng: để dời việc nền sang giờ vắng.
+  // Những thứ KHÔNG lấy: "% hạn mức gói" chính thức (Javis không đọc token đăng nhập của gói,
+  // nên vạch mốc là trần người dùng tự khai hoặc mức cao nhất từng chạm, và nói rõ là cái nào),
+  // bảng "AI đang chạy" (gần như luôn trống, đã có dải việc nền), ô màu giờ có số trần không
+  // đơn vị (ở đây số nằm trong chú thích khi rê chuột, màu có thang chú giải).
+  function gioHtml() {
+    var g = state.gio;
+    if (!g || !g.gio_24 || !g.gio_24.length) return "";
+    var tong24 = g.gio_24.reduce(function (a, x) { return a + (x.total || 0); }, 0);
+    return '<div class="tk-sec">' + window.t("usage.gio.sec") + '</div><div class="tg-grid">'
+      + '<div class="tg-card">' + cuaSoHtml(g) + "</div>"
+      + '<div class="tg-card">' + gio24Html(g, tong24) + "</div>"
+      + '<div class="tg-card tg-full">' + nhietHtml(g.nhiet_7 || {}) + "</div></div>";
+  }
+
+  function nhanGio(h) { return h + "h"; }
+
+  function cuaSoHtml(g) {
+    var cs = g.cua_so || [];
+    var moc = (g.moc && g.moc.tokens) || 0;
+    var maxV = Math.max.apply(null, cs.map(function (x) { return x.tokens || 0; }).concat([moc, 1]));
+    var top = maxV * 1.1;
+    var W = 600, H = 160;
+    var pts = cs.map(function (x, i) {
+      return [(i / Math.max(1, cs.length - 1)) * W, H - (x.tokens || 0) / top * H];
+    });
+    var line = pts.map(function (p, i) { return (i ? "L" : "M") + p[0].toFixed(1) + " " + p[1].toFixed(1); }).join(" ");
+    var area = line + " L" + W + " " + H + " L0 " + H + " Z";
+    var cuoi = cs.length ? (cs[cs.length - 1].tokens || 0) : 0;
+    var tl = moc ? cuoi / moc : 0;
+    var muc = !moc ? "" : tl >= 0.9 ? "bad" : tl >= 0.7 ? "warn" : "ok";
+    var mocY = moc ? (H - moc / top * H) / H * 100 : 0;
+    var nhanMoc = g.moc && g.moc.loai === "tran" ? window.t("usage.gio.moc_tran") : window.t("usage.gio.moc_dinh");
+    var cot = cs.map(function (x) {
+      return '<div title="' + esc(nhanGio(x.gio) + ": " + fTok(x.tokens) + " " + window.t("usage.gio.trong_5h")) + '"></div>';
+    }).join("");
+    var lp = pts.length ? pts[pts.length - 1] : [W, H];
+    return '<div class="tg-h"><span>' + window.t("usage.gio.cs_tieu_de") + "</span>"
+      + '<b class="tg-now ' + muc + '">' + fTok(cuoi) + (moc ? " · " + Math.round(tl * 100) + "%" : "") + "</b></div>"
+      + '<div class="tg-plot">'
+      + '<div class="tg-y"><span style="top:0">' + fTok(top) + '</span><span style="top:50%">' + fTok(top / 2) + '</span><span style="top:100%">0</span></div>'
+      + '<div class="tg-box"><svg viewBox="0 0 ' + W + " " + H + '" preserveAspectRatio="none" aria-hidden="true">'
+      + '<path class="tg-area ' + muc + '" d="' + area + '"/><path class="tg-line ' + muc + '" d="' + line + '"/></svg>'
+      + '<span class="tg-dot ' + muc + '" style="left:' + (lp[0] / W * 100) + "%;top:" + (lp[1] / H * 100) + '%"></span>'
+      + (moc ? '<div class="tg-moc" style="top:' + mocY + '%"><span>' + esc(nhanMoc) + " " + fTok(moc) + "</span></div>" : "")
+      + '<div class="tg-hover">' + cot + "</div></div></div>"
+      + '<div class="tg-x">' + cs.map(function (x, i) {
+        return "<span>" + (i % 6 === 0 || i === cs.length - 1 ? nhanGio(x.gio) : "") + "</span>";
+      }).join("") + "</div>"
+      + '<div class="tg-s">' + (moc
+        ? (tl >= 0.9 ? window.t("usage.gio.cs_sat", { pc: Math.round(tl * 100) }) : window.t("usage.gio.cs_on", { pc: Math.round(tl * 100) }))
+        : window.t("usage.gio.cs_chua_moc")) + "</div>";
+  }
+
+  function gio24Html(g, tong24) {
+    var ds = g.gio_24 || [];
+    var maxV = Math.max.apply(null, ds.map(function (x) { return x.total || 0; }).concat([1]));
+    var cols = ds.map(function (x) {
+      function k(v, col) { return v > 0 ? '<div style="height:' + (v / maxV * 100) + "%;background:" + col + '"></div>' : ""; }
+      var tip = nhanGio(x.gio) + ": " + fTok(x.total) + " token · " + window.t("usage.gio.luot", { count: x.turns || 0 });
+      return '<div class="tg-col" title="' + esc(tip) + '">' + k(x.claude, PROV_COLOR.claude) + k(x.codex, PROV_COLOR.codex) + k(x.api, PROV_COLOR.api) + "</div>";
+    }).join("");
+    var dinh = ds.reduce(function (a, x) { return (x.total || 0) > (a.total || 0) ? x : a; }, {});
+    return '<div class="tg-h"><span>' + window.t("usage.gio.g24_tieu_de") + "</span><b>" + fTok(tong24) + "</b></div>"
+      + '<div class="tg-bars">' + cols + "</div>"
+      + '<div class="tg-x">' + ds.map(function (x, i) {
+        return "<span>" + (i % 6 === 0 || i === ds.length - 1 ? nhanGio(x.gio) : "") + "</span>";
+      }).join("") + "</div>"
+      + '<div class="tg-s">' + (dinh.total ? window.t("usage.gio.g24_dinh", { gio: nhanGio(dinh.gio), tok: fTok(dinh.total) }) : window.t("usage.gio.g24_trong")) + "</div>";
+  }
+
+  /** Khung giờ liền nhau (tính vòng qua nửa đêm) có tổng lớn nhất / nhỏ nhất, dài `n` giờ. */
+  function khungGio(arr, n, lonNhat) {
+    var best = null, bi = 0;
+    for (var i = 0; i < 24; i++) {
+      var s2 = 0;
+      for (var k = 0; k < n; k++) s2 += arr[(i + k) % 24] || 0;
+      if (best === null || (lonNhat ? s2 > best : s2 < best)) { best = s2; bi = i; }
+    }
+    return { tu: bi, den: (bi + n) % 24, tong: best };
+  }
+
+  function nhietHtml(nh) {
+    var arr = nh.tb_moi_gio || [];
+    var maxV = Math.max.apply(null, arr.concat([1]));
+    var o = arr.map(function (v, h) {
+      var lv = !v ? 0 : Math.min(4, 1 + Math.floor(v / maxV * 3.999));
+      var tip = nhanGio(h) + ": " + window.t("usage.gio.nhiet_tip", { tok: fTok(v) });
+      return '<div class="tg-o l' + lv + '" title="' + esc(tip) + '"><span>' + h + "</span></div>";
+    }).join("");
+    var cau;
+    if (!nh.so_ngay) cau = window.t("usage.gio.nhiet_chua");
+    else {
+      var cao = khungGio(arr, 3, true), vang = khungGio(arr, 4, false);
+      cau = window.t("usage.gio.nhiet_cau", { cao: nhanGio(cao.tu) + "-" + nhanGio(cao.den),
+        vang: nhanGio(vang.tu) + "-" + nhanGio(vang.den), so: nh.so_ngay });
+    }
+    return '<div class="tg-h"><span>' + window.t("usage.gio.nhiet_tieu_de") + "</span>"
+      + '<span class="tg-thang">' + window.t("usage.gio.it") + ' <i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i> ' + window.t("usage.gio.nhieu") + "</span></div>"
+      + '<div class="tg-heat">' + o + "</div>"
+      + '<div class="tg-s">' + esc(cau) + "</div>";
+  }
+
+  function card(k, v, sub, accent, extra) {
+    return '<div class="tk-card' + (accent ? " accent" : "") + '"><div class="k">' + esc(k) + (extra || "") + '</div><div class="v">' + v + '</div><div class="s">' + (sub || "") + "</div></div>";
   }
 
   function barList(items, labelMap, colorFn) {
-    if (!items || !items.length) return '<div style="color:var(--text3);font-size:13px">Chưa có dữ liệu.</div>';
+    if (!items || !items.length) return '<div style="color:var(--text3);font-size:13px">' + window.t("usage.chua_du_lieu") + "</div>";
     var max = Math.max.apply(null, items.map(function (x) { return x.tokens; })) || 1;
     return '<div class="tk-blist">' + items.map(function (x) {
       var lab = (labelMap && labelMap[x.key]) || model(x.key) || x.key;
@@ -612,22 +827,25 @@
   // Bảng "ngốn nhất" kèm NÚT XỬ LÝ. Bảng chỉ để ngắm thì người đọc biết cái gì đắt mà vẫn
   // phải tự đi tìm chỗ chỉnh - và đa số sẽ không đi.
   function table(items, header, actFn) {
-    if (!items || !items.length) return '<div style="color:var(--text3);font-size:13px">Chưa có dữ liệu.</div>';
+    if (!items || !items.length) return '<div style="color:var(--text3);font-size:13px">' + window.t("usage.chua_du_lieu") + "</div>";
     var rows = items.slice(0, 8).map(function (x) {
       return "<tr><td>" + esc(model(x.key) || x.key) + '</td><td class="num">' + fTok(x.tokens)
         + '</td><td class="num">' + (x.cost > 0 ? fCost(x.cost) : "-") + "</td>"
         + (actFn ? '<td class="act">' + actFn(x) + "</td>" : "") + "</tr>";
     }).join("");
-    return '<table class="tk-tbl"><thead><tr><th>' + esc(header) + '</th><th style="text-align:right">Token</th><th style="text-align:right">Quy đổi</th>'
+    return '<table class="tk-tbl"><thead><tr><th>' + esc(header) + '</th><th style="text-align:right">Token</th>'
+      + '<th style="text-align:right">' + window.t("usage.th.quy_doi") + "</th>"
       + (actFn ? "<th></th>" : "") + "</tr></thead><tbody>" + rows + "</tbody></table>";
   }
 
   function tableProj(items) {
-    if (!items || !items.length) return '<div style="color:var(--text3);font-size:13px">Chưa có dữ liệu.</div>';
+    if (!items || !items.length) return '<div style="color:var(--text3);font-size:13px">' + window.t("usage.chua_du_lieu") + "</div>";
     var rows = items.slice(0, 8).map(function (x) {
       return "<tr><td>" + esc(x.key) + '</td><td class="num">' + fTok(x.tokens) + '</td><td class="num">' + (x.sessions || 0) + "</td></tr>";
     }).join("");
-    return '<table class="tk-tbl"><thead><tr><th>Brain / dự án</th><th style="text-align:right">Token</th><th style="text-align:right">Phiên</th></tr></thead><tbody>' + rows + "</tbody></table>";
+    return '<table class="tk-tbl"><thead><tr><th>' + window.t("usage.th.brain") + "</th>"
+      + '<th style="text-align:right">Token</th>'
+      + '<th style="text-align:right">' + window.t("usage.th.phien") + "</th></tr></thead><tbody>" + rows + "</tbody></table>";
   }
 
   // Loop đang bật, kèm nút tắt ngay tại chỗ. Đây là hành động DUY NHẤT trên trang này vừa
@@ -646,15 +864,16 @@
     rows.sort(function (a, b) { return (b.enabled ? 1 : 0) - (a.enabled ? 1 : 0); });
     var tr = rows.slice(0, 8).map(function (r) {
       return "<tr><td>" + esc(r.name) + '<div style="font-size:11px;color:var(--text3)">'
-        + esc(r.brainName || "") + (r.interval ? " · mỗi " + r.interval + " phút" : "")
+        + esc(r.brainName || "") + (r.interval ? " · " + window.t("usage.loop.moi_phut", { count: r.interval }) : "")
         + (r.mode ? " · " + esc(r.mode) : "") + "</div></td>"
-        + '<td class="num">' + (r.enabled ? "đang chạy" : "đã tắt") + "</td>"
+        + '<td class="num">' + (r.enabled ? window.t("usage.loop.on") : window.t("usage.loop.off")) + "</td>"
         + '<td class="act"><button class="tk-go' + (r.enabled ? " on" : "") + '" data-loop="'
         + esc(r.slug) + '" data-brain="' + esc(r.brain) + '">'
-        + (r.enabled ? "Tắt" : "Bật") + "</button></td></tr>";
+        + (r.enabled ? window.t("usage.loop.btn_tat") : window.t("usage.loop.btn_bat")) + "</button></td></tr>";
     }).join("");
-    return '<div class="tk-sec">Việc nền đang chạy</div>'
-      + '<table class="tk-tbl"><thead><tr><th>Loop</th><th style="text-align:right">Trạng thái</th><th></th></tr></thead><tbody>'
+    return '<div class="tk-sec">' + window.t("usage.sec.viec_nen") + "</div>"
+      + '<table class="tk-tbl"><thead><tr><th>Loop</th>'
+      + '<th style="text-align:right">' + window.t("usage.th.trang_thai") + "</th><th></th></tr></thead><tbody>"
       + tr + "</tbody></table>";
   }
 
@@ -664,36 +883,62 @@
     var t = state.tq; if (!t || !(t.nhip_engine || []).length) return "";
     var rows = t.nhip_engine.slice(0, 6).map(function (x) {
       return "<tr><td>" + esc(PROV_LABEL[x.provider] || x.provider) + "</td>"
-        + "<td>" + esc(ACT_LABEL[x.activity] || x.activity) + "</td>"
+        + "<td>" + esc(ACT_LABEL()[x.activity] || x.activity) + "</td>"
         + '<td class="num">' + fTok(x.moi_luot) + "</td>"
         + '<td class="num">' + (x.turns || 0) + "</td>"
         + '<td class="num">' + (x.cost_moi_luot > 0 ? "$" + (+x.cost_moi_luot).toFixed(3) : "-") + "</td></tr>";
     }).join("");
-    return '<div class="tk-sec">Cùng một loại việc thì bộ não nào đắt hơn</div>'
-      + '<table class="tk-tbl"><thead><tr><th>Bộ não</th><th>Việc</th>'
-      + '<th style="text-align:right">Token/lượt</th><th style="text-align:right">Lượt</th>'
-      + '<th style="text-align:right">Quy đổi/lượt</th></tr></thead><tbody>' + rows + "</tbody></table>";
+    return '<div class="tk-sec">' + window.t("usage.sec.engine") + "</div>"
+      + '<table class="tk-tbl"><thead><tr><th>' + window.t("usage.th.bo_nao") + "</th>"
+      + "<th>" + window.t("usage.th.viec") + "</th>"
+      + '<th style="text-align:right">' + window.t("usage.th.token_luot") + "</th>"
+      + '<th style="text-align:right">' + window.t("usage.th.luot") + "</th>"
+      + '<th style="text-align:right">' + window.t("usage.th.quy_doi_luot") + "</th></tr></thead><tbody>"
+      + rows + "</tbody></table>";
+  }
+
+  // Claude input tokens spent for nothing, by cause (server/usage_waste.py): cache rebuilt after a long break, cache
+  // rebuilt after a model switch, and the share sitting in long contexts. Hidden when there are no Claude requests.
+  function wasteHtml(w) {
+    if (!w || !w.requests) return "";
+    var rows = [[window.t("usage.waste.cold"), w.cold], [window.t("usage.waste.model_switch"), w.model_switch],
+      [window.t("usage.waste.long"), w.long]].map(function (r) {
+      var b = r[1] || {};
+      return "<tr><td>" + esc(r[0]) + "</td>"
+        + '<td class="num">' + (b.count || 0).toLocaleString(LOC()) + "</td>"
+        + '<td class="num">' + fTok(b.tokens || 0) + "</td>"
+        + '<td class="num">' + (+(b.pct || 0)).toFixed(1) + "%</td></tr>";
+    }).join("");
+    return '<div class="tk-sec">' + window.t("usage.sec.waste") + infoBtn() + "</div>"
+      + infoBody(esc(window.t("usage.waste.hint")))
+      + '<table class="tk-tbl"><thead><tr><th>' + window.t("usage.th.nguyen_nhan") + "</th>"
+      + '<th style="text-align:right">' + window.t("usage.th.lan") + "</th>"
+      + '<th style="text-align:right">Token</th>'
+      + '<th style="text-align:right">' + window.t("usage.th.ty_le_vao") + "</th></tr></thead><tbody>"
+      + rows + "</tbody></table>";
   }
 
   function paint(s, insights) {
     var el = state.el; if (!el) return;
     var k = s.kpi || {};
     var t = state.tq || {};
-    var chips = PERIODS.map(function (p) {
-      return '<button class="tk-chip' + (p[0] === state.period ? " on" : "") + '" data-period="' + p[0] + '">' + esc(p[1]) + "</button>";
-    }).join("");
-    var seg = PROVS.map(function (p) {
+    var chips = '<select class="tk-sel" data-period-sel aria-label="' + esc(window.t("usage.ky.chon")) + '">' + PERIODS().map(function (p) {
+      return '<option value="' + p[0] + '"' + (p[0] === state.period ? " selected" : "") + ">" + esc(p[1]) + "</option>";
+    }).join("") + "</select>";
+    var seg = PROVS().map(function (p) {
       return '<button class="' + (p[0] === state.provider ? "on" : "") + '" data-prov="' + p[0] + '">' + esc(p[1]) + "</button>";
     }).join("");
-    var bar1 = '<div class="tk-bar1"><div class="tk-chips">' + chips + '</div>'
+    var bar1 = '<div class="tk-bar1">' + chips
       + '<div class="tk-seg">' + seg + '</div>'
-      + '<button class="tk-refresh" data-act="refresh">' + (state.busy ? "Đang quét..." : "↻ Làm mới") + "</button></div>";
+      + '<button class="tk-refresh" data-act="refresh">'
+      + (state.busy ? window.t("usage.dang_quet") : window.t("noti.refresh")) + "</button></div>";
 
     var deltaHtml = "";
     if (k.delta_pct != null) {
       var up = k.delta_pct >= 0;
-      deltaHtml = '<span class="' + (up ? "tk-up" : "tk-down") + '">' + (up ? "▲" : "▼") + " " + Math.abs(k.delta_pct) + "%</span> vs kỳ trước";
-    } else { deltaHtml = "kỳ trước chưa có số"; }
+      deltaHtml = '<span class="' + (up ? "tk-up" : "tk-down") + '">' + (up ? "▲" : "▼") + " " + Math.abs(k.delta_pct)
+        + "%</span> " + window.t("usage.vs_ky_truoc");
+    } else { deltaHtml = window.t("usage.ky_truoc_trong"); }
 
     var act = '<div class="tk-act">' + oTien() + oTran() + oTietKiem() + "</div>"
       + (state.nsToast || "") + nganSachHtml();
@@ -701,11 +946,13 @@
     var cache = t.cache || {};
     var db = t.du_bao || {};
     var cards = '<div class="tk-cards">'
-      + card("Tổng token", fTok(k.tokens), deltaHtml, true)
-      + card("Số lượt", (k.turns || 0).toLocaleString(LOC()), fTok(k.avg_per_turn) + " token mỗi lượt")
-      + card("Cache đỡ cho", fCost(cache.usd), "nhờ dùng lại ngữ cảnh (" + pct(cache.ty_le) + ")")
-      + card("Phiên", (k.sessions || 0), "tb " + fTok(k.avg_per_session) + "/phiên")
-      + (db.co ? card("Hết kỳ ước chừng", fTok(db.tokens), "còn " + (db.con_ngay || 0) + " ngày nữa") : "")
+      + card(window.t("usage.card.tong_token"), fTok(k.tokens), deltaHtml, true, infoBtn())
+      + card(window.t("usage.card.so_luot"), (k.turns || 0).toLocaleString(LOC()),
+        window.t("usage.token_moi_luot", { n: fTok(k.avg_per_turn) }))
+      + card(window.t("usage.card.cache"), fCost(cache.usd), window.t("usage.card.cache_sub", { pc: pct(cache.ty_le) }))
+      + card(window.t("usage.card.phien"), (k.sessions || 0), window.t("usage.card.phien_sub", { n: fTok(k.avg_per_session) }))
+      + (db.co ? card(window.t("usage.card.du_bao"), fTok(db.tokens),
+        window.t("usage.card.con_ngay", { count: (db.con_ngay || 0) })) : "")
       + "</div>";
 
     // Biểu đồ theo ngày + hàng MỐC ngay dưới trục. Không có mốc thì tháng sau nhìn lại chỉ
@@ -718,11 +965,27 @@
     var maxD = Math.max.apply(null, ts.map(function (d) { return d.total; })) || 1;
     var cols = ts.map(function (d) {
       function seg2(v, col) { return v > 0 ? '<div class="tk-seg2" style="height:' + (v / maxD * 100) + "%;background:" + col + '"></div>' : ""; }
-      var tip = d.day + ": " + fTok(d.total) + " token, " + (d.turns || 0) + " lượt";
+      var tip = window.t("usage.chart.tip", { ngay: d.day, tok: fTok(d.total), count: (d.turns || 0) });
       return '<div class="tk-col" title="' + esc(tip) + '">'
         + seg2(d.claude, PROV_COLOR.claude) + seg2(d.codex, PROV_COLOR.codex) + seg2(d.api, PROV_COLOR.api) + "</div>";
     }).join("");
-    var xs = ts.map(function (d) { return '<div class="tk-x">' + esc(d.day.slice(8)) + "</div>"; }).join("");
+    // Kỳ dài thì cách quãng nhãn, không thì 30 con số dính vào nhau.
+    var buocX = ts.length > 120 ? 30 : ts.length > 62 ? 14 : ts.length > 31 ? 7 : ts.length > 16 ? 3 : 1;
+    var dai = ts.length > 45 ? ' tk-dai" style="gap:' + (ts.length > 120 ? 0 : 1) + 'px' : "";
+    // Kỳ dài hơn hai tháng: số ngày (1, 31, 2, 1...) không nói gì, nên ghi tên tháng ở ngày đầu mỗi tháng (năm thì cách
+    // một tháng, kẻo mười hai nhãn dính nhau trên điện thoại).
+    var buocThang = ts.length > 200 ? 2 : 1;
+    function nhanThang(day, dau) {
+      var th = +day.slice(5, 7);
+      if (!dau && (day.slice(8) !== "01" || (th - 1) % buocThang)) return "";
+      try { return new Date(+day.slice(0, 4), th - 1, 1).toLocaleDateString(LOC(), { month: "short" }); } catch (e) { return String(th); }
+    }
+    var xs = ts.map(function (d, i) {
+      // Cột đầu luôn có nhãn tháng, để kỳ bắt đầu giữa tháng vẫn biết khúc đầu là tháng nào.
+      var nhan = ts.length > 62 ? nhanThang(d.day, i === 0 && +d.day.slice(8) < 20)
+        : (i % buocX === 0 || i === ts.length - 1 ? String(+d.day.slice(8)) : "");
+      return '<div class="tk-x">' + esc(nhan) + "</div>";
+    }).join("");
     var ms = ts.map(function (d) {
       var mm = mocTheoNgay[d.day];
       if (!mm || !mm.length) return '<div class="tk-m"></div>';
@@ -734,35 +997,44 @@
       + '<span><span class="tk-dot" style="background:' + PROV_COLOR.claude + '"></span>Claude</span>'
       + '<span><span class="tk-dot" style="background:' + PROV_COLOR.codex + '"></span>ChatGPT</span>'
       + '<span><span class="tk-dot" style="background:' + PROV_COLOR.api + '"></span>API</span>'
-      + "<span>" + ic("zap", { cls: "ic-sm ic-accent" }) + " đổi chế độ · "
-      + ic("brain", { cls: "ic-sm ic-accent" }) + " đổi bộ não</span></div>";
-    var chart = ts.length ? ('<div class="tk-sec">Token theo ngày</div><div class="tk-chart">' + cols + '</div><div class="tk-xrow">' + xs + '</div><div class="tk-mrow">' + ms + "</div>" + legend) : "";
+      + "<span>" + ic("zap", { cls: "ic-sm ic-accent" }) + " " + window.t("usage.legend.doi_muc") + " · "
+      + ic("brain", { cls: "ic-sm ic-accent" }) + " " + window.t("usage.legend.doi_nao") + "</span></div>";
+    var chart = ts.length ? ('<div class="tk-sec">' + window.t("usage.sec.theo_ngay") + '</div><div class="tk-chart' + dai + '">' + cols
+      + '</div><div class="tk-xrow' + dai + '">' + xs + '</div><div class="tk-mrow' + dai + '">' + ms + "</div>" + legend) : "";
 
     var grid = '<div class="tk-grid">'
-      + "<div><div class=\"tk-sec\">Nguồn tiêu (bạn vs VMOS)</div>" + barList(s.by_source, SRC_LABEL, function () { return "var(--accent)"; })
-      + "<div class=\"tk-sec\">Hoạt động</div>" + barList(s.by_activity, ACT_LABEL, function () { return "var(--link-ink)"; }) + "</div>"
+      + '<div><div class="tk-sec">' + window.t("usage.sec.nguon_tieu") + "</div>"
+      + barList(s.by_source, SRC_LABEL(), function () { return "var(--accent)"; })
+      + '<div class="tk-sec">' + window.t("usage.sec.hoat_dong") + "</div>"
+      + barList(s.by_activity, ACT_LABEL(), function () { return "var(--link-ink)"; }) + "</div>"
       + "<div><div class=\"tk-sec\">Provider</div>" + barList(s.by_provider, PROV_LABEL, function (kk) { return PROV_COLOR[kk] || "var(--accent)"; }) + "</div>"
       + "</div>";
 
     var tables = '<div class="tk-grid" style="margin-top:6px">'
-      + '<div><div class="tk-sec">Model ngốn nhất</div>' + table(s.by_model, "Model", function () {
-        return '<button class="tk-go" data-goto="models">Đổi model</button>';
+      + '<div><div class="tk-sec">' + window.t("usage.sec.model_ngon") + "</div>" + table(s.by_model, "Model", function () {
+        return '<button class="tk-go" data-goto="models">' + window.t("usage.btn_doi_model") + "</button>";
       }) + "</div>"
-      + '<div><div class="tk-sec">Brain ngốn nhất</div>' + tableProj(s.by_project) + "</div>"
+      + '<div><div class="tk-sec">' + window.t("usage.sec.brain_ngon") + "</div>" + tableProj(s.by_project) + "</div>"
       + "</div>";
 
     var insHtml = "";
     if (insights && insights.length) {
-      insHtml = '<div class="tk-sec">Đề xuất</div><div class="tk-ins">' + insights.map(function (i) {
+      insHtml = '<div class="tk-sec">' + window.t("usage.sec.de_xuat") + '</div><div class="tk-ins">' + insights.map(function (i) {
         var ico = i.level === "warn" ? ic("triangle-alert", { cls: "ic-warn" }) : ic("lightbulb", { cls: "ic-accent" });
         return '<div class="item ' + (i.level === "warn" ? "warn" : "info") + '"><div class="ico">' + ico + '</div>'
           + '<div><div class="t">' + esc(i.title) + '</div><div class="d">' + esc(i.detail) + "</div></div></div>";
       }).join("") + "</div>";
     }
 
-    var note = '<div class="tk-note">Số "Tổng token" gồm cả token đọc-cache, nên rất lớn - phần lớn là đọc lại ngữ cảnh đã có, rẻ hơn token mới nhiều lần, xem ô "Cache đỡ cho". Tiền chia làm hai loại và trang này không trộn chúng: <b>tiền mặt</b> chỉ phát sinh ở nhánh dùng API key, còn với gói thuê bao thì mọi con số tiền chỉ là <b>quy đổi</b> theo bảng giá tham khảo để biết gói có đáng không. Nguồn Claude và Codex dựng từ log thật (có lịch sử); nhánh API chỉ có số từ khi bật ghi log.</div>';
+    // What the totals include and the two kinds of money: opens from the (i) on the total-token card.
+    var note = infoBody(window.t("usage.note", {
+      tong: window.t("usage.card.tong_token"),
+      cache: window.t("usage.card.cache"),
+      tien_mat: "<b>" + window.t("usage.note_tien_mat") + "</b>",
+      quy_doi: "<b>" + window.t("usage.note_quy_doi") + "</b>",
+    }));
 
-    el.innerHTML = '<div class="tk-wrap">' + mucHtml(state.muc) + bar1 + heroHtml() + act + cards + chart + grid + tables + loopHtml() + engineHtml() + insHtml + note + "</div>";
+    el.innerHTML = '<div class="tk-wrap">' + mucHtml(state.muc) + bar1 + heroHtml() + act + gioHtml() + cards + note + chart + wasteHtml(s.waste) + grid + tables + loopHtml() + engineHtml() + insHtml + "</div>";
     // Thông báo đã hiện xong thì thôi. Không xoá ở đây thì câu "Đã chuyển sang mức Tối ưu"
     // bám vào trang qua mọi lần đổi chip kỳ, mọi lần Làm mới, cho tới khi người dùng F5 -
     // và một thông báo nói về việc xảy ra mười phút trước thì chỉ gây hiểu nhầm.
@@ -774,9 +1046,8 @@
 
   function bind() {
     var el = state.el; if (!el) return;
-    el.querySelectorAll("[data-period]").forEach(function (b) {
-      b.onclick = function () { state.period = b.getAttribute("data-period"); load(false); };
-    });
+    var sel = el.querySelector("[data-period-sel]");
+    if (sel) sel.onchange = function () { state.period = sel.value; load(false); };
     el.querySelectorAll("[data-prov]").forEach(function (b) {
       b.onclick = function () { state.provider = b.getAttribute("data-prov"); load(false); };
     });
@@ -793,6 +1064,13 @@
         load(false);
       };
     });
+    var kw = el.querySelector("#tk-kw");
+    if (kw) kw.onchange = function () {
+      fetch("/cache-keepwarm", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: kw.checked }) }).then(jsonOk).then(function (r) {
+        state.kw = Object.assign({}, state.kw || {}, { enabled: !!(r && r.enabled) });
+      }).catch(function () { kw.checked = !kw.checked; });
+    };
     var luu = el.querySelector('[data-act="ns-luu"]');
     if (luu) luu.onclick = function () {
       luu.disabled = true;
@@ -813,8 +1091,8 @@
           // tưởng đã đặt xong trần tiền, và cái trần đó không tồn tại. Phiên hết hạn trả 401
           // kèm thân JSON nên `r.json()` vẫn resolve - phải soi `r.ok` chứ không soi mỗi body.
           if (!res.ok || res.j.ok === false) {
-            state.nsToast = '<div class="tk-muc-toast err">Chưa lưu được: '
-              + esc(res.j.error || "máy chủ từ chối. Thử tải lại trang rồi đăng nhập lại.")
+            state.nsToast = '<div class="tk-muc-toast err">' + window.t("usage.ns.err") + " "
+              + esc(res.j.error || window.t("usage.ns.err_tu_choi"))
               + "</div>";
             luu.disabled = false;
             load(false);
@@ -829,7 +1107,7 @@
           load(false);
         })
         .catch(function (e) {
-          state.nsToast = '<div class="tk-muc-toast err">Chưa lưu được: '
+          state.nsToast = '<div class="tk-muc-toast err">' + window.t("usage.ns.err") + " "
             + esc(e && e.message ? e.message : e) + "</div>";
           luu.disabled = false;
           load(false);
@@ -850,12 +1128,21 @@
     });
     var rb = el.querySelector('[data-act="refresh"]');
     if (rb) rb.onclick = function () {
-      if (state.busy) return; state.busy = true; rb.textContent = "Đang quét...";
+      if (state.busy) return; state.busy = true; rb.textContent = window.t("usage.dang_quet");
       fetch("/usage/refresh", { method: "POST" }).then(function (r) { return r.json(); })
         .then(function () { state.busy = false; load(false); })
         .catch(function () { state.busy = false; load(false); });
     };
   }
+
+  // Đổi ngôn ngữ giao diện: cả trang này vẽ nhãn bằng window.t() lúc paint(), nên phải
+  // vẽ lại thì chữ mới đổi theo. Chỉ vẽ lại khi trang đang thật sự nằm trên màn hình
+  // (state.el còn gắn vào DOM), kẻo bắn thêm mấy lượt fetch cho một trang đã đóng.
+  window.addEventListener("javis:i18n", function () {
+    var el = state.el;
+    if (!el || !el.isConnected) return;
+    load(false);
+  });
 
   window.JavisUsage = { render: render };
 })();

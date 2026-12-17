@@ -128,7 +128,7 @@ check("lượt đầu KHÔNG tự cấp id mạch (Grok sinh UUIDv7, Javis chỉ
 # lượt là in thêm chữ vào stdout (hỏng dòng NDJSON đang đọc) hoặc ghi vào chỗ chỉ đọc.
 check("có --no-auto-update (bộ tự cập nhật xen vào giữa lượt là hỏng dòng NDJSON)",
       "--no-auto-update" in _argv)
-_env = grok_cli._moi_truong()
+_env = grok_cli._grok_env()
 check("và ĐỒNG THỜI đặt biến GROK_DISABLE_AUTOUPDATER - hai lớp phủ cho nhau",
       _env.get("GROK_DISABLE_AUTOUPDATER") == "1")
 check("CANARY: môi trường vẫn KẾ THỪA của server (mất PATH là không tìm nổi binary nào)",
@@ -136,7 +136,7 @@ check("CANARY: môi trường vẫn KẾ THỪA của server (mất PATH là kh�
 _cu_env = os.environ.get("GROK_DISABLE_AUTOUPDATER")
 os.environ["GROK_DISABLE_AUTOUPDATER"] = "0"
 check("người dùng tự đặt khác thì TÔN TRỌNG, không đè (setdefault chứ không phải gán)",
-      grok_cli._moi_truong().get("GROK_DISABLE_AUTOUPDATER") == "0")
+      grok_cli._grok_env().get("GROK_DISABLE_AUTOUPDATER") == "0")
 if _cu_env is None:
     os.environ.pop("GROK_DISABLE_AUTOUPDATER", None)
 else:
@@ -403,7 +403,8 @@ check("đèn 'mất đăng nhập' nhận ra engine mới", "grok-cli" in _ch._P
 import usage_index as _ui         # noqa: E402
 check("báo cáo token có cột riêng", "grok-cli" in _ui._EVENT_GROK_CLI)
 
-_CONSOLE = Path(ROOT, "dashboard", "console.js").read_text(encoding="utf-8")
+# 2026-12-14: the Models page moved from console.js to console-models.js and the Apps page to console-apps.js (lazy groups "models" and "apps").
+_CONSOLE = Path(ROOT, "dashboard", "console-models.js").read_text(encoding="utf-8")
 check("trang Models có thẻ riêng", 'p.id === "grok-cli"' in _CONSOLE)
 check("CANARY: thẻ CÓ nút Đăng nhập - đây là engine CLI duy nhất đăng nhập được trên VPS",
       "data-groklogin" in _CONSOLE and "/grok/login-start" in _CONSOLE)
@@ -522,7 +523,7 @@ check("nhật ký có TRẦN, không phình vô hạn trong RAM",
       len(grok_cli.nhat_ky_dang_nhap()) == grok_cli.NHAT_KY_TOI_DA,
       len(grok_cli.nhat_ky_dang_nhap()))
 
-_CONSOLE_LOG = Path(ROOT, "dashboard", "console.js").read_text(encoding="utf-8")
+_CONSOLE_LOG = Path(ROOT, "dashboard", "console-models.js").read_text(encoding="utf-8")
 check("CANARY: màn hình có hiện lại lời CLI khi chờ - bản cũ chỉ có một dòng 'đang chờ' quay "
       "mãi, nên không ai biết `grok login` kẹt ở đâu",
       "nhat_ky" in _CONSOLE_LOG and "grokLog" in _CONSOLE_LOG)
@@ -847,6 +848,16 @@ check("CANARY: nhặt được sessionId từ `end` để lượt sau `--resume`
 # Và KHÔNG được thử lại lần hai: lượt này ra chữ rồi, chạy thêm là tốn một lượt model.
 check("CANARY: lượt ra chữ thì KHÔNG chạy lại lần hai", len(_fin_v) == 1, _evs_v)
 
+# 0.438.6: chủ repo 02/11/2026 "còn Grok Build với Antigravity thì sao". Chữ xem trước ra từng mẩu ngay khi
+# CLI in, đúng thứ tự, TRƯỚC `final`; bảng `available_commands` không lọt vào; `final` vẫn là nguyên câu.
+_dt_v = [e["content"] for e in _evs_v if e["type"] == "delta"]
+check("chữ xem trước ra từng mẩu đúng như luồng thật",
+      _dt_v == ["Chào", " anh,", " khỏe không", " nay", "?"], _dt_v)
+check("mẩu chữ ra TRƯỚC câu trả lời cuối",
+      _fin_v and max(i for i, e in enumerate(_evs_v) if e["type"] == "delta")
+      < _evs_v.index(_fin_v[0]), _evs_v)
+check("ghép các mẩu lại đúng bằng câu trả lời cuối", "".join(_dt_v) == _fin_v[0]["content"])
+
 grok_cli._HELP_CACHE.update(path=None, text="", ts=0.0)
 grok_cli.find_grok_cli = _that_find
 
@@ -854,7 +865,7 @@ grok_cli.find_grok_cli = _that_find
 _CLAUDEMD = Path(ROOT, "CLAUDE.md").read_text(encoding="utf-8")
 check("CANARY: CLAUDE.md đã kể tên bộ não mới "
       "(câu này vào system prompt MỖI LƯỢT CHAT, sai là Javis nói sai với mọi người dùng)",
-      "Grok Build" in _CLAUDEMD and ("Ten brains" in _CLAUDEMD or "Eleven brains" in _CLAUDEMD))
+      "Grok Build" in _CLAUDEMD and "Eleven brains" in _CLAUDEMD)
 check("và đã đếm lại số engine CLI", "three CLI engines" in _CLAUDEMD)
 check("CANARY: Gemini CLI đã gỡ khỏi system prompt (đường đó đã chết)",
       "Gemini CLI was removed" in _CLAUDEMD)
@@ -878,6 +889,25 @@ check("NotebookEdit (tool của Claude Code) đã gỡ khỏi luật chặn củ
 check("mức suggest vẫn chặn đủ ghi file và chạy lệnh",
       {"Write", "Edit", "Bash"} <= {r.split("(")[0] for r in grok_cli._LUAT_CHAN["suggest"]})
 check("mức full vẫn không chặn gì", grok_cli._LUAT_CHAN["full"] == ())
+
+# Owner 2026-11-07: no turn cap by default. Only a CLI build without `--permission-mode` (which could stop to ask and
+# hang silently) keeps the 900 s net; JAVIS_GROK_TIMEOUT still sets a cap.
+_co_that, _env_that = grok_cli.co_co, os.environ.pop("JAVIS_GROK_TIMEOUT", None)
+try:
+    _gc = grok_cli.GrokCLI(cwd="/tmp")
+    grok_cli.co_co = lambda *names: "--permission-mode" in names
+    check("no cap by default when the CLI auto-approves (--permission-mode)", _gc.turn_cap() == 0)
+    grok_cli.co_co = lambda *names: False
+    check("a CLI without --permission-mode keeps the 900 s net",
+          _gc.turn_cap() == grok_cli.NO_PERMISSION_FLAG_CAP == 900.0)
+    for _raw, _want in (("1800", 1800.0), ("0", 0.0), ("abc", 0.0), ("-3", 0.0)):
+        os.environ["JAVIS_GROK_TIMEOUT"] = _raw
+        check(f"JAVIS_GROK_TIMEOUT={_raw!r} -> {_want}", grok_cli.turn_cap_seconds() == _want)
+finally:
+    grok_cli.co_co = _co_that
+    os.environ.pop("JAVIS_GROK_TIMEOUT", None)
+    if _env_that is not None:
+        os.environ["JAVIS_GROK_TIMEOUT"] = _env_that
 
 
 print()

@@ -91,6 +91,15 @@ with tempfile.TemporaryDirectory() as td:
         check("SOI KHÔNG đặt gì vào kho", not any(packs.PACKS_DIR.iterdir()))
         check("và catalog chưa đổi", len(mcp_catalog.load()) == so_goc)
 
+        # Windows 260-character path limit: the staging wrapper is a 16-character sha prefix, not
+        # the full 64, and a short or partial staging_id is refused rather than matched by prefix.
+        boc = pack_install.staging_dir(pack_install.STAGING, r["sha256"])
+        check("staging dùng tên thư mục ngắn 16 ký tự",
+              boc.is_dir() and boc.name == r["sha256"][:16]
+              and not (pack_install.STAGING / r["sha256"]).exists())
+        ngan = pack_install.cai(r["sha256"][:16], r["sha256"][:16])
+        check("staging_id không phải sha đầy đủ thì bị từ chối", not ngan["ok"])
+
         xau = pack_install.cai(r["staging_id"], "0" * 64)
         check("cài với dấu vân tay SAI thì bị từ chối", not xau["ok"] and "đã đổi" in xau["error"])
         check("và vẫn chưa đặt gì vào kho", not any(packs.PACKS_DIR.iterdir()))
@@ -104,7 +113,7 @@ with tempfile.TemporaryDirectory() as td:
         check("sổ ghi dấu vân tay đã cài", hang["sha256"] == r["sha256"])
         check("gói không có mã thì chữ ký mã rỗng", hang["code_digest"] == "")
         check("staging được dọn sau khi cài",
-              not (pack_install.STAGING / r["sha256"]).exists())
+              not pack_install.staging_dir(pack_install.STAGING, r["sha256"]).exists())
 
         # Tắt rồi bật.
         pack_install.dat_bat_tat("acme.thu", False)
@@ -219,9 +228,9 @@ with tempfile.TemporaryDirectory() as td:
         # ─────────────── 5. Dọn staging ───────────────
         r = pack_install.soi(zip_goi(), "bo-do.zip")
         check("soi mà không cài thì còn lại trong staging",
-              (pack_install.STAGING / r["sha256"]).is_dir())
+              pack_install.staging_dir(pack_install.STAGING, r["sha256"]).is_dir())
         check("dọn staging quá hạn", pack_install.don_staging(ttl=0) >= 1)
-        check("và thư mục đó biến mất", not (pack_install.STAGING / r["sha256"]).exists())
+        check("và thư mục đó biến mất", not pack_install.staging_dir(pack_install.STAGING, r["sha256"]).exists())
     finally:
         packs.PACKS_DIR, packs.LEDGER, pack_install.STAGING = goc[0], goc[1], goc[2]
         pack_install.LEDGER = goc[1]
@@ -275,8 +284,19 @@ check("đọc tệp tải lên theo khối, không nạp cả tệp vào RAM r�
 check("KHÔNG phục vụ SVG", ".svg" not in src_r)
 
 src_js = (DASHBOARD / "packs.js").read_text(encoding="utf-8")
+# Từ 0.55.54 chữ tiếng Việt của dashboard nằm trong từ điển i18n, giao diện chỉ gọi khoá. Nên
+# mỗi khẳng định về "màn hình phải nói câu X" kiểm ĐỦ HAI VẾ: packs.js gọi đúng khoá, VÀ khoá
+# đó trong vi.json mang đúng câu. Thiếu vế đầu thì gỡ hẳn dòng chữ khỏi giao diện vẫn xanh;
+# thiếu vế sau thì đổi nội dung khoá thành câu ngược nghĩa vẫn xanh.
+_VI = json.loads((DASHBOARD / "i18n" / "vi.json").read_text(encoding="utf-8"))
 check("màn hình xác nhận vẽ từ /packs/inspect", "/packs/inspect" in src_js)
-check("gói có mã thì bắt gõ lại mã gói", "pkGo" in src_js and "Gõ lại mã gói" in src_js)
+# Từ 0.64.70 gói có mã KHÔNG còn bắt gõ lại mã gói (chủ app bỏ bước này). Cảnh báo đỏ vẫn
+# hiện, và nút bấm cài không được tự chặn vì một ô nhập đã không còn tồn tại trên màn hình.
+check("gói có mã không còn ô gõ lại mã gói",
+      'id="pkGo"' not in src_js and "store.inspect.type_wrong" not in src_js)
+_ic = src_js.index('getElementById("pkCai").onclick')
+check("nút Cài không còn chặn vì ô gõ mã",
+      "pkGo" not in src_js[_ic:_ic + 400])
 # Mặc định của công tắc "bật ngay sau khi cài" đi theo BẬC của gói, từ 0.55.36:
 #
 #   có mã   TẮT. Người dùng nên mở tệp ra xem trước khi cho nó chạy trong máy chủ mình.
@@ -289,10 +309,14 @@ check("gói có mã thì bắt gõ lại mã gói", "pkGo" in src_js and "Gõ l�
 # biết. Nên chốt thẳng vào biểu thức quyết định.
 _i = src_js.index('id="pkBat"')
 _o = src_js[_i - 40:_i + 200]
-check("CANARY: gói CÓ MÃ thì công tắc mặc định tắt",
-      'coMa ? "false" : "true"' in _o)
+# 0.73.0: lối vào "vừa quét QR Zalo xong, mời cài gói đi kèm" được bật sẵn công tắc (`tuy.batSan`), vì người dùng vừa
+# tự tay đấu đúng dịch vụ đó. Mọi lối vào khác vẫn theo bậc. Hành vi chạy thật nằm ở tests/js/test_cai_goi_di_kem.js.
+check("CANARY: gói CÓ MÃ thì công tắc mặc định tắt (trừ khi lối vào xin bật sẵn)",
+      "const batSan = !coMa || !!tuy.batSan;" in src_js and '(batSan ? "true" : "false")' in _o)
 check("nói thẳng gói chạy mã thật, không làm mềm",
-      "chạy Python thật" in src_js and "máy chủ Javis" in src_js)
+      "store.inspect.code.title" in src_js
+      and "chạy Python thật" in _VI.get("store.inspect.code.title", "")
+      and "máy chủ Javis" in _VI.get("store.inspect.code.title", ""))
 
 src_c = (DASHBOARD / "console.js").read_text(encoding="utf-8")
 check("trang Gói đăng ký trong rail", '"packs"' in src_c and "JavisPacks" in src_c)

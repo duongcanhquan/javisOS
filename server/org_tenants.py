@@ -229,9 +229,21 @@ def _sync_domains(data: dict) -> bool:
     return changed
 
 
+def ensure_quan_enabled() -> bool:
+    """Campus mặc định có bản quan. Site chỉ manager+tenant (vd h2q) tắt bằng env."""
+    v = (os.getenv("JAVIS_ORG_ENSURE_QUAN") or "").strip().lower()
+    if v in ("0", "false", "no", "off"):
+        return False
+    if v in ("1", "true", "yes", "on"):
+        return True
+    return True
+
+
 def ensure_quan(data: dict) -> bool:
     tenants = data.setdefault("tenants", [])
     if any(str(t.get("slug") or "") == "quan" for t in tenants):
+        return False
+    if not ensure_quan_enabled():
         return False
     tenants.insert(0, {
         "id": "quan",
@@ -248,7 +260,36 @@ def ensure_quan(data: dict) -> bool:
     return True
 
 
-_INFRA_SKIP = frozenset({"manager", "proxy", "park", "javis"})
+def drop_quan(data: dict | None = None) -> bool:
+    """Gỡ stub quan khỏi sổ khi JAVIS_ORG_ENSURE_QUAN=off. Không đụng volume hệ thống."""
+    if ensure_quan_enabled():
+        raise ValueError("Đang bật JAVIS_ORG_ENSURE_QUAN — không xóa bản quan.")
+    doc = data if isinstance(data, dict) else load()
+    before = len(doc.get("tenants") or [])
+    doc["tenants"] = [
+        t for t in (doc.get("tenants") or [])
+        if str(t.get("slug") or "").strip().lower() != "quan"
+    ]
+    if len(doc.get("tenants") or []) == before:
+        return False
+    save(doc, allow_drop={"quan"})
+    return True
+
+
+_INFRA_SKIP = frozenset({
+    "manager", "proxy", "park", "javis", "tunnel", "watchtower", "guard",
+})
+
+
+def is_infra_slug(slug: str) -> bool:
+    """Sidecar/hạ tầng — không phải máy người. compose đặt tên javis-<name>-guard."""
+    s = (slug or "").strip().lower()
+    if not s or s in _INFRA_SKIP or s in PROTECTED_SLUGS:
+        return True
+    for suf in ("-guard", "-tunnel", "-watchtower"):
+        if s.endswith(suf):
+            return True
+    return False
 
 
 def slugs_from_infra(container_names: list[str], volume_names_in: list[str]) -> list[str]:
@@ -259,7 +300,7 @@ def slugs_from_infra(container_names: list[str], volume_names_in: list[str]) -> 
         if not n.startswith("javis-"):
             continue
         slug = n[len("javis-"):].strip().lower()
-        if not slug or slug in _INFRA_SKIP or slug in PROTECTED_SLUGS or validate_slug(slug):
+        if not slug or is_infra_slug(slug) or validate_slug(slug):
             continue
         found.add(slug)
     suffix = "_javis-brains"
@@ -268,7 +309,7 @@ def slugs_from_infra(container_names: list[str], volume_names_in: list[str]) -> 
         if not (v.startswith("javis-") and v.endswith(suffix)):
             continue
         slug = v[len("javis-"):-len(suffix)].strip().lower()
-        if not slug or slug in _INFRA_SKIP or slug in PROTECTED_SLUGS or validate_slug(slug):
+        if not slug or is_infra_slug(slug) or validate_slug(slug):
             continue
         found.add(slug)
     return sorted(found)
@@ -359,7 +400,7 @@ def adopt_missing(slugs: list[str]) -> int:
     added = 0
     for slug in slugs:
         s = str(slug or "").strip().lower()
-        if not s or s in known or s in PROTECTED_SLUGS or validate_slug(s):
+        if not s or s in known or is_infra_slug(s) or validate_slug(s):
             continue
         src = backups.get(s)
         if isinstance(src, dict):

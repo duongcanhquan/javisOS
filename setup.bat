@@ -5,114 +5,70 @@ echo.
 echo  ==========================================
 echo   JAVIS OS
 echo  ==========================================
+echo   Muon cai MOT LUOT ca 4 bo nao CLI
+echo   (claude, codex, agy, grok) thi chay:
+echo     powershell -ExecutionPolicy Bypass -File install.ps1
+echo  ==========================================
 echo.
 
 cd /d "%~dp0"
 
-REM Go chan SmartScreen/Zone.Identifier cua ZIP (lan sau bam .bat de hon)
-powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-ChildItem -LiteralPath '%~dp0' -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -match '\.(bat|cmd|vbs|ps1)$' } | Unblock-File" >nul 2>&1
-
-call :tim_python
-if not defined PYEXE (
-  echo [LOI] Chua co Python 3.10+ ^(ban Microsoft Store khong dung duoc^).
-  echo Tai python.org, tick "Add python.exe to PATH", mo cua so MOI.
-  echo Neu da cai: thu go "py -3.12" trong cmd.
+REM Check Python
+python --version >nul 2>&1
+if errorlevel 1 (
+  echo [LOI] Python chua cai. Tai tai python.org roi tick "Add to PATH".
   echo.
   pause
   exit /b 1
 )
-echo Dung Python: %PYEXE%
 
-set "VPY=%~dp0.venv\Scripts\python.exe"
-
-REM .venv cu / pip vo (_musllinux) -> xoa roi tao lai, khong dung tiep
-if exist ".venv\" (
-  if exist "%VPY%" (
-    "%VPY%" -c "import sys; raise SystemExit(0 if sys.version_info[:2] >= (3, 10) else 1)" >nul 2>&1
-    if errorlevel 1 (
-      echo .venv Python cu - xoa roi tao lai...
-      rmdir /s /q .venv 2>nul
-    ) else (
-      "%VPY%" -m pip --version >nul 2>&1
-      if errorlevel 1 (
-        echo pip trong .venv hong - xoa roi tao lai...
-        rmdir /s /q .venv 2>nul
-      )
-    )
-  ) else (
-    echo .venv thieu python.exe - xoa roi tao lai...
-    rmdir /s /q .venv 2>nul
-  )
-)
-
-if not exist ".venv\" (
+REM Tao venv neu chua co
+if not exist ".venv" (
   echo [1/4] Tao virtual environment...
-  "%PYEXE%" -m venv .venv
-  if errorlevel 1 (
-    echo [LOI] Tao .venv that bai. Cai Python 3.11+ tu python.org, tick PATH, mo cmd MOI.
-    echo Khong dung ban Microsoft Store.
-    pause
-    exit /b 1
-  )
+  python -m venv .venv
 )
-if not exist "%VPY%" (
-  echo [LOI] .venv khong co python.exe. Xoa thu muc .venv roi chay lai 1-Cai-dat.bat
+
+REM Cai dependencies. KIEM MA LOI: pip hong ma di tiep thi server bat len roi moi chet vi
+REM thieu claude-agent-sdk, va nguoi dung doc duoc mot loi "thieu SDK" o tan man dang nhap
+REM chu khong biet goc benh nam o buoc cai nay (loi that, Windows 16/09).
+echo [2/4] Kiem tra dependencies...
+call .venv\Scripts\activate.bat
+REM --prefer-binary: a package with no wheel for this Python takes its newest release that has one, not a source build.
+pip install -r requirements.txt -q --prefer-binary
+if errorlevel 1 (
+  echo.
+  echo  [LOI] Cai thu vien Python THAT BAI - Javis se thieu claude-agent-sdk va khong chay duoc.
+  echo        Chay tay de doc loi day du:
+  echo          .venv\Scripts\python.exe -m pip install -r requirements.txt
+  echo.
   pause
   exit /b 1
 )
 
-"%VPY%" -m pip --version >nul 2>&1
-if errorlevel 1 (
-  echo pip hong - khoi phuc ensurepip...
-  "%VPY%" -m ensurepip --upgrade >nul 2>&1
-)
-"%VPY%" -m pip --version >nul 2>&1
-if errorlevel 1 (
-  echo [LOI] pip khong chay duoc (hay gap ImportError _musllinux).
-  echo   1. Xoa thu muc .venv
-  echo   2. Copy Javis ra D:\Javis ^(KHONG de Desktop OneDrive^)
-  echo   3. Chay lai 1-Cai-dat.bat
-  pause
-  exit /b 1
-)
-
-echo [2/4] Cai thu vien...
-"%VPY%" -m pip install -r requirements.txt
-if errorlevel 1 (
-  echo [LOI] Cai thu vien THAT BAI. Khong khoi dong Javis.
-  echo Neu thay _musllinux hoac No module named yaml:
-  echo   1. Xoa thu muc .venv
-  echo   2. Copy ra D:\Javis (KHONG de Desktop OneDrive)
-  echo   3. Chay lai 1-Cai-dat.bat
-  pause
-  exit /b 1
-)
-
-"%VPY%" -c "import yaml, fastapi" >nul 2>&1
-if errorlevel 1 (
-  echo [LOI] Thieu yaml - cai dat chua xong. Xoa .venv roi chay lai 1-Cai-dat.bat
-  pause
-  exit /b 1
-)
-
-if not exist ".env" (
-  if exist "env.example" copy /Y env.example .env >nul
-)
-
-REM ---- CLI dang ky subscription (khong bat buoc API key) ----
-REM Chi cai Claude Code + Codex (npm). Antigravity (`agy`) KHONG cai o day:
-REM Google dung script rieng; user cai theo the Models trong app.
-REM Chua co Node: bo qua - Javis van chay, chat bang API key o trang Models.
-echo [3/4] Kiem tra cac bo nao CLI (Claude Code, Codex)...
+REM ---- BON bo nao CLI chay bang GOI DANG DANG NHAP (khong can mua API key) ----
+REM Bon engine nay can binary tren may moi hien o trang Models, va trong app KHONG cai ho duoc.
+REM Hai cai dau cai bang npm, hai cai sau bang script cua nha cung cap.
+REM BEST-EFFORT het: chua co Node thi bo qua hai cai dau, Javis van chay bang engine dung API key.
+echo [3/4] Kiem tra cac bo nao CLI...
 where npm >nul 2>&1
 if errorlevel 1 (
   echo     [!] Chua co Node.js nen bo qua buoc nay.
-  echo         Muon Claude Code / ChatGPT-Codex: cai Node 22 o nodejs.org roi chay lai.
-  echo         Muon Google Antigravity: xem the Models trong app ^(khong cai bang npm^).
+  echo         Muon dung Claude Code hay Codex: cai Node LTS o nodejs.org roi chay lai file nay.
 ) else (
   call :cai_cli @anthropic-ai/claude-code claude "Claude Code"
   call :cai_cli @openai/codex codex "Codex - goi ChatGPT"
-  echo     - Antigravity CLI ^(agy^): khong cai o day - vao Models de lay lenh cai.
+)
+REM Hai engine con lai KHONG cai bang npm: moi nha mot script rieng. Best-effort, va KHONG
+REM bao "cai hong" khi khong thay binary - PATH cua cua so cmd nay khong tu cap nhat sau khi
+REM script cai ghi vao registry, nen "chua thay" o day khong co nghia la chua cai duoc.
+call :cai_script agy "Antigravity CLI cua Google" https://antigravity.google/cli/install.ps1
+call :cai_script grok "Grok Build cua xAI" https://x.ai/cli/install.ps1
+
+REM 0.306.0: bat tu khoi dong cung Windows (dang nhap may la Javis tu chay va tu mo dashboard).
+REM Khong muon thi dat JAVIS_NO_AUTOSTART=1 truoc khi chay, hoac tat trong trang Cai dat sau.
+if not "%JAVIS_NO_AUTOSTART%"=="1" (
+  powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0javis-autostart.ps1" install >nul 2>&1
+  if not errorlevel 1 echo     OK  Tu khoi dong cung Windows: BAT
 )
 
 REM Giai phong port 7777 neu dang bi chiem
@@ -125,15 +81,13 @@ for /f "tokens=5" %%a in ('netstat -ano ^| findstr ":7777" ^| findstr "LISTENING
 echo.
 echo  ==========================================
 echo   Javis OS dang chay tai: http://localhost:7777
-echo   Buoc tiep: mo trang Models, chon 1 bo nao roi chat.
-echo   ^(Claude/Codex neu da cai; API key; hoac Antigravity `agy`^)
-echo   File nay = nhan cua 1-Cai-dat.bat. Ngay sau: 2-Bat-Javis.bat
+echo   (Chon bo nao o trang Models - khong bat buoc mua API key)
 echo   Nhan Ctrl+C de dung.
 echo  ==========================================
 echo.
 
-cd /d "%~dp0server"
-"%VPY%" main.py
+cd server
+python main.py
 
 REM Neu python thoat (loi), giu cua so de doc loi
 echo.
@@ -142,23 +96,6 @@ pause
 exit /b 0
 
 REM ============================ Ham phu ============================
-:tim_python
-set "PYEXE="
-call :thu_py python
-if defined PYEXE goto :eof
-call :thu_py py -3.12
-if defined PYEXE goto :eof
-call :thu_py py -3.11
-if defined PYEXE goto :eof
-call :thu_py py -3
-goto :eof
-
-:thu_py
-%* -c "import sys; p=sys.executable.replace(chr(92),'/').lower(); raise SystemExit(0 if sys.version_info[:2]>=(3,10) and 'windowsapps' not in p else 1)" >nul 2>&1
-if errorlevel 1 goto :eof
-for /f "delims=" %%i in ('%* -c "import sys; print(sys.executable)"') do set "PYEXE=%%i"
-goto :eof
-
 REM %1 = goi npm, %2 = ten binary, %3 = ten hien thi. Da co thi bo qua, hong thi chi bao mot
 REM dong roi di tiep - mot engine cai hong khong duoc chan ca lan cai.
 REM LUU Y khi them dong goi moi: ten hien thi KHONG duoc chua dau ngoac don. No bi echo ben
@@ -176,5 +113,22 @@ if errorlevel 1 (
   echo       [!] Chua cai duoc. Cai tay khi ranh: npm install -g %1
 ) else (
   echo       OK
+)
+goto :eof
+
+REM %1 = ten binary, %2 = ten hien thi, %3 = URL script cai cua nha cung cap.
+REM Cung luat dat ten nhu :cai_cli - ten hien thi KHONG duoc chua dau ngoac don.
+:cai_script
+where %1 >nul 2>&1
+if not errorlevel 1 (
+  echo     - %~2: da co san
+  goto :eof
+)
+echo     - %~2: dang cai tu %3 ...
+powershell -NoProfile -ExecutionPolicy Bypass -Command "try { irm %3 -UseBasicParsing | iex } catch { exit 1 }" >nul 2>&1
+if errorlevel 1 (
+  echo       [!] Chua cai duoc. Cai tay: irm %3 ^| iex
+) else (
+  echo       Da chay script cai. Neu trang Models van bao chua cai thi khoi dong lai Javis.
 )
 goto :eof

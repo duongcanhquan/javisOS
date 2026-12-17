@@ -1,30 +1,26 @@
-/* background-strip.js - dải "đang chạy ngầm" ngay trên khung nhập.
+/* background-strip.js - the "running in the background" pill.
  *
- * VÌ SAO CÓ FILE NÀY
- * Chủ repo báo (2026-08-06): "có agent chạy ngầm thì anh cũng không biết là nó đang chạy thật
- * hay không, không giống Claude nếu đang chạy ngầm thì vẫn có báo ở đầu hội thoại. Đây là
- * không thấy gì luôn và không chạy luôn."
- *
- * Đúng cả hai vế. Khung chat trước bản này KHÔNG hiện một chữ nào về việc nền: việc Kanban,
- * loop, nhắc hẹn đều sống ở trang khác. Muốn biết phải tự mở trang Việc - mà người dùng thì
- * không có lý do gì để nghĩ là phải mở. Tệ hơn, điều phối Kanban mặc định TẮT nên việc giao
- * từ chat nằm im vô thời hạn, và đó cũng là thứ không hiện ở đâu cả.
- *
- * VÀ VÌ SAO NÓ CHỈ CÒN HAI MỨC
- * Bản đầu có thêm mức xám "đang chờ tới giờ" gom cả nhắc hẹn lẫn loop. Chủ repo báo lại ngay
- * hôm sau (2026-08-07, kèm ảnh): "sao lại hiển thị 9 việc nền như này? anh không muốn vào chat
- * mà hiện ra như này đâu." Chín cái đó là chín nhắc hẹn đang đợi tới giờ - không chạy, không
- * hỏng, không cần ai làm gì, và trang Việc định kỳ đã liệt kê sẵn. Dải này trả lời đúng MỘT
- * câu hỏi: "ngay lúc này có cái gì đang chạy cho tôi không". Nhắc hẹn chờ tới giờ trả lời
- * "không", mà "không" thì phải im lặng chứ không phải dựng một khối chữ giữa khung chat.
- *
- * Còn lại hai mức, cả hai đều là thứ người dùng phải BIẾT NGAY:
- *   - đang chạy thật  -> chấm xanh nhấp nháy + tên việc đang chạy
- *   - đã giao, đang xếp hàng, điều phối TẮT -> chấm vàng + nói thẳng là nó KHÔNG tự chạy
- *   - còn lại          -> ẩn hẳn dải
+ * Why (owner, 2026-08-06): background work left no trace in the chat, so there was no telling whether it ran at all.
+ * The pill answers one question, "is something running for me right now": green dot while work really runs, amber
+ * when work was handed over but sits in the queue because self-driving is off (the case people misread as running),
+ * nothing at all otherwise. Reminders waiting for their time never show (2026-08-07: "nine reminders is noise").
+ * One line, details in a pop-up on a press (2026-10-15). Since 2026-11-29 it lives in the header status line across
+ * the whole width, the pop-up drops down under it (status-line.js shares the line).
  */
 (function () {
   "use strict";
+
+  // Words from the dictionary: window.t in a browser; under node (tests) `window` is undeclared, so ask with typeof
+  // and read vi.json directly.
+  function tw(khoa, bien) {
+    if (typeof window !== "undefined" && window.t) return window.t(khoa, bien);
+    try {
+      var s = require("./i18n/vi.json")[khoa] || khoa;
+      return String(s).replace(/\{(\w+)\}/g, function (m, ten) {
+        return (bien && bien[ten] != null) ? String(bien[ten]) : m;
+      });
+    } catch (e) { return khoa; }
+  }
 
   var POLL_LIVE_MS = 6000;    // dải đang hiện việc: theo sát, trạng thái đổi từng nhịp
   var POLL_QUIET_MS = 20000;  // không có gì để hiện: vẫn hỏi nhưng thưa, đỡ quấy máy chủ
@@ -32,18 +28,23 @@
   var MAX_CHIP = 4;           // dải là chỗ liếc mắt; muốn xem hết thì có nút sang trang Việc
   var timer = null, inflight = false, lastKey = "", dangHien = false, dangChay = false;
 
+  // Dictionary keys, looked up at draw time (the file also loads under node).
   var NHAN = {
-    running: "đang chạy", review: "chờ duyệt", blocked: "kẹt", ready: "sẵn sàng",
-    todo: "chờ tới lượt", triage: "mới nhận", enabled: "đang bật", pending: "chờ tới giờ"
+    running: "bgs.status.running", review: "bgs.status.review", blocked: "bgs.status.blocked",
+    ready: "bgs.status.ready", todo: "bgs.status.todo", triage: "bgs.status.triage",
+    enabled: "bgs.status.enabled", pending: "bgs.status.pending"
   };
-  var LOAI = { task: "Việc", loop: "Loop", reminder: "Nhắc" };
+  var LOAI = { task: "bgs.kind.task", loop: "bgs.kind.loop", reminder: "bgs.kind.reminder",
+               job: "bgs.kind.job" };
+  function nhan(x) { return NHAN[x] ? tw(NHAN[x]) : x; }
+  function loai(x) { return LOAI[x] ? tw(LOAI[x]) : x; }
 
   /* Phần QUYẾT ĐỊNH tách thành hàm thuần: không đụng DOM nên test bằng node được, và mọi luật
      "hiện hay không, hiện cái gì" nằm gọn một chỗ thay vì rải trong lúc dựng HTML. */
   function quyetDinh(d) {
     var data = d || {};
     var items = data.items || [];
-    // Máy chủ đời trước không gửi `level` - suy lại từ hai con số đếm, đừng ẩn nhầm dải.
+    // Older servers send no `level`: infer it from the counts.
     var muc = data.level || (data.running_count ? "run"
       : (data.stalled_count ? "stall" : "idle"));
     if (!items.length || (muc !== "run" && muc !== "stall")) {
@@ -58,22 +59,43 @@
     chips = chips.slice(0, MAX_CHIP);
 
     var dau;
-    if (muc === "run") dau = (data.running_count || chips.length) + " việc đang chạy ngầm";
-    else dau = (data.stalled_count || chips.length) + " việc đã giao nhưng KHÔNG tự chạy";
+    if (muc === "run") dau = tw("bgs.dau_run", { count: data.running_count || chips.length });
+    else dau = tw("bgs.dau_stall", { count: data.stalled_count || chips.length });
     var cua_toi = 0;
     for (var i = 0; i < chips.length; i++) if (chips[i].mine) cua_toi++;
-    if (cua_toi) dau += " · " + cua_toi + " của hội thoại này";
+    if (cua_toi) dau += " · " + tw("bgs.cua_hoi_thoai", { count: cua_toi });
 
     var warn = "";
     if (muc === "stall") {
-      warn = 'Điều phối của brain này đang ở mức "' + (data.orchestration || "off") +
-        '" nên việc chỉ nằm xếp hàng. Bật "AI tự vận hành" ở trang Việc thì chúng mới chạy ' +
-        'và tự báo kết quả về đây.';
+      warn = tw("bgs.warn_xep_hang", { muc: data.orchestration || "off" });
     }
-    return { hien: true, muc: muc, dau: dau, chips: chips, them: them, warn: warn };
+    // The pill names this chat's own job first: the owner just handed it over here.
+    var chinh = chips[0];
+    for (var j = 0; j < chips.length; j++) if (chips[j].mine) { chinh = chips[j]; break; }
+    var tong = muc === "run" ? (data.running_count || chips.length) : (data.stalled_count || chips.length);
+    return { hien: true, muc: muc, dau: dau, chips: chips, them: them, warn: warn,
+             chinh: chinh, con: Math.max(0, tong - 1) };
   }
 
-  if (typeof module !== "undefined" && module.exports) module.exports = { quyetDinh: quyetDinh };
+  /* "đã chạy bao lâu" cho một việc đang chạy. `at` là giây (máy chủ), `bayGio` là mili-giây. */
+  function tuoi(at, bayGio) {
+    var giay = Math.max(0, Math.floor(((bayGio || Date.now()) / 1000) - (Number(at) || 0)));
+    if (!at || giay < 60) return tw("bgs.age_now");
+    var phut = Math.floor(giay / 60);
+    if (phut < 60) return tw("bgs.age_min", { n: phut });
+    return tw("bgs.age_hour", { h: Math.floor(phut / 60), m: phut % 60 });
+  }
+
+  /* The short age the top status line shows (2026-11-29): "12 min", "1 h 7 min", "just started". */
+  function shortAge(at, nowMs) {
+    var sec = Math.max(0, Math.floor(((nowMs || Date.now()) / 1000) - (Number(at) || 0)));
+    if (!at || sec < 60) return tw("bgs.age_short_now");
+    var min = Math.floor(sec / 60);
+    if (min < 60) return tw("bgs.age_short_min", { n: min });
+    return tw("bgs.age_short_hour", { h: Math.floor(min / 60), m: min % 60 });
+  }
+
+  if (typeof module !== "undefined" && module.exports) module.exports = { quyetDinh: quyetDinh, tuoi: tuoi, shortAge: shortAge };
   if (typeof document === "undefined") return;   // chạy bằng node (test): chỉ lấy hàm thuần
 
   function el() { return document.getElementById("bgStrip"); }
@@ -93,50 +115,136 @@
       .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   }
 
+  var moPop = false;          // khung chi tiết đang mở: giữ nguyên qua các nhịp hỏi máy chủ
+
   function hide() {
     var e = el();
     if (e) { e.hidden = true; e.innerHTML = ""; }
     lastKey = "";
     dangHien = false;
+    moPop = false;
   }
 
+  function datPop(mo) {
+    var e = el();
+    if (!e) return;
+    moPop = !!mo;
+    var pop = e.querySelector(".bg-pop"), pill = e.querySelector(".bg-pill");
+    if (pop) pop.hidden = !moPop;
+    if (pill) pill.setAttribute("aria-expanded", moPop ? "true" : "false");
+    if (moPop) capNhatTuoi();
+  }
+
+  function capNhatTuoi() {
+    var e = el();
+    if (!e) return;
+    var ds = e.querySelectorAll(".bg-age[data-at]");
+    for (var i = 0; i < ds.length; i++) ds[i].textContent = shortAge(Number(ds[i].getAttribute("data-at")));
+  }
+
+  document.addEventListener("click", function (ev) {
+    var e = el();
+    if (moPop && e && !e.contains(ev.target)) datPop(false);
+  });
+  document.addEventListener("keydown", function (ev) {
+    if (moPop && ev.key === "Escape") {
+      datPop(false);
+      var pill = el() && el().querySelector(".bg-pill");
+      if (pill) pill.focus();
+    }
+  });
+
+  // The warning triangle a stalled job shows in place of the green dot (owner, 2026-11-29: no "not running" tag, the
+  // icon says it).
+  var WARN_SVG = '<svg class="bg-warn-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 2.5 20h19L12 3.5Z"/>' +
+    '<path d="M12 10v4.5M12 17.2v.3"/></svg>';
+
+  function goTasks() {
+    datPop(false);
+    try { window.Alpine.store("nav").go("kanban"); } catch (err) { location.hash = "#p=kanban"; }
+  }
+
+  // "Turn on self-driving": the Tasks page's switch, one press here.
+  function turnOn(btn) {
+    btn.disabled = true;
+    var fd = new FormData();
+    fd.append("brain", brain());
+    fd.append("mode", "auto");
+    fetch("/kanban/orchestration", { method: "POST", body: fd, credentials: "same-origin" })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (!d || !d.ok) { btn.disabled = false; return; }
+        lastKey = "";
+        refresh();
+      })
+      .catch(function () { btn.disabled = false; });
+  }
+
+  var lastData = null;   // the last answer drawn, to draw it again when the dictionary arrives
+  /* 2026-11-29 (owner): the pill lives in the top status line, across its whole width, not above the composer. One
+     line: dot (or a warning triangle), the main job, how long it has run on the right, "+N", a caret. The pop-up drops
+     down under it, one line per job. `.bg-pill-short` is what shows when an appointment countdown takes the line
+     (status-line.js) and the pill shrinks to a chip on the right. */
   function render(d) {
     var e = el();
     if (!e) return;
+    lastData = d;
+    try { if (window.JavisOrb) window.JavisOrb.setBackground((d && d.running_count) || 0); } catch (err) {}
+    try { if (window.JavisOrb && window.JavisOrb.setVoiceJobs) window.JavisOrb.setVoiceJobs((d && d.voice_count) || 0); } catch (err) {}
     var q = quyetDinh(d);
     if (!q.hien) { hide(); return; }
 
-    // Khoá so sánh: không vẽ lại DOM khi không có gì đổi. Vẽ lại mỗi nhịp làm nháy chấm nhấp
-    // nháy và làm mất selection nếu người dùng đang bôi đen tên việc.
     var key = JSON.stringify([q.muc, q.dau, q.them, q.chips.map(function (x) {
-      return [x.kind, x.id, x.status, x.mine].join("|");
+      return [x.kind, x.id, x.status, x.mine, x.title].join("|");
     })]);
     dangHien = true;
-    if (key === lastKey) return;
+    if (key === lastKey) { capNhatTuoi(); return; }
     lastKey = key;
 
-    var chips = q.chips.map(function (x) {
-      return '<span class="bg-chip' + (x.mine ? " mine" : "") +
-        (x.status === "running" ? " on" : "") + '" title="' +
-        esc(LOAI[x.kind] || x.kind) + " · " + esc(NHAN[x.status] || x.status) +
-        (x.mine ? " · giao từ hội thoại này" : "") + '">' +
-        '<b>' + esc(LOAI[x.kind] || x.kind) + '</b> ' + esc(x.title) +
-        ' <i>' + esc(NHAN[x.status] || x.status) + '</i></span>';
+    var stall = q.muc === "stall";
+    var mark = stall ? WARN_SVG : '<span class="bg-dot" aria-hidden="true"></span>';
+    var c = q.chinh || {};
+    var chu = c.title || q.dau;
+    var tong = stall ? q.chips.length + q.them : q.con + 1;
+    var hang = q.chips.map(function (x) {
+      var on = x.status === "running";
+      // A loop has no start time (`at` 0): no age from 1970.
+      var right = on && x.at ? '<span class="bg-age" data-at="' + esc(x.at) + '">' + esc(shortAge(x.at)) + "</span>"
+        : '<span class="bg-row-st">' + esc(nhan(x.status)) + "</span>";
+      return '<li class="bg-row' + (x.mine ? " mine" : "") + (on ? " on" : "") + '" title="' +
+        esc(loai(x.kind) + " · " + nhan(x.status) + ": " + x.title) + '">' +
+        (stall ? WARN_SVG : '<span class="bg-dot" aria-hidden="true"></span>') +
+        '<span class="bg-row-title">' + esc(x.title) + "</span>" +
+        (x.mine ? '<span class="bg-row-mine">' + esc(tw("bgs.chip_mine_short")) + "</span>" : "") + right + "</li>";
     }).join("");
-    if (q.them) chips += '<span class="bg-chip">+' + q.them + " nữa</span>";
+    if (q.them) hang += '<li class="bg-row bg-row-more">' + esc(tw("bgs.chip_more", { so: q.them })) + "</li>";
 
     e.hidden = false;
     e.className = "bg-strip bg-" + q.muc;
     e.innerHTML =
-      '<div class="bg-head"><span class="bg-dot"></span><span class="bg-title">' + esc(q.dau) +
-      '</span><button type="button" class="bg-open">Trang Việc</button></div>' +
-      '<div class="bg-chips">' + chips + '</div>' +
-      (q.warn ? '<div class="bg-warn">' + esc(q.warn) + '</div>' : "");
+      '<button type="button" class="bg-pill" aria-haspopup="dialog" aria-controls="bgPop" aria-expanded="false"' +
+      ' title="' + esc(q.dau + " · " + tw("bgs.pill_hint")) + '">' + mark +
+      '<span class="bg-pill-txt">' + esc(chu) + "</span>" +
+      '<span class="bg-pill-short">' + esc(tw(stall ? "bgs.short_stall" : "bgs.short_run", { count: tong })) + "</span>" +
+      '<span class="bg-pill-n">' + tong + "</span>" +
+      (stall ? '<span class="bg-pill-meta">' + esc(tw("bgs.meta_stall")) + "</span>"
+        : (c.at ? '<span class="bg-pill-meta bg-age" data-at="' + esc(c.at) + '">' + esc(shortAge(c.at)) + "</span>" : "")) +
+      (!stall && q.con ? '<span class="bg-pill-more">+' + q.con + "</span>" : "") +
+      '<span class="bg-caret" aria-hidden="true"></span></button>' +
+      '<div class="bg-pop" id="bgPop" role="dialog" aria-label="' + esc(q.dau) + '" hidden>' +
+      '<div class="bg-pop-head"><b>' + esc(q.dau) + '</b><button type="button" class="bg-link">' +
+      esc(tw("bgs.open_short")) + "</button></div>" +
+      '<ul class="bg-list">' + hang + "</ul>" +
+      (q.warn ? '<div class="bg-warn"><span>' + esc(tw("bgs.warn_short")) + '</span><button type="button" class="bg-warn-btn">' +
+        esc(tw("bgs.turn_on")) + "</button></div>" : "") + "</div>";
 
-    var btn = e.querySelector(".bg-open");
-    if (btn) btn.onclick = function () {
-      try { window.Alpine.store("nav").go("kanban"); } catch (err) { location.hash = "#kanban"; }
-    };
+    var pill = e.querySelector(".bg-pill");
+    if (pill) pill.onclick = function (ev) { ev.stopPropagation(); datPop(!moPop); };
+    var link = e.querySelector(".bg-link");
+    if (link) link.onclick = goTasks;
+    var on = e.querySelector(".bg-warn-btn");
+    if (on) on.onclick = function (ev) { ev.stopPropagation(); turnOn(on); };
+    if (moPop) datPop(true);
   }
 
   function refresh() {
@@ -155,9 +263,7 @@
 
   function tick() {
     if (timer) { clearTimeout(timer); timer = null; }
-    // Hẹn nhịp SAU khi câu trả lời về, vì nhịp phụ thuộc `dangHien` mà `dangHien` chỉ đúng sau
-    // khi render xong. Hẹn trước thì mỗi lần từ rỗng chuyển sang có việc phải đợi hết một nhịp
-    // thưa mới bám sát được - đúng lúc người dùng cần thấy nhất.
+    // Next poll AFTER the answer: its pace depends on `dangHien`, known only once drawn.
     var hen = function () {
       if (!dangChay) return;
       timer = setTimeout(tick, document.hidden ? POLL_HIDDEN_MS
@@ -174,16 +280,18 @@
   }
 
   document.addEventListener("visibilitychange", function () {
-    // Quay lại tab: hỏi NGAY một nhát rồi mới về nhịp thường. Người dùng rời máy 10 phút rồi
-    // quay lại mà phải đợi thêm một nhịp mới thấy số đúng là đủ để họ kết luận "lại không chạy".
+    // Back on the tab: ask at once, a stale count reads as "not running again".
     if (!document.hidden) tick();
   });
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
   else start();
+  // 2026-11-12: the strip's words come from the dictionary, and its first answer can arrive before the dictionary
+  // does (a slow phone, a server that has just restarted). Drawn then, it showed bare keys such as `bgs.dau_stall`
+  // until its next poll; draw the same answer again as soon as the words are there, and on a language change.
+  window.addEventListener("javis:i18n", function () { if (lastData) render(lastData); });
 
-  // Đổi hội thoại thì dải cũ không còn đúng nữa: xoá ngay rồi hỏi lại, đừng để chip của phiên
-  // trước nằm lại vài giây trên phiên mới.
+  // Another chat: clear at once and ask again, the last chat's jobs must not linger.
   window.JavisBackground = {
     refresh: refresh,
     reset: function () { hide(); refresh(); },

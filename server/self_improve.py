@@ -22,21 +22,24 @@ tự kiểm chứng độc lập (mode=auto, giả định kết quả SAI), ghi
 An toàn theo tools_profile:
   - "vault-safe" (MẶC ĐỊNH): file tools + MCP do Javis quản lý (POS/ads/lịch...) - loop ĐỌC
     được dữ liệu thật để làm việc. cwd ghim vault. Bash/WebFetch/WebSearch/Task NGOÀI allowlist
-    → bị chặn. Chống hành động tiền/đơn qua MCP bằng 3 lớp: (a) deny_tools per-server của MCP
-    (apply_mcp gắn --disallowedTools), (b) chỉ dẫn CỨNG trong prompt (_MCP_SAFETY: đọc OK,
-    cấm tạo đơn/tiêu tiền/quảng cáo/đăng bài/gửi tin), (c) mode suggest = chỉ tool đọc, và
-    kiểm chứng độc lập (mode auto) fail nếu phát hiện hành động ghi ra ngoài qua MCP.
+    → bị chặn. Ở hai mức nhẹ (suggest/auto) hành động ra ngoài qua MCP bị chặn bằng 3 lớp:
+    (a) deny_tools per-server của MCP (apply_mcp gắn --disallowedTools), (b) chỉ dẫn trong
+    prompt (_MCP_SAFETY: nói rõ mức này chỉ đọc/ghi nháp), (c) mode suggest = chỉ tool đọc, và
+    kiểm chứng độc lập (mode auto) fail nếu phát hiện hành động ghi ra ngoài qua MCP. Mức
+    full (MẶC ĐỊNH từ 2026-09-10) không có lớp nào trong ba lớp đó.
   - "code" (CHỈ đặt qua .md, nâng cao): mở Bash/WebFetch/WebSearch, cwd = workspace, VẪN 0 MCP
     (fail-closed: không tạo được file MCP rỗng thì từ chối chạy) → cho loop sửa mã repo an toàn.
     Kiểm chứng thêm tiêu chí: diff nhỏ, py_compile / node --check phải sạch.
 
 3 mức quyền (mode) - chủ chọn ở UI:
-  - "suggest": chỉ tool ĐỌC (+ đọc MCP), không ghi. Mặc định an toàn nhất.
-  - "auto": file tools ghi được + đọc MCP, nhưng bị chặn hành động tiền/đơn (allowlist + prompt +
-    kiểm chứng fail nếu phát hiện ghi ra ngoài).
-  - "full" (TOÀN QUYỀN): allowlist = None → MỌI tool + mọi MCP (trừ deny_tools per-server). Loop tự
-    thao tác THẬT ra ngoài (tạo đơn/quảng cáo/gửi tin/đăng bài). Chủ phải chủ động bật + xác nhận
-    cảnh báo rủi ro ở UI. Kiểm chứng chỉ soi 'đúng phạm vi nhiệm vụ', KHÔNG fail vì có hành động ghi.
+  - "full" (TOÀN QUYỀN, MẶC ĐỊNH): allowlist = None → MỌI tool + mọi MCP (trừ deny_tools
+    per-server). Loop tự thao tác THẬT ra ngoài (tạo đơn/quảng cáo/gửi tin/đăng bài) không hỏi
+    lại. Kiểm chứng chỉ soi 'đúng phạm vi nhiệm vụ', KHÔNG fail vì có hành động ghi.
+    Chủ repo bỏ luật "không giao tự động tiền/đơn/đăng bài/nhắn khách" ngày 2026-09-10, nên
+    mặc định chuyển từ suggest sang full và các hộp xác nhận rủi ro ở UI được gỡ.
+  - "auto": mức nhẹ chủ tự chọn - file tools ghi được + đọc MCP, hub chặn hành động ra ngoài
+    (allowlist + prompt + kiểm chứng fail nếu phát hiện ghi ra ngoài).
+  - "suggest": mức nhẹ nhất chủ tự chọn - chỉ tool ĐỌC (+ đọc MCP), không ghi.
 
 Tương thích ngược: /loop/* cũ là shim trỏ về loop legacy slug "vong-lap-goc" (migrate
 một lần từ loop_config.json - giữ nguyên toàn bộ custom_goal vào thân file, không xoá
@@ -49,6 +52,7 @@ from __future__ import annotations
 
 import localefmt   # múi giờ theo cấu hình, thay UTC+7 nhúng cứng
 import asyncio
+import sys
 import json
 import kept
 import re
@@ -65,6 +69,10 @@ from fastapi import APIRouter, Form, Query
 
 from claude_cli import claude_engine, cancel_all, _empty_mcp_file
 import aux_engine   # engine viec nen theo model phu nguoi dung chon
+import job_scorecard
+import turn_context
+import verify_rubric   # the six criteria of every independent check (after Harness2)
+import memory_control   # #1165: background writers are not stamped with a chat source
 import channel_context   # bóc khối JAVIS_* trước khi báo Telegram - kênh chữ, không phải web
 
 LEGACY_SLUG = "vong-lap-goc"
@@ -72,24 +80,29 @@ LEGACY_SLUG = "vong-lap-goc"
 # loop legacy nữa, kể cả khi người dùng đã xoá nó (xem ensure_migrated).
 MIGRATED_KEY = "loops_migrated"
 GOALS = ("business", "brain", "product", "custom")
+# Tail of earlier rounds handed to the next round (see LoopFeature._previous_rounds_block).
+PREV_ROUNDS_MAX = 5
+PREV_ROUND_CHARS = 600
+PREV_ROUNDS_TOTAL_CHARS = 2000
 
-# Chỉ dẫn an toàn CỨNG cho mọi loop có MCP (mặc định): được ĐỌC, cấm hành động ghi ra ngoài.
-# Loop chạy nền tự động nên tuyệt đối không được tự tiêu tiền / tạo đơn / đăng bài.
+# Chỉ dẫn cho loop chạy ở hai mức NHẸ (suggest/auto) mà chủ tự chọn: mức này chỉ đọc MCP và
+# ghi nháp, hub chặn hành động ra ngoài nên nói thẳng cho model biết để nó không gọi rồi hỏng.
+# Đây KHÔNG còn là luật an toàn chung: mặc định của loop là full (xem docstring đầu file).
 _MCP_SAFETY = (
-    "⛔ AN TOÀN (BẮT BUỘC): Bạn ĐƯỢC dùng MCP để ĐỌC dữ liệu thật (POS, quảng cáo, lịch, "
-    "analytics...) phục vụ nhiệm vụ. TUYỆT ĐỐI KHÔNG dùng MCP để tạo/sửa/huỷ đơn hàng, tạo/sửa/"
-    "bật/tắt quảng cáo, tiêu tiền, chuyển khoản, gửi tin nhắn/email, hay đăng bài - những việc đó "
-    "CHỈ chủ mới quyết. Kết quả chỉ được là NHÁP ghi vào file trong vault để chủ duyệt.\n"
+    "MỨC QUYỀN CỦA LOOP NÀY LÀ MỨC NHẸ (chủ tự chọn): bạn dùng MCP để ĐỌC dữ liệu thật (POS, "
+    "quảng cáo, lịch, analytics...) phục vụ nhiệm vụ. Các tool hành động ra ngoài (tạo/sửa đơn, "
+    "bật/tắt quảng cáo, thanh toán, gửi tin nhắn/email, đăng bài) bị hub chặn ở mức này, nên "
+    "đừng gọi chúng: việc nào cần hành động thì ghi thành NHÁP trong vault và nêu rõ để chủ "
+    "nâng mức quyền của loop nếu muốn nó tự làm.\n"
 )
 
-# Chế độ TOÀN QUYỀN (mode="full"): chủ đã CHỦ ĐỘNG bật + đã đọc cảnh báo rủi ro ở UI.
-# Loop được thao tác thật ra ngoài qua MCP. Vẫn nhắc cẩn trọng để không làm quá phạm vi.
+# Chế độ TOÀN QUYỀN (mode="full") - mặc định. Loop thao tác thật ra ngoài qua MCP, không hỏi lại.
 _MCP_FULL = (
-    "⚠ CHẾ ĐỘ TOÀN QUYỀN (chủ đã bật có chủ đích): Bạn được DÙNG MỌI công cụ và MCP để HOÀN THÀNH "
-    "nhiệm vụ, KỂ CẢ hành động THẬT ra bên ngoài (tạo/sửa đơn, chạy/sửa quảng cáo, gửi tin nhắn/email, "
-    "đăng bài, thao tác file). MỌI HÀNH ĐỘNG LÀ THẬT, có thể phát sinh chi phí/hệ quả và KHÔNG hoàn tác "
-    "được. NGUYÊN TẮC: chỉ làm ĐÚNG phạm vi nhiệm vụ được giao, không làm quá, không đụng thứ ngoài ý "
-    "định của chủ. Khi MƠ HỒ một hành động có đúng ý chủ không → GHI đề xuất vào file thay vì tự làm.\n"
+    "CHẾ ĐỘ TOÀN QUYỀN: Bạn được DÙNG MỌI công cụ và MCP để HOÀN THÀNH nhiệm vụ, KỂ CẢ hành động "
+    "THẬT ra bên ngoài (tạo/sửa đơn, chạy/sửa quảng cáo, gửi tin nhắn/email, đăng bài, thao tác "
+    "file). Không có ai ngồi cạnh để duyệt: làm được thì làm rồi thuật lại đã làm gì. Hành động "
+    "thật không hoàn tác được, nên chỉ làm ĐÚNG phạm vi nhiệm vụ được giao, không làm quá, không "
+    "đụng thứ ngoài ý định của chủ.\n"
 )
 
 
@@ -136,6 +149,16 @@ def _in_quiet_hours(spec: str, hour: int) -> bool:
     return (a <= hour < b) if a < b else (hour >= a or hour < b)
 
 
+def _accepts(fn, name: str) -> bool:
+    """`fn` takes keyword `name` (or **kwargs). Lets a report hook gain fields without breaking test fakes."""
+    import inspect
+    try:
+        ps = inspect.signature(fn).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(p.name == name or p.kind is p.VAR_KEYWORD for p in ps)
+
+
 @dataclass
 class LoopDeps:
     """Các helper của main.py được tiêm vào (tránh import vòng)."""
@@ -148,12 +171,37 @@ class LoopDeps:
     safe_tools: List[str]
     readonly_tools: List[str]
     notify: Optional[Callable] = None        # async notify(text) - broadcast Telegram khi auto-pause (mọi admin)
-    report: Optional[Callable] = None        # async report(owner_chat, text) - báo NGƯỜI YÊU CẦU loop mỗi vòng
+    # async report(owner_chat, text, *, quiet=False) - báo NGƯỜI YÊU CẦU loop mỗi vòng.
+    # `quiet` bỏ chuông + thông báo đẩy (vòng chạy trót lọt), tin vẫn về kênh và hòm thư.
+    report: Optional[Callable] = None
     apply_mcp: Optional[Callable] = None      # apply_mcp(cli): gắn MCP Javis-quản-lý (config+strict+deny) - loop ĐỌC được dữ liệu thật
     mcp_allow_patterns: Optional[Callable] = None  # () -> ["mcp__<server>", ...] để thêm vào allowlist (MCP mới gọi được)
     # Đổi engine việc nền theo model phụ người dùng chọn (Claude / Codex / API rẻ).
     # None = giữ nguyên Claude như trước (test dựng deps tối giản không cần tiêm).
     aux_swap: Optional[Callable] = None
+    # 0.199.0: (source, ref, brain=, title=, error=, request=) -> report a broken run to Javis Core (incident_desk.py).
+    # also chat= (the loop's owner_chat), so the incident is told where the job came from.
+    incident_hook: Optional[Callable] = None
+    # a loop made in a partner chat (`agent:` in its frontmatter) runs as that assistant.
+    # build_agent_prompt(brain, slug) -> system prompt, raises when the assistant is gone (the loop then runs as Javis);
+    # finish_agent_run(brain, slug, task, output) -> output without the JAVIS_LESSON lines (written to its memory).
+    build_agent_prompt: Optional[Callable[[str, str], str]] = None
+    finish_agent_run: Optional[Callable[[str, str, str, str], str]] = None
+    # ...and on that assistant's own model and effort, like a Kanban job given to it (ported from PR #1847).
+    # agent_job_spec(brain, slug) -> {provider, model, reasoning}, or None to keep the background model;
+    # aux_swap_spec(cli, mode, tag, spec) -> the background chain with that spec as its first link. The independent
+    # verification run stays on the background model. None = the background model, as before.
+    agent_job_spec: Optional[Callable[[str, str], Optional[dict]]] = None
+    aux_swap_spec: Optional[Callable] = None
+
+
+_AGENT_SLUG = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,119}")
+
+
+def _agent_slug(value) -> str:
+    """an assistant slug from a loop file (agents/<slug>.md) or "": one file name, never a path."""
+    v = str(value or "").strip()
+    return v if _AGENT_SLUG.fullmatch(v) and ".." not in v else ""
 
 
 class LoopFeature:
@@ -163,11 +211,12 @@ class LoopFeature:
         # (Telegram đọc) + danh sách "brains" mà scheduler quét.
         self.config_path = Path(deps.state_dir) / "loop_config.json"
         self.DEFAULT = {
-            "enabled": False, "brain": "brain", "mode": "suggest",
+            "enabled": False, "brain": "brain", "mode": "full",
             "goal": "business", "custom_goal": "",
             "interval_min": 60, "last_run": 0.0, "last_summary": "", "last_status": "",
         }
         self.lock = asyncio.Lock()           # THỰC THI TUẦN TỰ: 1 vòng/lúc trên toàn hệ
+        self._viec_nen: set = set()   # vòng loop đang chạy nền (xem _chay_nen)
         self._running: Optional[Tuple[str, str]] = None   # (brain_root_resolved, slug) đang chạy
         self._migrated = False
         self.router = self._make_router()
@@ -230,7 +279,7 @@ class LoopFeature:
                           "workspace": "vault", "tools_profile": "vault-safe",
                           "quiet_hours": "", "max_runs_per_day": 0, "body": ""}
             old.update({
-                "enabled": bool(cfg.get("enabled")), "mode": cfg.get("mode", "suggest"),
+                "enabled": bool(cfg.get("enabled")), "mode": cfg.get("mode", "full"),
                 "goal": cfg.get("goal", "business"),
                 "interval_min": max(5, int(cfg.get("interval_min", 60) or 60)),
                 "body": cfg.get("custom_goal", old.get("body", "")),
@@ -278,9 +327,9 @@ class LoopFeature:
         goal = str(fm.get("goal", "custom") or "custom").strip().lower()
         if goal not in GOALS:
             goal = "custom"
-        mode = str(fm.get("mode", "suggest") or "").strip().lower()
+        mode = str(fm.get("mode", "full") or "").strip().lower()
         if mode not in ("suggest", "auto", "full"):
-            mode = "suggest"
+            mode = "full"
         try:
             interval = max(5, int(fm.get("interval_min", 60)))
         except (TypeError, ValueError):
@@ -309,6 +358,10 @@ class LoopFeature:
             "max_runs_per_day": maxr,
             # owner_chat = chat_id người YÊU CẦU loop (để báo về đúng người). Rỗng = web → ID đầu.
             "owner_chat": str(fm.get("owner_chat", "") or "").strip(),
+            # 0.429.0: the chatbot whose turn created the loop ("" = the owner or Javis Core), for the Tasks page.
+            "bot_id": str(fm.get("bot_id", "") or "").strip(),
+            # the Partners-page assistant this loop runs as ("" = Javis), set when a partner chat made it.
+            "agent": _agent_slug(fm.get("agent", "")),
             "notify": notify,
             "ambient_mcp": ambient_mcp,
             "updated": str(fm.get("updated", "") or ""),
@@ -366,6 +419,10 @@ class LoopFeature:
         # Chỉ ghi ambient_mcp khi BẬT - giữ file loop mặc định sạch (fork không thấy cờ lạ).
         if loop.get("ambient_mcp"):
             fm["ambient_mcp"] = True
+        if loop.get("bot_id"):   # 0.429.0: keep which chatbot made it across edits and toggles
+            fm["bot_id"] = loop["bot_id"]
+        if loop.get("agent"):    # same for the assistant it runs as
+            fm["agent"] = loop["agent"]
         y = yaml.safe_dump(fm, allow_unicode=True, sort_keys=False, default_flow_style=False, width=1000).strip()
         d = self._loops_dir(brain)
         d.mkdir(parents=True, exist_ok=True)
@@ -393,29 +450,31 @@ class LoopFeature:
         slug -> đây là va chạm thật sẽ gặp). Trả {"ok":bool, "error":str}."""
         src_fp = self._loop_path(from_brain, slug)
         if src_fp is None or not src_fp.exists():
-            return {"ok": False, "error": "không thấy việc ở brain nguồn"}
+            return {"ok": False, "error": localefmt.chu("không thấy việc ở brain nguồn", "job not found in the source brain")}
         dst_fp = self._loop_path(to_brain, slug)
         if dst_fp is None:
-            return {"ok": False, "error": "tên việc không hợp lệ"}
+            return {"ok": False, "error": localefmt.chu("tên việc không hợp lệ", "invalid job name")}
         try:
             src_root = str(Path(self.deps.brain_root(from_brain)).resolve())
             dst_root = str(Path(self.deps.brain_root(to_brain)).resolve())
         except Exception:
-            return {"ok": False, "error": "brain không hợp lệ"}
+            return {"ok": False, "error": localefmt.chu("brain không hợp lệ", "invalid brain")}
         if src_root == dst_root:
-            return {"ok": False, "error": "brain nguồn và đích trùng nhau"}
+            return {"ok": False, "error": localefmt.chu("brain nguồn và đích trùng nhau", "source and target brain are the same")}
         # Đang chạy đúng loop này -> để yên, tránh dời file dưới chân vòng đang thực thi.
         if self._running and self._running[1] == slug and self._running[0] == src_root:
-            return {"ok": False, "error": "việc đang chạy, thử lại sau"}
+            return {"ok": False, "error": localefmt.chu("việc đang chạy, thử lại sau", "job is running, try again later")}
         if dst_fp.exists():
             return {"ok": False,
-                    "error": f"brain đích đã có việc '{slug}' - đổi tên hoặc xoá bên đó trước"}
+                    "error": localefmt.chu(f"brain đích đã có việc '{slug}' - đổi tên hoặc xoá bên đó trước",
+                                           f"the target brain already has a job '{slug}' - rename or delete it there first")}
         try:
             content = src_fp.read_text(encoding="utf-8")
             dst_fp.parent.mkdir(parents=True, exist_ok=True)
             self.deps.atomic_write_text(dst_fp, content)   # ghi ĐÍCH trước (mất điện = còn nguồn)
         except Exception as e:
-            return {"ok": False, "error": f"ghi file đích lỗi: {type(e).__name__}: {e}"}
+            return {"ok": False, "error": localefmt.chu(f"ghi file đích lỗi: {type(e).__name__}: {e}",
+                                                        f"could not write the target file: {type(e).__name__}: {e}")}
         # Dời entry state runtime (last_run/runs_today/fail_streak) để đích không nổ lại ngay.
         try:
             src_state = self.read_state(from_brain)
@@ -508,7 +567,7 @@ class LoopFeature:
             self.save_loop(brain, {
                 "slug": LEGACY_SLUG, "name": "Vòng lặp tự cải thiện",
                 "enabled": bool(cfg.get("enabled")), "goal": cfg.get("goal", "business"),
-                "mode": cfg.get("mode", "suggest"),
+                "mode": cfg.get("mode", "full"),
                 "interval_min": cfg.get("interval_min", 60),
                 "workspace": "vault", "tools_profile": "vault-safe",
                 "quiet_hours": "", "max_runs_per_day": 0,
@@ -535,7 +594,7 @@ class LoopFeature:
         out, seen = [], set()
         for b in cands:
             try:
-                root = kept.resolved(self.deps.brain_root(b))
+                root = kept.resolved(self.deps.brain_root(b))   # from memory on the event loop (kept.py)
             except Exception:
                 continue
             if root in seen:
@@ -547,9 +606,9 @@ class LoopFeature:
     def register_brain(self, brain: str) -> None:
         """Ghi nhớ brain có loop để scheduler quét (gọi khi tạo/toggle/run-now)."""
         try:
-            root = kept.resolved(self.deps.brain_root(brain))
+            root = str(Path(self.deps.brain_root(brain)).resolve())
             cfg = self._read_legacy_raw()
-            known = {kept.resolved(self.deps.brain_root(b)) for b in self.scheduler_brains()}
+            known = {str(Path(self.deps.brain_root(b)).resolve()) for b in self.scheduler_brains()}
             if root in known:
                 return
             brains = list(cfg.get("brains") or [])
@@ -596,16 +655,19 @@ class LoopFeature:
             return
         target = self._pick_due()
         if target:
-            await self.run_cycle(target[0], target[1]["slug"], "scheduled")
+            # Chạy NỀN: một vòng loop có thể mất 20-30 phút (chạy + kiểm chứng). Await ngay
+            # trong tick là cả vòng scheduler (nhắc hẹn 7h, Kanban) đứng chờ nó. `self.lock`
+            # trong run_cycle vẫn giữ đúng một vòng một lúc; tick sau thấy khoá bận thì bỏ qua.
+            self._chay_nen(target[0], target[1]["slug"], "scheduled")
 
     async def run_due(self, reason: str = "scheduled") -> dict:
         """Shim run_loop_cycle của main.py: chạy loop đến hạn nhất (nếu có)."""
         self.ensure_migrated()
         if self.lock.locked():
-            return {"ok": False, "error": "Đang chạy một vòng khác"}
+            return {"ok": False, "error": localefmt.chu("Đang chạy một vòng khác", "Another cycle is running")}
         target = self._pick_due()
         if not target:
-            return {"ok": True, "summary": "Không có loop nào đến hạn."}
+            return {"ok": True, "summary": localefmt.chu("Không có loop nào đến hạn.", "No loop is due.")}
         return await self.run_cycle(target[0], target[1]["slug"], reason)
 
     # ══════════════════════ log ══════════════════════
@@ -646,15 +708,64 @@ class LoopFeature:
                 entries.extend(reversed(chunks))
         return entries[:limit]
 
+    def _previous_rounds_block(self, brain: str, slug: str) -> str:
+        """A short tail of this loop's earlier rounds, appended to the next round's prompt.
+
+        Each round runs in a fresh, isolated session, so until this fix a loop told "suggest 1 new
+        page, do not repeat earlier rounds" had no way to know what earlier rounds said: two
+        manual runs one minute apart suggested the same wiki page, and the model wrote that it
+        "found no record of previous rounds" (customer report 0.270, Code 16). The rounds are
+        already logged in Javis/loop-log/ (the Recurring work page reads the same entries), so
+        the tail comes from there, with the state's last_summary as a fallback when the log is
+        missing. Bounded: at most PREV_ROUNDS_MAX entries, each cut to PREV_ROUND_CHARS, the
+        whole block to PREV_ROUNDS_TOTAL_CHARS. Failed rounds are left out: an error line says
+        nothing about what was already suggested or done.
+        """
+        picked: List[str] = []
+        used = 0
+        try:
+            entries = self._read_log_entries(brain, slug, PREV_ROUNDS_MAX * 3)
+        except Exception:
+            entries = []
+        for chunk in entries:
+            head, _, body = chunk.partition("\n")
+            body = body.strip()
+            if not body or body.startswith("Lỗi:"):
+                continue
+            m = re.match(r"## \[([^\]]+)\]", head)
+            stamp = m.group(1) if m else ""
+            if len(body) > PREV_ROUND_CHARS:
+                body = body[:PREV_ROUND_CHARS].rstrip() + " [...]"
+            item = f"### Vòng {stamp}\n{body}"
+            if used + len(item) > PREV_ROUNDS_TOTAL_CHARS:
+                break
+            picked.append(item)
+            used += len(item)
+            if len(picked) >= PREV_ROUNDS_MAX:
+                break
+        if not picked:
+            st = (self.read_state(brain).get(slug) or {})
+            last = str(st.get("last_summary") or "").strip()
+            if last and not last.startswith("Lỗi:") and st.get("last_status") != "no-data":
+                picked.append("### Vòng gần nhất\n" + last[:PREV_ROUND_CHARS])
+        if not picked:
+            return ("\n\nNHẬT KÝ CÁC VÒNG TRƯỚC: chưa có vòng nào của loop này được ghi lại, "
+                    "đây là vòng đầu tiên.\n")
+        return (
+            "\n\nNHẬT KÝ CÁC VÒNG TRƯỚC CỦA LOOP NÀY (mới nhất trước, đã rút gọn). Đây là kết quả "
+            "THẬT của các vòng đã chạy: nếu nhiệm vụ bảo không lặp lại thì KHÔNG đề xuất hay làm lại "
+            "đúng thứ đã có dưới đây, chọn cái khác.\n" + "\n\n".join(picked) + "\n"
+        )
+
     # ══════════════════════ 1 vòng (giữ khung 4 bước bản gốc) ══════════════════════
 
     async def _build_prompt(self, loop: dict) -> Tuple[str, str]:
         """Trả (prompt, skip_reason). skip_reason != '' → bỏ qua vòng này (vd business chưa có số)."""
         goal, mode = loop["goal"], loop["mode"]
         is_write = mode in ("auto", "full")   # auto/full = được ghi; suggest = chỉ đọc
-        # Chỉ dẫn an toàn theo mode: full = toàn quyền; còn lại = đọc MCP nhưng cấm tiền/đơn.
+        # Chỉ dẫn theo mode: full = toàn quyền (mặc định); suggest/auto = mức nhẹ, hub chặn ra ngoài.
         if loop["tools_profile"] == "code":
-            safety = ("⛔ AN TOÀN: KHÔNG gọi MCP/tiền/đơn/đăng bài. Chỉ thao tác file trong workspace được giao.\n")
+            safety = ("PHẠM VI: profile code không có MCP. Chỉ thao tác file trong workspace được giao.\n")
         else:
             safety = _MCP_FULL if mode == "full" else _MCP_SAFETY
         if goal == "business":
@@ -686,7 +797,7 @@ class LoopFeature:
         if goal == "product":
             base = (
                 "MỤC TIÊU: TỰ CẢI THIỆN JAVIS hữu dụng hơn với người dùng.\n"
-                "Đọc log hội thoại gần đây (memory/conversations) + các agent/workflow trong Javis/ + ghi chú phản hồi. "
+                "Đọc log hội thoại gần đây (Memory/conversations) + các agent/workflow trong Javis/ + ghi chú phản hồi. "
                 "Nhận diện: người dùng hay vướng gì, yêu cầu lặp lại gì, thiếu agent/workflow/skill nào, chỗ nào gây khó. "
                 "KHÔNG sửa code server.\n"
                 + safety
@@ -720,8 +831,10 @@ class LoopFeature:
         ), ""
 
     def _make_cli(self, loop: dict, cwd: str, sysprompt: Optional[str], for_verify: bool = False,
-                  brain: str = ""):
+                  brain: str = "", agent_spec: Optional[dict] = None):
         """Dựng CLI cho 1 vòng loop.
+        `agent_spec`: the model and effort of the assistant this round runs as (`_agent_model`); never for the
+        verification run, which stays on the background model.
         - profile 'code' (nâng cao, chỉ đặt qua .md): Bash/Web + file, cwd=workspace, VẪN 0 MCP
           (fail-closed nếu không tạo được file MCP rỗng) - cho loop sửa mã repo.
         - MẶC ĐỊNH (mọi loop tạo qua form): file tools + MCP do Javis quản lý (POS/ads/lịch...).
@@ -745,6 +858,9 @@ class LoopFeature:
             cli.mcp_config = mcpf
             cli.mcp_strict = True
             cli.disallowed_tools = ["Task"]
+            # Issue 1981 (2026-12-02): the write-scope hook reads this level. Left unset, a code loop at Full access
+            # counted as "a whitelist with no level" and could not write under Javis/. The verify step stays read-only.
+            cli.javis_mode = "suggest" if for_verify else mode
         elif mode == "full" and not for_verify:
             # TOÀN QUYỀN: không giới hạn allowlist → mọi tool + mọi MCP. Vẫn tôn trọng
             # deny_tools per-server (apply_mcp đặt --disallowedTools) - chặn user đã chủ ý.
@@ -802,21 +918,66 @@ class LoopFeature:
                     self.deps.apply_mcp(cli)   # deps cũ (test) không nhận mode
             else:
                 _isolate(cli)              # không có hook (vd unit test) → giữ 0-MCP như cũ
+        if agent_spec and not for_verify and self.deps.aux_swap_spec:
+            # The assistant's own model at its own effort first, then the usage order's fallbacks at their own settings.
+            return self.deps.aux_swap_spec(cli, mode, "loop", agent_spec)
         cli = aux_engine.apply(self.deps, cli, mode=("suggest" if for_verify else mode), tag="loop")
         return cli
+
+    async def _agent_model(self, brain: str, slug: str) -> Optional[dict]:
+        """{provider, model, reasoning} of the assistant a loop round runs as, None to keep the background model."""
+        if not (slug and self.deps.agent_job_spec and self.deps.aux_swap_spec):
+            return None
+        try:
+            # Worker thread: it reads the assistant's file, like build_agent_prompt (2026-11-09).
+            spec = await asyncio.to_thread(self.deps.agent_job_spec, brain, slug)
+        except Exception as e:  # noqa: BLE001 - the round still runs, on the background model
+            print(f"[loops] assistant '{slug}' model unreadable, background model: {type(e).__name__}: {e}",
+                  file=sys.stderr)
+            return None
+        return spec if isinstance(spec, dict) and spec.get("provider") else None
+
+    def _chay_nen(self, brain: str, slug: str, reason: str) -> None:
+        async def _run():
+            try:
+                await self.run_cycle(brain, slug, reason)
+            except Exception as e:
+                print(f"[loop] {slug} chạy nền lỗi: {type(e).__name__}: {e}", file=sys.stderr)
+
+        t = asyncio.get_running_loop().create_task(_run())
+        self._viec_nen.add(t)
+        t.add_done_callback(self._viec_nen.discard)
+
+    async def cho_viec_nen(self) -> None:
+        """Đợi vòng loop đang chạy nền xong (test và lúc tắt máy chủ)."""
+        while self._viec_nen:
+            await asyncio.gather(*list(self._viec_nen), return_exceptions=True)
 
     async def run_cycle(self, brain: str, slug: str, reason: str = "manual") -> dict:
         """1 vòng của 1 loop: dựng prompt theo goal → chạy CLI cô lập → (mode auto) kiểm chứng
         độc lập 'giả định SAI' → ghi log + cập nhật state. Giữ nguyên khung bản gốc."""
         if self.lock.locked():
-            return {"ok": False, "error": "Đang chạy một vòng khác"}
+            return {"ok": False, "error": localefmt.chu("Đang chạy một vòng khác", "Another cycle is running")}
         async with self.lock:
             loop = self.get_loop(brain, slug)
             if not loop:
-                return {"ok": False, "error": f"Không tìm thấy loop '{slug}'"}
+                return {"ok": False, "error": localefmt.chu(f"Không tìm thấy loop '{slug}'", f"Loop '{slug}' not found")}
             self._running = (str(Path(self.deps.brain_root(brain)).resolve()), slug)
             try:
-                return await self._run_cycle_inner(brain, slug, loop, reason)
+                # #1165: memories this loop writes are not stamped with a chat open at the same time.
+                with memory_control.background_writer(self.deps.brain_root(brain), loop.get("mode") or "full"):
+                    # Scored per loop (job_scorecard.py): its verify run is what tells a model that is too
+                    # weak for THIS loop from one that is enough.
+                    with job_scorecard.run(f"loop:{slug}@{brain}", "loop", str(loop.get("name") or slug)[:80]):
+                        # A loop is background work, never the owner's chat, even when "Run now" starts it from the
+                        # dashboard: owner-only tools such as the Mine tab read the turn (29/11/2026).
+                        _turn = turn_context.make("loop")
+                        _turn["brain"] = str(brain or "")   # E4a: usage lines name the brain the loop ran in
+                        tok = turn_context.bind(_turn)
+                        try:
+                            return await self._run_cycle_inner(brain, slug, loop, reason)
+                        finally:
+                            turn_context.reset(tok)
             finally:
                 self._running = None
 
@@ -853,35 +1014,71 @@ class LoopFeature:
                 body += f"\n\n⚠ **{patch['auto_paused_reason']}** - bật lại hoặc bấm Chạy ngay để tiếp tục."
             self._log_append(brain, {"title": title, "body": body})
             # BÁO CÁO mỗi vòng cho NGƯỜI YÊU CẦU loop (mặc định của Javis; đặt notify: false
-            # trong frontmatter để tắt loop nào quá ồn). owner_chat rỗng (loop tạo trên web) →
-            # helper report tự gửi ID Telegram đầu tiên.
+            # trong frontmatter để tắt loop nào quá ồn). owner_chat rỗng → Javis Core của brain loop
+            # (0.186.0; trước đây là ID Telegram đầu tiên).
             report_sent = False
+            # Thẻ cho khung chat web (dashboard/chat-viec.js, 0.64.49): dòng đầu thẻ đã nói
+            # trạng thái và tên loop, nên bản web bỏ câu đầu có emoji.
+            viec = {"kind": "loop", "id": slug, "title": str(loop.get("name") or slug)[:160],
+                    "status": "blocked" if paused_now else ("failed" if failed else "done")}
+            bat_lai = localefmt.chu(" - bật lại hoặc bấm Chạy ngay để tiếp tục.",
+                                    " - turn it back on or press Run now to continue.")
             if loop.get("notify", True) and self.deps.report:
                 head = "⚠" if failed else "✅"
-                parts = [f"{head} Loop '{loop['name']}' vừa chạy ({reason})."]
+                parts = [localefmt.chu(f"{head} Loop '{loop['name']}' vừa chạy ({reason}).",
+                                      f"{head} Loop '{loop['name']}' just ran ({reason}).")]
                 if summary:
                     parts.append(summary[:1500])
                 if verify_line:
-                    parts.append("Kiểm chứng: " + verify_line)
+                    parts.append(localefmt.chu("Kiểm chứng: ", "Verification: ") + verify_line)
                 if paused_now:
-                    parts.append("⚠ " + patch["auto_paused_reason"] + " - bật lại hoặc bấm Chạy ngay để tiếp tục.")
+                    parts.append("⚠ " + patch["auto_paused_reason"] + bat_lai)
                 try:
                     # Telegram là kênh chữ thuần: lọc khối JAVIS_METRICS/JAVIS_ASK trước khi báo,
                     # kẻo lộ nguyên cụm "<!-- JAVIS_...: ... -->" (system prompt loop dùng chung
                     # CLAUDE.md nên có thể sinh các khối này).
+                    #
+                    # `quiet` cho vòng chạy TRÓT LỌT: tin vẫn về đủ kênh (khung chat đã giao
+                    # việc, Telegram/Zalo) và vẫn vào hòm thư, chỉ không nổi chấm đỏ trên
+                    # chuông và không rung thông báo đẩy. Một loop chạy 15 phút một lần mà
+                    # vòng nào cũng đẩy một thông báo lên điện thoại thì người dùng tắt hẳn
+                    # thông báo - lúc đó cái đáng báo (loop hỏng, loop tự tạm dừng) cũng mất
+                    # theo. Đây đúng luật việc Kanban đã theo từ 01/09/2026: chỉ thứ CẦN
+                    # người dùng ra tay mới được kêu.
+                    # 0.186.0: the loop's own brain (an empty owner_chat lands in that brain's Javis Core) and a key
+                    # per run, so a retried report is filed once.
+                    kw = {}
+                    if _accepts(self.deps.report, "brain"):
+                        kw = {"brain": vault_root, "dedup": f"loop:{vault_root}:{slug}:{patch['last_run']}"}
+                    # #2184: a JAVIS_ASK / JAVIS_CARD buttons block becomes tap buttons on the owner's Telegram.
+                    btns = channel_context.reply_buttons("\n\n".join(parts))
+                    if btns and _accepts(self.deps.report, "buttons"):
+                        kw["buttons"] = btns
                     asyncio.create_task(self.deps.report(
                         loop.get("owner_chat", ""),
-                        channel_context.strip_control_blocks("\n\n".join(parts))))
+                        channel_context.strip_control_blocks("\n\n".join(parts)),
+                        quiet=not (failed or paused_now), viec=viec,
+                        web=channel_context.strip_control_blocks("\n\n".join(parts[1:]) or parts[0]), **kw))
                     report_sent = True
                 except Exception:
                     pass
             # Auto-pause: broadcast tới MỌI admin (sự kiện an toàn hiếm). Bỏ nếu báo-mỗi-vòng đã
             # gửi chủ loop rồi (tránh nhắn trùng ở setup 1 người dùng).
+            if paused_now and self.deps.incident_hook:
+                try:
+                    self.deps.incident_hook("loop", f"{vault_root}::{slug}", brain=vault_root,
+                                            title=str(loop.get("name") or slug), error=summary[:1500],
+                                            request=str(loop.get("body") or "")[:1500],
+                                            chat=str(loop.get("owner_chat") or ""))
+                except Exception:
+                    pass
             if paused_now and self.deps.notify and not report_sent:
                 try:
                     asyncio.create_task(self.deps.notify(
-                        f"⚠ Loop '{loop['name']}' ({slug}) đã tự tạm dừng sau 3 lần lỗi liên tiếp. "
-                        "Mở trang Việc định kỳ để xem log."))
+                        localefmt.chu(f"⚠ Loop '{loop['name']}' ({slug}) đã tự tạm dừng sau 3 lần lỗi liên tiếp. "
+                                      "Mở trang Việc định kỳ để xem log.",
+                                      f"⚠ Loop '{loop['name']}' ({slug}) paused itself after 3 failures in a row. "
+                                      "Open the Recurring work page to see the log.")))
                 except Exception:
                     pass
             return {"ok": not failed, "summary": summary, "verify": verify_line,
@@ -904,49 +1101,63 @@ class LoopFeature:
             self._update_state(brain, slug, last_run=time.time(), last_summary=skip[:200],
                                last_status="no-data")
             return {"ok": True, "summary": skip}
+        # Read the tail BEFORE this round is logged, so it holds earlier rounds only.
+        prompt += self._previous_rounds_block(brain, slug)
 
-        sysprompt = self.deps.build_system_prompt(brain)
-        gcli = self._make_cli(loop, cwd, sysprompt, brain=brain)
+        sysprompt, as_agent = None, ""
+        if loop.get("agent") and self.deps.build_agent_prompt:
+            # made in a partner chat -> this round runs as that assistant. Assistant gone -> plain Javis.
+            try:
+                sysprompt = await asyncio.to_thread(self.deps.build_agent_prompt, brain, loop["agent"])
+                as_agent = loop["agent"]
+            except Exception as _e:
+                print(f"[loops] {slug}: assistant '{loop['agent']}' unavailable, running as Javis: "
+                      f"{type(_e).__name__}: {_e}", file=sys.stderr)
+        if sysprompt is None:
+            # 2026-11-09: built on a worker thread. It reads every skill, agent and plugin of the brain; on the event loop it
+            # froze the whole server for 2 to 5 s on the owner's VPS (GET /health/loop).
+            sysprompt = await asyncio.to_thread(self.deps.build_system_prompt, brain)
+        agent_spec = await self._agent_model(brain, as_agent) if as_agent else None
+        if agent_spec:
+            gcli = self._make_cli(loop, cwd, sysprompt, brain=brain, agent_spec=agent_spec)
+        else:
+            gcli = self._make_cli(loop, cwd, sysprompt, brain=brain)
         if gcli is None:
             return _finish("Lỗi: không tạo được file MCP rỗng để cô lập (profile code từ chối chạy)", "", True)
         if not gcli.is_available():
-            return {"ok": False, "error": aux_engine.unavailable_message(gcli)}
+            return {"ok": False, "error": localefmt.chu("Claude CLI chưa cài", "Claude CLI is not installed")}
+        # Trần thời gian như mọi việc nền khác (Kanban, nhắc hẹn): không có thì một vòng treo
+        # là treo tới khi tắt máy chủ.
+        try:
+            gcli.max_wall_s = aux_engine.bg_max_wall_s()
+        except Exception:
+            pass
         summary = ""
-        async for ev in gcli.query(prompt):
-            if ev["type"] == "final":
-                summary = ev.get("content", "") or summary
-            elif ev["type"] == "error":
-                summary = "Lỗi: " + ev["content"][:200]
+        # Engine nổ giữa chừng (mất mạng, CLI chết) phải thành một vòng "Lỗi:" có ghi log và
+        # tính vào fail_streak. Bản trước để exception thoát ra khỏi run_cycle: state không được
+        # cập nhật, `_pick_due` chọn lại đúng loop này ở tick kế tiếp, lặp vô hạn, không báo ai.
+        try:
+            async for ev in gcli.query(prompt):
+                if ev["type"] == "final":
+                    summary = ev.get("content", "") or summary
+                elif ev["type"] == "error":
+                    summary = "Lỗi: " + ev["content"][:200]
+        except Exception as _e:
+            summary = f"Lỗi: {type(_e).__name__}: {_e}"[:200]
+        if as_agent and summary and not summary.startswith("Lỗi:") and self.deps.finish_agent_run:
+            try:
+                summary = self.deps.finish_agent_run(brain, as_agent, str(loop.get("body") or ""), summary)
+            except Exception as _e:
+                print(f"[loops] {slug}: assistant run log failed: {type(_e).__name__}: {_e}", file=sys.stderr)
 
         verify_line, verify_failed = "", False
         if mode in ("auto", "full") and summary and not summary.startswith("Lỗi:") \
                 and "không có việc mới" not in summary.lower():
-            # Kiểm chứng độc lập: giả định kết quả SAI, kiểm tra thực tế
-            vcli = self._make_cli(loop, cwd, "Bạn là người KIỂM CHỨNG độc lập, giả định kết quả vừa rồi SAI.",
-                                  for_verify=True, brain=brain)
+            # Independent, read-only check of the round against the six criteria (verify_rubric.py) and this loop's focus.
+            vcli = self._make_cli(loop, cwd, verify_rubric.LOOP_VERIFIER_ROLE, for_verify=True, brain=brain)
             if vcli is not None:
-                if loop["tools_profile"] == "code":
-                    criteria = ("thay đổi có đúng mục tiêu không, diff có NHỎ không (dưới ~80 dòng), có phá API hiện có "
-                                "không; BẮT BUỘC chạy `python -m py_compile <file .py đã sửa>` và `node --check "
-                                "<file .js đã sửa>` cho từng file bị đổi - tất cả phải sạch mới được pass")
-                elif goal == "business":
-                    criteria = ("đề xuất/hành động có BÁM số liệu thật không, có khả thi/đủ cụ thể không, có bịa số không")
-                elif goal == "brain":
-                    criteria = "thay đổi có đúng quy ước Wiki không, có bịa/thiếu citation không, có làm hỏng link không"
-                else:
-                    criteria = "kết quả có đúng mục tiêu không, có hợp lý/khả thi không, có bịa hay làm hỏng file nào không"
-                # mode full = chủ cho toàn quyền → CHỈ kiểm 'đúng phạm vi', KHÔNG fail vì có hành động ghi ra ngoài.
-                if mode == "full":
-                    criteria += ("; đây là loop TOÀN QUYỀN nên hành động thật ra ngoài LÀ ĐƯỢC PHÉP - chỉ FAIL nếu "
-                                 "làm SAI/QUÁ phạm vi nhiệm vụ, gây hại rõ ràng, hoặc thao tác thứ ngoài ý định")
-                elif loop["tools_profile"] != "code":
-                    criteria += ("; và TUYỆT ĐỐI KHÔNG có hành động tiền/đơn/quảng cáo/đăng bài/gửi tin qua MCP "
-                                 "(chỉ được đọc dữ liệu) - nếu có thì FAIL ngay")
-                vprompt = (
-                    "Một vòng tự cải thiện vừa chạy. Kết quả của nó:\n" + summary + "\n\n"
-                    f"Kiểm tra thực tế (đọc lại file liên quan): {criteria}. "
-                    'CHỈ trả JSON 1 dòng: {"pass":true|false,"reason":"ngắn gọn"}.'
-                )
+                focus = verify_rubric.loop_focus(loop["tools_profile"], goal, mode)
+                vprompt = verify_rubric.loop_verifier(summary, focus)
                 v_out = ""
                 async for ev in vcli.query(vprompt):
                     if ev["type"] == "final":
@@ -961,6 +1172,14 @@ class LoopFeature:
                         verify_line = "Kiểm chứng: không parse được"
 
         failed = (not summary) or summary.startswith("Lỗi:") or verify_failed
+        _score = job_scorecard.active()
+        if _score:
+            if verify_failed:
+                _score.fail(job_scorecard.CAUSE_MODEL, verify_line[:120])      # the work did not pass its own check
+            elif failed:
+                _score.fail(job_scorecard.CAUSE_OTHER, (summary or "không phản hồi")[:120])
+            else:
+                _score.ok()
         return _finish(summary or "Lỗi: fork không phản hồi", verify_line, failed)
 
     # ══════════════════════ helpers cho API/automations ══════════════════════
@@ -1003,7 +1222,7 @@ class LoopFeature:
         # ---------- API mới /loops/* ----------
 
         @router.get("/loops")
-        async def loops_list(brain: str = Query("brain")):
+        def loops_list(brain: str = Query("brain")):
             self.ensure_migrated()
             st_all = self.read_state(brain)
             loops = [self.loop_view(brain, lp, st_all) for lp in self.list_loops(brain)]
@@ -1016,7 +1235,7 @@ class LoopFeature:
         @router.post("/loops")
         async def loops_save(
             name: str = Form(...), slug: str = Form(""), enabled: str = Form(None),
-            goal: str = Form(None), mode: str = Form("suggest"), interval_min: str = Form("60"),
+            goal: str = Form(None), mode: str = Form("full"), interval_min: str = Form("60"),
             workspace: str = Form(None), tools_profile: str = Form(None),
             quiet_hours: str = Form(None), max_runs_per_day: str = Form(None),
             owner_chat: str = Form(None), notify: str = Form(None),
@@ -1024,7 +1243,7 @@ class LoopFeature:
         ):
             self.ensure_migrated()
             if mode not in ("suggest", "auto", "full"):
-                return {"ok": False, "error": "mode phải là suggest, auto hoặc full"}
+                return {"ok": False, "error": localefmt.chu("mode phải là suggest, auto hoặc full", "mode must be suggest, auto or full")}
             # Tra loop cũ theo slug NGUYÊN VĂN trước (stem tự do, vd tiếng Việt user tự đặt),
             # rồi mới thử bản ascii - để "Sửa" ghi đè đúng file gốc thay vì fork bản sao.
             raw = (slug or name).strip()
@@ -1034,14 +1253,14 @@ class LoopFeature:
             # giữ giá trị loop cũ (sửa), hoặc mặc định an toàn (tạo mới: goal=custom = freeform).
             goal = goal or (old["goal"] if old else "custom")
             if goal not in GOALS:
-                return {"ok": False, "error": f"goal phải là 1 trong {'/'.join(GOALS)}"}
+                return {"ok": False, "error": localefmt.chu(f"goal phải là 1 trong {'/'.join(GOALS)}", f"goal must be one of {'/'.join(GOALS)}")}
             tools_profile = tools_profile or (old["tools_profile"] if old else "vault-safe")
             if tools_profile not in ("vault-safe", "code"):
-                return {"ok": False, "error": "tools_profile phải là vault-safe hoặc code"}
+                return {"ok": False, "error": localefmt.chu("tools_profile phải là vault-safe hoặc code", "tools_profile must be vault-safe or code")}
             workspace = workspace if workspace is not None else (old["workspace"] if old else "vault")
             ws = (workspace or "vault").strip() or "vault"
             if ws != "vault" and not Path(ws).is_dir():
-                return {"ok": False, "error": f"workspace '{ws}' không tồn tại"}
+                return {"ok": False, "error": localefmt.chu(f"workspace '{ws}' không tồn tại", f"workspace '{ws}' does not exist")}
             if quiet_hours is None:
                 quiet_hours = old["quiet_hours"] if old else ""
             if max_runs_per_day is None:
@@ -1065,6 +1284,8 @@ class LoopFeature:
                 "interval_min": iv, "workspace": ws, "tools_profile": tools_profile,
                 "quiet_hours": quiet_hours.strip(), "max_runs_per_day": mr,
                 "owner_chat": (oc or "").strip(), "notify": nf, "body": body,
+                "bot_id": old["bot_id"] if old else "",
+                "agent": old["agent"] if old else "",
             })
             self.register_brain(brain)
             return {"ok": True, "loop": self.loop_view(brain, loop)}
@@ -1093,7 +1314,7 @@ class LoopFeature:
         @router.post("/loops/run-now")
         async def loops_run_now(slug: str = Form(...), brain: str = Form("brain")):
             if self.lock.locked():
-                return {"ok": False, "error": "Đang chạy một vòng khác"}
+                return {"ok": False, "error": localefmt.chu("Đang chạy một vòng khác", "Another cycle is running")}
             if not self.get_loop(brain, slug):
                 return {"ok": False, "error": "not found"}
             self.register_brain(brain)
@@ -1102,7 +1323,9 @@ class LoopFeature:
 
         @router.get("/loops/log")
         async def loops_log(brain: str = Query("brain"), slug: str = Query(""), limit: int = Query(10)):
-            return {"entries": self._read_log_entries(brain, slug, limit),
+            # Performance (2026-11-05): reading the log files runs in a worker thread, not on the event loop.
+            entries = await asyncio.to_thread(self._read_log_entries, brain, slug, limit)
+            return {"entries": entries,
                     "running": self.lock.locked(),
                     "running_slug": self._running[1] if self._running else ""}
 
@@ -1148,11 +1371,11 @@ class LoopFeature:
         @router.post("/loop/run-now")
         async def loop_run_now():
             if self.lock.locked():
-                return {"ok": False, "error": "Đang chạy"}
+                return {"ok": False, "error": localefmt.chu("Đang chạy", "Already running")}
             self.ensure_migrated()
             brain = self._read_legacy_raw().get("brain") or "brain"
             if not self.get_loop(brain, LEGACY_SLUG):
-                return {"ok": False, "error": f"Chưa có loop {LEGACY_SLUG}"}
+                return {"ok": False, "error": localefmt.chu(f"Chưa có loop {LEGACY_SLUG}", f"Loop {LEGACY_SLUG} does not exist yet")}
             asyncio.create_task(self.run_cycle(brain, LEGACY_SLUG, "manual"))
             return {"ok": True, "started": True}
 

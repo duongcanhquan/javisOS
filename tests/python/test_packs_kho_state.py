@@ -17,7 +17,7 @@ Ba luật mà test này canh, và cả ba đều là luật an toàn chứ khôn
    `override` trong spec 1.
 
 2. **Connector từ gói luôn bắt đầu ở mức chỉ đọc**, bất kể manifest khai gì. Nâng quyền là
-   việc của người dùng, theo TỪNG TÀI KHOẢN, ở trang Kết nối nơi cảnh báo rủi ro đã có sẵn.
+   việc của người dùng, theo TỪNG TÀI KHOẢN, ở trang Ứng dụng nơi cảnh báo rủi ro đã có sẵn.
 
 3. **Hỏng thì thiếu, không bao giờ thừa.** Mọi lỗi dẫn tới "gói đó không nạp" kèm lý do đọc
    được, chứ không bao giờ dẫn tới nạp một phần hay làm kho gốc xấu đi.
@@ -28,6 +28,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import mcp_catalog
@@ -227,7 +228,11 @@ with tempfile.TemporaryDirectory() as td:
 
         # ─────────────── 7. Cache đổi theo đĩa ───────────────
         shutil.rmtree(kho / "acme.demo")
-        check("xoá thư mục gói thì connector biến mất ở lần load kế (không cần khởi động lại)",
+        # 2026-11-09: a hand edit of the packs folder is trusted-but-unchecked for a moment (packs.SIGNATURE_S,
+        # mcp_catalog.CHECK_S: these checks ran on every tool list and froze a VPS); changes made through Javis
+        # call invalidate() and show at once. So: gone within a couple of seconds, still with no restart.
+        time.sleep(max(packs.SIGNATURE_S, mcp_catalog.CHECK_S) + 0.1)
+        check("xoá thư mục gói thì connector biến mất sau vài giây (không cần khởi động lại)",
               len(mcp_catalog.load()) == so_goc)
 
         # ─────────────── 8. Chốt đường dẫn khi phục vụ file ───────────────

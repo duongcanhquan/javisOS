@@ -40,10 +40,13 @@ def check(name, cond, them=""):
 _hub = (SERVER / "mcp_hub.py").read_text(encoding="utf-8")
 _disc = _hub.split("async def discover_all(", 1)[1].split("\ndef registry_inventory(", 1)[0]
 check("CANARY: hub lấy MỌI kết nối đang bật cho mọi vault (không lọc theo brain)",
-      "mcp_store.resolved(enabled_only=True)" in _disc and "brain" not in _disc.split("conns = ")[1].split("\n")[0])
+      # 0.64.16: lời gọi chạy qua asyncio.to_thread (không chặn loop), nên nhận cả hai dạng.
+      ("mcp_store.resolved(enabled_only=True)" in _disc
+       or "asyncio.to_thread(mcp_store.resolved, enabled_only=True)" in _disc)
+      and "brain" not in _disc.split("conns = ")[1].split("\n")[0])
 check("CANARY: kho kết nối không có cột brain",
       "brain" not in (SERVER / "mcp_store.py").read_text(encoding="utf-8").split("def add_connection", 1)[1].split("def update_connection", 1)[0])
-check("CANARY: trang Kết nối không có mục 'gắn nguồn cho brain' (mục đó không tồn tại)",
+check("CANARY: trang Ứng dụng không có mục 'gắn nguồn cho brain' (mục đó không tồn tại)",
       "gắn nguồn" not in (ROOT / "dashboard" / "console.js").read_text(encoding="utf-8"))
 
 # ---- 2. javis_connections nói đúng bệnh ----------------------------------------
@@ -60,7 +63,7 @@ check("kết nối đang bật, chưa có lỗi thì không bị dán trạng th
 ra2 = json.loads(mcp_hub._connections_json(bo_qua={cid}))
 rec2 = next(r for r in ra2 if r.get("label") == "POS Thử")
 check("CANARY: nguồn dò hụt thì trạng thái nói nguồn đang hỏng, không phải chưa gắn brain",
-      "KHÔNG DÒ ĐƯỢC" in rec2.get("trang_thai", "") and "Kết nối" in rec2.get("trang_thai", ""),
+      "KHÔNG DÒ ĐƯỢC" in rec2.get("trang_thai", "") and "Ứng dụng" in rec2.get("trang_thai", ""),   # 2026-12-14: the page is named Apps
       rec2.get("trang_thai"))
 mcp_store.toggle_connection(cid)
 ra3 = json.loads(mcp_hub._connections_json())
@@ -70,7 +73,7 @@ check("nguồn đang tắt thì nói đang tắt và bật lại là mọi brain
 check("mô tả tool javis_connections cũng nói dùng chung cho mọi brain",
       "DÙNG CHUNG cho mọi brain" in _hub)
 check("danh sách nguồn dò hụt được đưa vào javis_connections",
-      "_connections_json(include_ambient, hidden, bo_qua)" in _hub)
+      "_connections_json(include_ambient, hidden, bo_qua," in _hub)
 
 print()
 if _fails:

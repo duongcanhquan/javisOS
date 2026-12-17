@@ -64,9 +64,9 @@ for host in ("127.0.0.1:7777/static",          # tiền tố trong _AUTH_PUBLIC_
 
 # Phải là ĐÚNG 401. Nếu chỉ đòi "khác 200" thì ca chưa vá cũng lọt: hàng rào mở ra rồi,
 # endpoint mới là chỗ trả 422 vì thiếu field - đọc vội tưởng đã chặn.
-check("Host méo POST /agents trả 401 (chặn ở hàng rào, không phải 422 ở endpoint)",
-      cl.post("/agents", headers={"host": "127.0.0.1:7777/static"},
-              json={"name": "x"}).status_code == 401)
+check("Host méo POST /kanban/task trả 401 (chặn ở hàng rào, không phải 422 ở endpoint)",
+      cl.post("/kanban/task", headers={"host": "127.0.0.1:7777/static"},
+              json={"title": "x"}).status_code == 401)
 
 # ---- 2) Host méo bị chặn thẳng ở web_security, không chỉ "không lọt" ----
 for xau in ("127.0.0.1:7777/static", "a.com@evil.com", "a.com\\static", "a b.com",

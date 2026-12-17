@@ -36,17 +36,19 @@ def check(name, cond):
         _fails.append(name)
 
 
-_VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::([-?])([^}]*))?\}")
+_VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::([-?+])([^}]*))?\}")
 
 
 def expand(text, env):
-    """Bung ${VAR}, ${VAR:-mặc định}, ${VAR:?lỗi} đúng như docker compose làm.
+    """Bung ${VAR}, ${VAR:-mặc định}, ${VAR:?lỗi}, ${VAR:+thay thế} đúng như docker compose làm.
 
     Tự làm thay vì gọi `docker compose config` để test chạy được ở CI không có Docker.
     """
     def _one(m):
         ten, dau, phu = m.group(1), m.group(2), m.group(3)
         v = env.get(ten, "")
+        if dau == "+":                 # 0.302.0: nhãn Traefik chỉ có Host(...) khi DOMAIN_NAME có giá trị
+            return phu if v else ""
         if v:
             return v
         if dau == "-":
@@ -91,6 +93,17 @@ check("compose VPS: watchtower mang tên của bản",
 # Watchtower ghi cứng "javis" thì bản này đi cập nhật và restart container của bản KHÁC.
 check("compose VPS: watchtower theo dõi ĐÚNG container của bản mình",
       str(vps["watchtower"]["command"]).strip() == "javis-shop")
+
+# Watchtower của Hostinger (thêm ở 0.55.56) phải tách bạch y như bên compose VPS: trùng tên
+# container là stack thứ hai chết lúc deploy, còn ghi cứng "javis" ở `command` là Watchtower của
+# bản này đi cập nhật rồi RESTART container của bản kia - hỏng ngang việc của người khác.
+_hwt = load("docker-compose.hostinger.yml", BAN2)["services"]["watchtower"]
+check("Hostinger: watchtower mang tên của bản",
+      _hwt["container_name"] == "javis-shop-watchtower")
+check("Hostinger: watchtower theo dõi ĐÚNG container của bản mình",
+      str(_hwt["command"]).strip() == "javis-shop")
+check("Hostinger: watchtower KHÔNG mở ra Traefik (container nội bộ)",
+      "traefik.enable=false" in " ".join(_hwt.get("labels") or []))
 
 host = load("docker-compose.hostinger.yml", BAN2)["services"]["javis"]
 check("Hostinger: container mang tên của bản", host["container_name"] == "javis-shop")
@@ -148,7 +161,7 @@ check("install.sh: ghi unit theo tên bản, không đè javis.service",
       '/etc/systemd/system/$SVC.service' in ins)
 check("install.sh: không còn --port 7777 đóng cứng", "--port 7777" not in ins)
 check("install.sh: chặn tên có ký tự lạ trước khi ghi vào /etc/systemd",
-      "JAVIS_NAME chi duoc dung" in ins)
+      "JAVIS_NAME may only contain" in ins)
 
 upd = src("update.sh")
 check("update.sh: đọc JAVIS_NAME từ .env của thư mục đang đứng", "JAVIS_NAME" in upd)
@@ -184,7 +197,7 @@ check("không còn đường dẫn javis.config.toml đóng cứng trong server/
 # ============================================================
 # 6. Tài liệu phải có đường đi, không thì tính năng coi như không tồn tại
 # ============================================================
-docs = src("DEPLOY.md") + src("README.md")
+docs = src("DEPLOY.md") + src("docs/i18n/vi/README.md")
 check("DEPLOY/README có mục cài nhiều bản", "nhiều bản" in docs.lower())
 for f in ("docker-compose.proxy.yml", "docker-compose.multi.yml"):
     check(f"tài liệu nhắc tới {f}", f in docs)

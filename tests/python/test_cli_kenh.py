@@ -18,7 +18,7 @@ Bốn thứ file này canh, theo đúng thứ tự rủi ro.
 4. **Luật Unix của CLI.** Câu trả lời ra stdout, mọi thứ khác ra stderr. Hỏng luật đó thì
    `javis "..." > ghi-chu.md` dính spinner vào giữa nội dung.
 """
-from _paths import ROOT, SERVER  # noqa: E402,F401
+from _paths import ROOT, SERVER, moi_duong_dan  # noqa: E402,F401
 import asyncio
 import json
 import os
@@ -47,14 +47,18 @@ _SRC = (ROOT / "server" / "main.py").read_text(encoding="utf-8")
 # ============================================================
 # 1. Chat qua HTTP dùng lại vỏ của Telegram
 # ============================================================
-_paths = [r.path for r in main.app.routes]
+# moi_duong_dan: đi đệ quy qua router con - đọc thẳng app.routes NỔ AttributeError từ
+# fastapi 0.141 (đối tượng bọc _IncludedRouter không có .path). Xem _paths.moi_route().
+_paths = moi_duong_dan(main.app)
 check("có endpoint chat một lượt", "/chat" in _paths)
 check("có endpoint chat dạng luồng", "/chat/stream" in _paths)
 
 # CANARY quan trọng nhất của cả file: hai endpoint phải gọi _tg_answer với channel="cli",
 # không được có lõi riêng.
+# The closing parenthesis is not pinned, for the same reason as the line below: the `agent`
+# field of /chat goes on through this very call.
 check("CANARY: lượt CLI đi qua đúng vỏ chung, không đẻ lõi thứ hai",
-      'await _tg_answer(message, meta=meta, progress=progress, channel="cli")' in _SRC)
+      'await _tg_answer(message, meta=meta, progress=progress, channel="cli"' in _SRC)
 # Không ghim dấu đóng ngoặc: thứ cần canh là vỏ chung CÓ tham số kênh, không phải vỏ chung
 # vĩnh viễn không được thêm tham số nào nữa (Bot chuyên trách thêm `bot=None` ở 0.19.0).
 check("vỏ chung nhận tham số kênh", 'async def _tg_answer(text, meta=None, progress=None, channel="telegram"' in _SRC)
@@ -146,7 +150,7 @@ check("chặn dò được kiểm TRƯỚC khi băm", "if cfgmod.token_ip_banned
 # Nhánh token phải nằm SAU nhánh cookie: dashboard gọi hàng chục request mỗi lần mở trang,
 # bắt nó đọc file token mỗi lần là trả giá cho một thứ nó không dùng.
 check("nhánh token đặt sau nhánh cookie",
-      _SRC.index("cfgmod.valid_session(request.cookies") < _SRC.index("if not _token_ok(request, path)"))
+      _SRC.index("cfgmod.session_user(request.cookies") < _SRC.index("if not _token_ok(request, path)"))
 
 
 # ============================================================
@@ -155,9 +159,8 @@ check("nhánh token đặt sau nhánh cookie",
 _khoi = channel_context.build_channel_block("cli", {"host": "macbook"})
 check("khối kênh nhận diện đúng nguồn", "Javis CLI" in _khoi)
 check("có tên máy để Javis biết đang nói với ai", "macbook" in _khoi)
-check("CANARY: cấm bảng markdown trong terminal", "không dùng bảng" in _khoi.lower()
-      or "TUYỆT ĐỐI không dùng bảng" in _khoi)
-check("CANARY: cấm nhúng ảnh, bắt in đường dẫn", "ĐƯỜNG DẪN TUYỆT ĐỐI" in _khoi)
+check("CANARY: cấm bảng markdown trong terminal", "NEVER use tables" in _khoi)
+check("CANARY: cấm nhúng ảnh, bắt in đường dẫn", "ABSOLUTE PATH" in _khoi)
 # Khối của web dạy công thức "chat_id":"web:..." - lọt sang CLI là Javis gắn sai người nhận.
 check("CANARY: không lẫn công thức của kênh web", "web:" not in _khoi)
 
@@ -224,6 +227,57 @@ try:
     check("cờ đứng trước câu hỏi vẫn hiểu", _goi.get("cau") == "hôm nay thế nào")
 finally:
     cli_main.cmd.hoi = _goc_hoi
+
+# --agent <slug>: the turn runs as that agent of the brain. The option takes a value, so the slug
+# must never leak into the question (the quick path used to keep only the words without "-").
+_seen = {}
+_goc_hoi, _goc_chat = cli_main.cmd.hoi, cli_main.cmd.chat
+cli_main.cmd.hoi = lambda args, cau, session="": _seen.update(cau=cau, agent=getattr(args, "agent", None)) or 0
+cli_main.cmd.chat = lambda args: _seen.update(chat_agent=getattr(args, "agent", None)) or 0
+try:
+    cli_main.main(["--agent", "quick-check", "kiểm tra merchant.example"])
+    check("--agent before the question: slug goes to the option, not into the question",
+          _seen.get("agent") == "quick-check" and _seen.get("cau") == "kiểm tra merchant.example")
+    _seen.clear()
+    cli_main.main(["--brain", "brain", "hôm nay thế nào"])
+    check("--brain with a value that is also a command name still asks the question",
+          _seen.get("cau") == "hôm nay thế nào")
+    _seen.clear()
+    cli_main.main(["chat", "--agent", "quick-check"])
+    check("javis chat --agent <slug> keeps the agent", _seen.get("chat_agent") == "quick-check")
+    _seen.clear()
+    cli_main.main(["--agent", "quick-check", "chat"])
+    check("javis --agent <slug> chat keeps the agent", _seen.get("chat_agent") == "quick-check")
+    _seen.clear()
+    cli_main.main(["hôm nay thế nào"])
+    check("no --agent: the agent stays empty", not _seen.get("agent"))
+finally:
+    cli_main.cmd.hoi, cli_main.cmd.chat = _goc_hoi, _goc_chat
+
+
+class _FakeClient:
+    def __init__(self):
+        self.sent = []
+
+    def post(self, path, data):
+        self.sent.append((path, dict(data)))
+        return {"ok": True, "text": "(fake answer)", "files": []}
+
+
+_fake = _FakeClient()
+_goc_client = cli_main.cmd._client
+cli_main.cmd._client = lambda args: _fake
+try:
+    _args = cli_main._parser().parse_args(["-q", "--agent", "quick-check"])
+    cli_main.cmd.hoi(_args, "câu hỏi")
+    _args = cli_main._parser().parse_args(["-q"])
+    cli_main.cmd.hoi(_args, "câu hỏi")
+finally:
+    cli_main.cmd._client = _goc_client
+check("--agent is sent as the `agent` form field of /chat",
+      _fake.sent and _fake.sent[0][0] == "/chat" and _fake.sent[0][1].get("agent") == "quick-check")
+check("without --agent no `agent` field is sent (a plain question is unchanged)",
+      len(_fake.sent) == 2 and "agent" not in _fake.sent[1][1])
 
 print()
 if _fails:

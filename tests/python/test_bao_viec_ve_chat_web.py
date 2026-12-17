@@ -25,12 +25,18 @@ import re
 import sys
 import tempfile
 
-os.environ.setdefault("JAVIS_STATE_DIR", tempfile.mkdtemp(prefix="javis-push-test-"))
-
 from _paths import ROOT, SERVER  # noqa: E402,F401  - nạp server/ vào sys.path
+
+os.environ.setdefault("JAVIS_STATE_DIR", tempfile.mkdtemp(prefix="javis-push-test-"))
 
 import channel_context  # noqa: E402
 import main  # noqa: E402
+
+# 0.403.0: Javis Core rings only urgent notices by default (that default is tested in test_notify_commander.py). This
+# file checks how important notices are routed, so every group rings from "important" up, as before 0.403.0.
+import notify_policy  # noqa: E402
+for _g in notify_policy.GROUPS:
+    notify_policy.set_mode(_g, "important")
 
 APP = (ROOT / "dashboard" / "app.js").read_text(encoding="utf-8")
 CLAUDE_MD = (ROOT / "CLAUDE.md").read_text(encoding="utf-8")
@@ -110,7 +116,8 @@ async def _run():
     check("báo lặng vẫn tính là đã tới người dùng", ok6 is True)
     check("báo lặng KHÔNG cộng thêm số chưa đọc (chuông không nổi chấm đỏ)",
           inbox_mod.so_chua_doc() == truoc)
-    thu = inbox_mod.danh_sach(5)
+    # 2026-11-19: a result in a chat with its own red dot is filed hidden (out of the bell list, still kept).
+    thu = inbox_mod.danh_sach(5, include_hidden=True)
     check("nhưng thư VẪN nằm trong hòm để mở ra xem lại",
           bool(thu) and "Lấy bảng giá" in (thu[0].get("body") or ""))
     check("và thư đó được đánh dấu đã đọc sẵn", bool(thu) and thu[0].get("read") is True)
@@ -120,7 +127,8 @@ async def _run():
     # Ngược lại: mặc định (việc kẹt / chờ duyệt) phải KÊU như cũ. Đây là vế dễ mất nhất khi
     # ai đó sau này đổi mặc định của `quiet` cho gọn.
     truoc2 = inbox_mod.so_chua_doc()
-    await main._notify_owner(main.WEB_CHAT_PREFIX + SID, "⚠ Việc 'Ramp ngân sách' bị chặn.")
+    # tasks.py marks a blocked or review report "urgent" (it waits on the owner), the kind the bell keeps.
+    await main._notify_owner(main.WEB_CHAT_PREFIX + SID, "⚠ Việc 'Ramp ngân sách' bị chặn.", level="urgent")
     check("việc kẹt VẪN cộng số chưa đọc (vẫn kêu)", inbox_mod.so_chua_doc() == truoc2 + 1)
 
 
@@ -133,12 +141,12 @@ check("khối kênh dashboard nêu mã phiên chat hiện tại", "abc123" in bl
 check("dạy Javis gắn chat_id 'web:<sid>' khi giao việc", '"chat_id":"web:abc123"' in blk)
 check("dạy Javis gắn owner_chat cho loop", 'owner_chat: "web:abc123"' in blk)
 check("cấm hứa ngồi đợi rồi tổng hợp",
-      "KHÔNG hứa" in blk and "đợi các agent chạy xong" in blk)
+      "NEVER promise" in blk and "wait for the agents to finish" in blk)
 check("chỉ đường thay thế: giao thêm việc tổng hợp bằng deps", "deps" in blk)
 
 # Không có mã phiên (đường gọi cũ) thì không được vỡ, chỉ là thiếu khối đó.
 blk0 = channel_context.build_channel_block("dashboard", port=7777)
-check("thiếu mã phiên vẫn dựng được khối kênh, không nổ", "Dashboard web Javis" in blk0)
+check("thiếu mã phiên vẫn dựng được khối kênh, không nổ", "Javis web dashboard" in blk0)
 check("thiếu mã phiên thì không bịa ra hướng dẫn web:", "web:" not in blk0)
 
 # Telegram giữ nguyên đường cũ.
@@ -159,6 +167,47 @@ check("push KHÔNG đụng turns[sid] (lượt đang chạy vẫn stream bình t
 check("đang xem phiên khác thì vẫn làm tươi Lịch sử để phiên đó nổi lên",
       "notifySessions();" in _body)
 
+
+# ─────────── 3b. Khung chat nhận ĐỦ kết quả, kênh ngoài nhận bản gọn ───────────
+# Chủ repo báo 2026-09-08: "việc ngầm chạy xong nó không đẩy hết kết quả lên màn chat hiện tại,
+# và nó để luôn ở trang Việc". Đúng: `TaskRunner._report` cắt kết quả còn 240 ký tự cho MỌI
+# kênh. Cắt vậy hợp với Telegram (liếc trên điện thoại) nhưng sai với khung chat - người ta vừa
+# ngồi đó giao việc, nhận lại một mẩu cụt kèm lời mời sang trang khác đọc nốt.
+SID2 = "sid_test_day_du"
+DAI = "Dòng đầu.\n" + ("nội dung rất dài " * 300)
+
+
+async def _run_day_du():
+    store = main.get_store()
+    store.get_or_create(SID2, brain="brain", engine="cli", model="x")
+    await main._notify_owner(main.WEB_CHAT_PREFIX + SID2, DAI, ngan="Xong. Xem trang Việc.")
+    msgs = store.get_messages(SID2)
+    noi_dung = (msgs[-1]["content"] if msgs else "")
+    check("CANARY: khung chat web nhận ĐỦ kết quả, không bị cắt còn một mẩu",
+          len(noi_dung) > 2000 and "nội dung rất dài" in noi_dung)
+
+    # Kênh ngoài thì ngược lại: nhận bản gọn, và phải đi qua đúng cửa `_gui_qua_kenh`.
+    da_gui = []
+    that = main._gui_qua_kenh
+
+    async def _bat(owner_chat, text, **kw):
+        da_gui.append((owner_chat, text, kw))
+        return True, ""
+
+    main._gui_qua_kenh = _bat
+    try:
+        await main._notify_owner("123456", DAI, ngan="Xong. Xem trang Việc.")
+    finally:
+        main._gui_qua_kenh = that
+    check("bản rút gọn được chuyển xuống tầng kênh",
+          bool(da_gui) and da_gui[0][2].get("ngan") == "Xong. Xem trang Việc.")
+
+
+asyncio.run(_run_day_du())
+
+# Trần Telegram 4096 ký tự: báo cáo dài đi thành nhiều tin (#2470), không cắt ở tin đầu. Kiểm ở
+# tests/python/test_telegram_report_format.py; ở đây chỉ canh hàm cắt cũ không quay lại.
+check("CANARY: không còn hàm cắt báo cáo Telegram ở 3900 ký tự", not hasattr(main, "_cat_cho_tg"))
 
 # ─────────── 4. System prompt ───────────
 check("system prompt nêu 3 kênh nhận báo theo nơi giao việc",

@@ -7,8 +7,10 @@ giờ nhận bản skill mới; brain ngoài (path:) không có gì; đổi brai
 
 Kiến trúc mới - 2 tầng rõ ràng:
   - TẦNG HỆ THỐNG (đi theo repo/image, update theo phiên bản app):
-      <project>/.claude/skills/<slug>/SKILL.md   - skill hệ thống (nguồn chuẩn; chat cwd=/app
-                                                    nên Claude Code nạp NATIVE, không phụ thuộc brain)
+      <project>/.claude/skills/<slug>/SKILL.md   - skill hệ thống (nguồn chuẩn; được cài vào TỪNG
+                                                    brain qua sync có manifest rồi mirror, nên Claude
+                                                    Code cwd=brain vẫn nạp NATIVE - từ 0.55.58 chat
+                                                    cũng chạy cwd=brain, không còn cwd=/app)
       <project>/system/loops/<slug>.md            - loop hệ thống (template, placeholder {today})
       <project>/system/agents/<slug>.md           - agent dùng chung (Studio không còn bắt buộc)
       <project>/system/workflows/<slug>.md        - workflow dùng chung
@@ -102,14 +104,13 @@ def _norm_text(text: str) -> str:
 
 def _split_frontmatter(text: str):
     """Trả (meta dict, body). Không có frontmatter → ({}, text)."""
-    if (text or "").startswith("---"):
-        parts = text.split("---", 2)
-        if len(parts) >= 3:
-            try:
-                meta = fastyaml.safe_load(parts[1]) or {}
-            except Exception:
-                meta = {}
-            return (meta if isinstance(meta, dict) else {}), parts[2]
+    parts = fastyaml.split_frontmatter(text)
+    if parts:
+        try:
+            meta = fastyaml.safe_load(parts[0]) or {}
+        except Exception:
+            meta = {}
+        return (meta if isinstance(meta, dict) else {}), parts[1]
     return {}, (text or "")
 
 
@@ -432,7 +433,9 @@ def _copy_skill_md_capped(src: Path, dst: Path) -> None:
     """copy2 nhưng rút description quá dài. Bất kỳ trục trặc nào -> chép nguyên như cũ."""
     try:
         import skill_router
-        cap = skill_router.SKILL_DESC_MAX
+        # The short form (150): Claude Code lists every mirrored skill with its description at the head of each
+        # session. Javis's own router reads the whole text from `skills/` (skill_finder).
+        cap = skill_router.SKILL_SUMMARY_MAX
         text = src.read_text(encoding="utf-8")
         new = _cap_desc(text, cap)
         if new is None:
@@ -780,13 +783,23 @@ LEGACY_HASHES.update({
         # bản v0.9.70 (trước khi vá I1 final-fix-gd2: mục Loop dạy gõ YAML tay, không gọi
         # javis_schedule; thiếu owner_chat/goal trong template)
         "b399b173c59b4a6c61fdf294944aec06e9cd6cdcd28d02cabaf1cbb424dc844b",
+        # bản 0.96.1 (trước khi agent đổi từ `group` sang `tags` ở 0.100.0)
+        "407a1eebf9248304be7d7d9db11d627afb38ef2fdb446661f8a68df776acd8f2",
+        # 0.227.0 (before the agent template gained model_provider, 0.228.0)
+        "886c8abf0fbc02bf7d605cc398ae75e2e5e1505d3f9333679abf6ea0a7f5b8e2",
+        # before the plugin section switched to the javis_plugin tool (2026-10-25)
+        "614d78decdd8501f983bbb1fc14a7de491f1bdbc28817b062c87a3dfaaec8b8e",
     },
     # ingest-source bản trước contextual-retrieval (v0.9.33) = 313675bc... đã có ở trên
     "skills/lint-wiki": {
         "d12ab25e78405804c378af7ffb13c136d5fd6639cd5140b17231a533704b8bc8",
+        # before it started from javis_wiki op=map (2026-12-03)
+        "68e678ad331e4a93bfa5fb0e8b173ea9fa9be83a0e47315d64c41346b9dd9e60",
     },
     "skills/query-wiki": {
         "de1f90fb9094ea7ab66fef95b62f0c8627058599165bb0ba1ae99e40163eb261",
+        # before it searched with javis_wiki instead of reading wiki/index.md (2026-12-03)
+        "e02eb3ba911b3bd7f1ef79447e5b37d8f7368f3c4793504af0851272f6325d4d",
     },
 })
 

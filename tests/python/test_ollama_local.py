@@ -12,7 +12,7 @@ Phần đông người dùng chạy Javis trong Docker/VPS, nơi `localhost` là
 Đó đúng là lý do provider ollama local bị chặn cố ý từ đầu (server/config.py), nên mọi thứ ở
 đây phải chứng minh là nó không lặp lại giả định cũ.
 """
-from _paths import ROOT, SERVER  # noqa: E402,F401
+from _paths import ROOT, SERVER, moi_duong_dan  # noqa: E402,F401
 import json
 import os
 import sys
@@ -217,7 +217,10 @@ check("đóng luồng bằng một mốc riêng, client biết dừng đọc",
 # Ollama không có endpoint huỷ, và pull sau tự tiếp tục từ chỗ dở theo digest. Một endpoint
 # /pull/cancel sẽ là API không làm gì cả - một lời hứa suông.
 check("KHÔNG bịa ra endpoint huỷ tải",
-      not any(getattr(r, "path", "") == "/ollama-local/pull/cancel" for r in main.app.routes))
+      # moi_duong_dan: đi đệ quy. Phép thử này đo sự VẮNG MẶT, nên đọc thẳng app.routes là
+      # nguy hiểm nhất: từ fastapi 0.141 nó không thấy route trong router con, và một endpoint
+      # huỷ có thật nằm trong đó sẽ khiến phép thử XANH OAN.
+      "/ollama-local/pull/cancel" not in moi_duong_dan(main.app))
 
 # ---- 4b. Trỏ nhầm vào WEB SERVER: phải nói đúng bệnh, không phải mã số trần ----
 # Vụ thật 02/09: gõ thiếu cổng -> trúng web server của chính VPS -> nó đá HTTPS bằng 301, và
@@ -319,7 +322,8 @@ import deploy_info  # noqa: E402
 import re as _re  # noqa: E402
 # Soi phần MÃ THẬT: chú thích vẫn được nhắc con số cũ để giải thích vì sao nó sai, nhưng
 # nhắc trong chú thích thì không ai điền nhầm được.
-_ma_js = _re.sub(r"^\s*//.*$", "", (ROOT / "dashboard" / "console.js").read_text(encoding="utf-8"),
+# 2026-12-14: the Models page moved from console.js to console-models.js and the Apps page to console-apps.js (lazy groups "models" and "apps").
+_ma_js = _re.sub(r"^\s*//.*$", "", (ROOT / "dashboard" / "console-models.js").read_text(encoding="utf-8"),
                  flags=_re.M)
 check("CANARY: không còn viết cứng 172.17.0.1 ở giao diện", "172.17.0.1" not in _ma_js)
 check("không chạy Docker thì không có cổng cầu nối", deploy_info.docker_gateway() == "")
@@ -330,7 +334,7 @@ check("trong Docker thì dò được cổng thật từ bảng định tuyến"
 # Địa chỉ phải ĐIỀN SẴN vào ô, không nằm trong placeholder xám: chủ repo báo 02/09 là thấy
 # chữ "điền địa chỉ này" mà không biết địa chỉ nào - vì chữ xám trông như gợi ý, lại bị ô hẹp
 # cắt cụt giữa chừng.
-_js = (ROOT / "dashboard" / "console.js").read_text(encoding="utf-8")
+_js = (ROOT / "dashboard" / "console-models.js").read_text(encoding="utf-8")
 check("địa chỉ dò được điền THẲNG vào ô nhập",
       'st.goi_y_endpoint ? \' value="\' + esc(st.goi_y_endpoint)' in _js)
 # Dò hụt mà để ô trống, im lặng, là đẩy người dùng vào ngõ cụt.

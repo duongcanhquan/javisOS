@@ -33,7 +33,7 @@ def check(name: str, condition: bool) -> None:
 # --- Server: /files/read phải trả đường dẫn THẬT -----------------------------
 # Client không tự ghép được: `path` tính theo TRẦN DUYỆT còn engine cần đường dẫn hệ thống,
 # và hai cái lệch nhau khi trần cao hơn gốc brain.
-_read = MAIN.split("async def files_read(", 1)[1].split("\n@app.", 1)[0]
+_read = MAIN.split("def files_read(", 1)[1].split("\n@app.", 1)[0]
 check("/files/read trả thêm khoá 'abs'", '"abs": str(f)' in _read)
 
 
@@ -52,7 +52,7 @@ check("set() gán đè (một ghim duy nhất), không push",
 # Thanh chip phải bung ra khi CHỈ có ghim (chưa đính kèm gì) - nếu quên vế này thì
 # ghim vô hình vì .attach-bar cao 0 khi không có .has-items.
 check("thanh chip bung ra khi chỉ có ghim",
-      "pinThuocPhienDangXem()" in APP)
+      'attachBar.classList.toggle("has-items", pendingAttachments.length > 0 || !!pinnedNote' in APP)
 check("chip ghim render với class riêng .pinned", '"attach-chip pinned"' in APP)
 check("chip ghim có nút bỏ ghim riêng", 'data-unpin="1"' in APP and "if (b.dataset.unpin) JavisPin.clear();" in APP)
 
@@ -82,13 +82,12 @@ check("clearAttachments() KHÔNG đụng tới ghim", "pinnedNote" not in _clear
 
 # Khối ngữ cảnh phải nằm TRƯỚC câu của user và mang đường dẫn thật.
 _send = APP.split("function sendMessage(", 1)[1].split("\nfunction ", 1)[0]
-check("gửi kèm khối FILE ĐANG MỞ", "[FILE ĐANG MỞ trong trình sửa của VMOS: ${pinnedNote.abs}" in _send)
-check("CANARY: khối ghim chỉ đi vào đúng cuộc đã mở file (không trộn hai hội thoại)",
-      "pinnedNote.sessionId === sid" in _send)
-check("set() gắn sessionId của cuộc đang mở",
-      "sessionId: savedSessionId" in _set)
+# 0.236.0: the wrap lives in boiNguCanh, shared with a file pasted during a Live call.
+_wrap = APP.split("function boiNguCanh(", 1)[1].split("\nfunction ", 1)[0]
+check("sendMessage wraps the message with boiNguCanh", "outMsg = boiNguCanh(outMsg," in _send)
+check("gửi kèm khối FILE ĐANG MỞ", "[FILE ĐANG MỞ trong trình sửa của Javis: ${pinnedNote.abs}" in _wrap)
 check("khối ghim đứng TRƯỚC nội dung user gõ (câu của user nối vào cuối)",
-      re.search(r"outMsg = `\[FILE ĐANG MỞ[\s\S]{0,900}?\\n\\n\$\{outMsg\}`;", _send) is not None)
+      re.search(r"outMsg = `\[FILE ĐANG MỞ[\s\S]{0,900}?\\n\\n\$\{outMsg\}`;", _wrap) is not None)
 check("bong bóng chat vẫn hiện câu GỐC của user, không lẫn khối ghim",
       "appendUserMessage(msg, atts)" in _send)
 

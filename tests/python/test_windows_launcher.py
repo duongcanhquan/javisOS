@@ -48,18 +48,20 @@ check("cd /d về thư mục script trước (không tin working directory kế 
       "cùng bài học với start-javis.vbs)", 'cd /d "%~dp0"' in bat)
 
 # ---- autostart ----
-check("autostart đặt shortcut trong thư mục Startup của USER (không cần admin)",
-      'GetFolderPath("Startup")' in ps1)
-check("shortcut trỏ wscript + start-javis.vbs (chạy NEN khi đăng nhập, không bật trình duyệt)",
-      "wscript.exe" in ps1 and "start-javis.vbs" in ps1)
+# 0.306.0: autostart ghi CHUNG một mục với nút trong dashboard (HKCU Run "JavisOS"), không còn shortcut trong
+# Startup: hai mục cùng bật là lúc đăng nhập hai bản Javis giành nhau cổng 7777.
+check("autostart ghi HKCU Run (không cần admin), cùng tên với dashboard",
+      "CurrentVersion\\Run" in ps1 and '$Name = "JavisOS"' in ps1)
+check("lệnh trỏ wscript + start-javis.vbs /open (chạy nền rồi mở dashboard)",
+      "wscript.exe //nologo" in ps1 and "start-javis.vbs" in ps1 and '`" /open"' in ps1)
 check("có đủ ba việc install/uninstall/status", all(k in ps1 for k in ("install", "uninstall", "status")))
-check("uninstall xoá đúng shortcut đã tạo", "Remove-Item $Lnk" in ps1)
+check("uninstall xoá mục Run và dọn shortcut kiểu cũ", "Remove-ItemProperty -Path $RunKey -Name $Name" in ps1 and "Remove-Item $Lnk" in ps1)
 check("wrapper .bat gọi ps1 với ExecutionPolicy Bypass (máy user mặc định chặn ps1)",
       "ExecutionPolicy Bypass" in as_bat)
 
 # ---- README hai thứ tiếng đều chỉ tới launcher ----
-vi = (ROOT / "README.md").read_text(encoding="utf-8")
-en = (ROOT / "README.en.md").read_text(encoding="utf-8")
+vi = (ROOT / "docs" / "i18n" / "vi" / "README.md").read_text(encoding="utf-8")
+en = (ROOT / "README.md").read_text(encoding="utf-8")
 check("README (vi) nhắc JAVIS OS.bat", "JAVIS OS.bat" in vi and "javis-autostart.bat" in vi)
 check("README (en) nhắc JAVIS OS.bat", "JAVIS OS.bat" in en and "javis-autostart.bat" in en)
 

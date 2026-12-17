@@ -1,4 +1,4 @@
-﻿"""Values the event loop reads from memory instead of waiting for the disk.
+"""Values the event loop reads from memory instead of waiting for the disk.
 
 GET /health/loop on the owner's VPS (2026-11-09 and 2026-11-13): one `stat` or one small read sometimes takes
 seconds there, once 93 seconds, most often right after an update, when the disk is busy with everything that

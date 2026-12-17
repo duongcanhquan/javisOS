@@ -51,6 +51,12 @@ DENY = (
         r"api|mcp|tool|tools|vault|obsidian|slack|notion|airtable|facebook|instagram|"
         r"tiktok|zalo|telegram|shopify|stripe|pos)\b"
     )),
+    # Đối xứng với `javis_asset` bản tiếng Việt: câu trỏ vào chính bộ não hoặc chính năng
+    # lực của Javis. Đi tắt là trả về một lời từ chối trên cái brain đang có đủ thứ đó.
+    ("javis_asset", re.compile(
+        r"\b(workflows?|skills?|agents?|plugins?|kanban|second brain|brain|wiki|"
+        r"my notes|the notes|project data|my project|my data|our data)\b"
+    )),
     ("side_effect", re.compile(
         r"\b(send|email him|email her|email them|message|text them|delete|remove|cancel|"
         r"create|add a|book|schedule|remind me|set a reminder|set up a|upload|publish|"
@@ -65,6 +71,14 @@ DENY = (
     ("agentic", re.compile(
         r"\b(execute|run|check my|check the|look up|search for|find my|find the|fetch|"
         r"open my|pull up|go through|review my|analyze my|analyse my)\b"
+    )),
+    # Câu nối: nghĩa nằm ở lượt trước. `conversation_state` ở trên đã có "continue|go on",
+    # nhóm này bắt nốt kiểu mở câu bằng hư từ rồi ra lệnh ngắn ("ok, write it then").
+    ("continuation", re.compile(
+        r"^(ok|okay|alright|right|sure|yes|yeah|yep|then|and|so)\s*[,.!:;]"
+        r"|^(ok|okay|alright|sure|then)\s+(write|do|make|draft|translate|summarize|"
+        r"summarise|continue)\b"
+        r"|\b(do it|write it|make it|go ahead|then write|then do)\b"
     )),
 )
 
@@ -178,11 +192,29 @@ PROMISE = (
         r"(finish|finished|done|complete|completed|get|got)\b"
         r"[^.!?]{0,50}?\b(i(?:'| wi)?ll|i will|we(?:'| wi)?ll|we will)\b"
     )),
+    # 0.64.66: "rendering in the background, once it's done I'll add the audio and send it".
+    ("once_it_is_done", re.compile(
+        r"\b(once|when|after)\s+(it|that|this|the \w+)\s*(?:'s|is|has)?\s*"
+        r"(done|finished|ready|rendered|complete|completed)\b"
+        r"[^.!?]{0,60}?\b(i(?:'| wi)?ll|i will|we(?:'| wi)?ll|we will)\b"
+    )),
     ("will_wait_then", re.compile(
         r"\b(i(?:'| wi)?ll|i will)\s+(wait|monitor|watch|keep an eye)\b"
         r"[^.!?]{0,60}?\b(then|and)\b[^.!?]{0,30}?"
         r"\b(summar|report|update|tell you|let you know)"
     )),
+)
+
+
+# 0.190.0 (memory_receipt.detect_claim): the answer SAYS it remembered, forgot or revoked something.
+MEMORY_CLAIM = (
+    ("will_remember", re.compile(r"\b(i(?:'| wi)?ll|i will|i(?:'ve| have)?)\s+(always\s+)?"
+                                 r"(remember|remembered|noted|saved|stored)\b[^.!?\n]{0,40}?"
+                                 r"\b(that|this|it|your|from now on|going forward|in (my )?memory)\b")),
+    ("forgot", re.compile(r"\b(i(?:'ve| have)?|i just)\s+(forgotten|forgot|removed|deleted|revoked|erased)\b"
+                          r"[^.!?\n]{0,60}?\b(memory|memories|lesson|note|that|it)\b")),
+    ("saved_to_memory", re.compile(r"\b(saved|stored|added|updated|written)\b[^.!?\n]{0,30}?"
+                                   r"\b(to|in|into)\s+(my |your |the )?(memory|memories)\b")),
 )
 
 REMEMBER = re.compile(

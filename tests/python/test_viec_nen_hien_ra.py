@@ -27,14 +27,15 @@ Ba gốc rễ, test này canh cả ba:
 Chạy:
     python tests/python/test_viec_nen_hien_ra.py
 """
+import json
 import os
 import re
 import sys
 import tempfile
 
-os.environ.setdefault("JAVIS_STATE_DIR", tempfile.mkdtemp(prefix="javis-bgstatus-test-"))
-
 from _paths import ROOT, SERVER, DASHBOARD, SYSTEM  # noqa: E402,F401
+
+os.environ.setdefault("JAVIS_STATE_DIR", tempfile.mkdtemp(prefix="javis-bgstatus-test-"))
 
 import background_status as bg  # noqa: E402
 import channel_context  # noqa: E402
@@ -158,18 +159,23 @@ check("mục đứng im được đánh dấu sẵn để dải khỏi đoán l�
       v_moi["items"][0]["stalled"] is True and v_nhac["items"][0]["stalled"] is False)
 
 note = bg.promise_note("off")
-check("dòng đính chính nói rõ KHÔNG có việc nền nào", "KHÔNG tạo việc nền nào" in note)
-check("dòng đính chính nêu luôn chuyện điều phối tắt", "trang Việc" in note)
+check("dòng đính chính nói rõ KHÔNG có việc nền nào", "KHÔNG đặt việc nền nào" in note)
+check("dòng đính chính nêu luôn chuyện điều phối tắt", "trang Nhiệm vụ" in note)   # the Tasks page since 0.422.0
 check("dòng đính chính không dùng em dash (luật CLAUDE.md)", "\u2014" not in note)
 check("promise_note khi điều phối auto thì không đổ lỗi cho điều phối",
       "trang Việc" not in bg.promise_note("auto"))
+# Dòng này đọc giữa dòng chat nên phải NGẮN: bản cũ ba đoạn làm chủ repo không hiểu gì
+# (2026-09-15). Giữ trần để lần sau có ai nới câu thì test chặn lại.
+check("đính chính ngắn, đọc là hiểu", len(bg.promise_note("auto")) <= 260)
+check("đính chính vẫn chỉ được việc cần làm tiếp",
+      "làm luôn" in note and "giao việc nền" in note)
 
 
 # ─────────── 3. Server: endpoint + móc nối ───────────
 MAIN = (SERVER / "main.py").read_text(encoding="utf-8")
 check("main.py có endpoint /background", '@app.get("/background")' in MAIN)
 check("/background nhận chat_id để đánh dấu việc của đúng khung chat",
-      re.search(r"async def background_active\(.*?chat_id: str = Query", MAIN, re.S) is not None)
+      re.search(r"def background_active\(.*?chat_id: str = Query", MAIN, re.S) is not None)
 check("dashboard: lượt xong thì kiểm lời hứa rồi đẩy đính chính vào đúng phiên",
       "_canh_bao_hua_suong(" in MAIN and "await push_to_chat(conv_sid, _canh_bao)" in MAIN)
 check("telegram: đính chính nối vào cuối tin nhắn (tin chưa gửi đi)",
@@ -185,16 +191,16 @@ BLOCK_WEB = channel_context.build_channel_block("dashboard", {"session_id": "s1"
 BLOCK_TG = channel_context.build_channel_block("telegram", {"chat_id": "42"})
 BLOCK_CLI = channel_context.build_channel_block("cli", {})
 for ten, blk in (("web", BLOCK_WEB), ("telegram", BLOCK_TG), ("cli", BLOCK_CLI)):
-    # Câu mẫu trong prompt viết theo giọng xưng hô HIỆN TẠI của Javis ("mình"), còn bộ dò ở
-    # mục 1 vẫn phải bắt được mọi biến thể (em/anh/chị/tôi) vì máy đang chạy có thể còn giọng cũ.
+    # The prompt is English since 2026-11-15 and its sample promises are English; the rule says it covers
+    # every language and form of address, while the detector of section 1 still catches em/anh/chị/tôi.
     check(f"{ten}: prompt cấm hứa 'có kết quả mình báo ngay'",
-          "có kết quả mình báo ngay" in blk and "KHÔNG HỨA THỨ MÌNH KHÔNG LÀM ĐƯỢC" in blk)
+          "I'll report as soon as I have the result" in blk and "DO NOT PROMISE WHAT YOU CANNOT DO" in blk)
     check(f"{ten}: prompt nói rõ luật áp cho MỌI biến thể xưng hô",
-          "biến thể xưng hô" in blk)
+          "in any language and any form of address" in blk)
     check(f"{ten}: prompt bắt thuật đúng kết quả tool khi điều phối tắt",
-          "điều phối đang TẮT" in blk)
+          "says orchestration is OFF" in blk)
 check("web: prompt nói rõ server tự kiểm lời hứa",
-      "server tự dán một dòng đính chính" in BLOCK_WEB)
+      "the server paste a correction line" in BLOCK_WEB)
 
 
 # ─────────── 5. Plugin javis-task: cổng điều phối phải ĐÚNG ───────────
@@ -216,13 +222,17 @@ STRIP = (DASHBOARD / "background-strip.js").read_text(encoding="utf-8")
 APPJS = (DASHBOARD / "app.js").read_text(encoding="utf-8")
 CONSOLE = (DASHBOARD / "console.js").read_text(encoding="utf-8")
 CSS = (DASHBOARD / "style.css").read_text(encoding="utf-8")
+# Từ 0.55.14 câu tiếng Việt của dải dời vào từ điển i18n, .js chỉ còn gọi khoá.
+# Nên soi CẢ HAI vế: dải gọi đúng khoá, và khoá đó trong vi.json nói đúng câu.
+_VI = json.loads((DASHBOARD / "i18n" / "vi.json").read_text(encoding="utf-8"))
 
 check("index.html có ô dải việc nền, mặc định ẩn",
       'id="bgStrip"' in HTML and re.search(r'id="bgStrip"[^>]*hidden', HTML) is not None)
 check("index.html nạp background-strip.js SAU app.js",
       HTML.index("background-strip.js") > HTML.index("app.js?v="))
-check("dải đi theo sang trang Trò chuyện (nằm trong CHAT_NODE_IDS)",
-      '"chatArea", "bgStrip"' in CONSOLE)
+# 2026-11-29: the strip lives in the header status line, shown on every page, so the chat page no longer borrows it.
+check("dải nằm ở dòng trạng thái trên cùng, mọi trang đều thấy",
+      re.search(r'id="statusLine"[\s\S]{0,300}id="bgStrip"', HTML) is not None and '"bgStrip"' not in CONSOLE)
 check("dải hỏi /background kèm brain + chat_id", '"/background?brain="' in STRIP
       and 'chat_id=' in STRIP)
 check("dải dùng tiền tố web: đúng như _notify_owner mong đợi", '"web:" + s' in STRIP)
@@ -233,11 +243,14 @@ check("dải chỉ vẽ đúng việc gây ra mức đó, không đổ cả hàn
       'x.status === "running" : !!x.stalled' in STRIP)
 check("dải có trần số chip", "MAX_CHIP" in STRIP)
 check("phần quyết định là hàm thuần, test bằng node được (tests/js/test_dai_viec_nen.js)",
-      "module.exports = { quyetDinh: quyetDinh }" in STRIP)
+      "module.exports = { quyetDinh: quyetDinh" in STRIP)
 check("dải nói thẳng khi việc KHÔNG tự chạy",
-      "KHÔNG tự chạy" in STRIP and "AI tự vận hành" in STRIP)
+      "bgs.dau_stall" in STRIP
+      and "KHÔNG tự chạy" in _VI.get("bgs.dau_stall", "")
+      and "bgs.warn_xep_hang" in STRIP
+      and "AI tự vận hành" in _VI.get("bgs.warn_xep_hang", ""))
 check("dải không vẽ lại DOM khi trạng thái không đổi (đỡ nháy)",
-      "lastKey" in STRIP and "if (key === lastKey) return;" in STRIP)
+      "lastKey" in STRIP and "if (key === lastKey) { capNhatTuoi(); return; }" in STRIP)
 check("app.js làm tươi dải khi lượt xong và khi việc nền báo về",
       APPJS.count("window.JavisBackground.refresh()") >= 2)
 check("app.js dọn dải khi đổi/mở hội thoại khác",

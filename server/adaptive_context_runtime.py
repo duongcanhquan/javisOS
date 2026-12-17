@@ -5,6 +5,7 @@ fallback. They share ContextCompiler for final budgeting and provenance.
 """
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 from collections.abc import Callable
@@ -14,6 +15,7 @@ from pathlib import Path
 import context_compiler
 import context_runtime
 import limit_learner
+import localefmt
 import model_limits
 from context_compiler import ContextItem, HeuristicTokenizer
 from conversation_state import ConversationStateStore
@@ -99,6 +101,9 @@ class AdaptiveContextPlan:
     compiler_report: dict = field(default_factory=dict)
     # Câu nói cho người dùng khi action == "reject". Rỗng ở mọi action khác.
     rejection_message: str = ""
+    # #1329: per-turn context (conversation state, retrieved memory, the selected skill) of a plan prepared with
+    # `stable_system=True`. It is NOT in `system_prompt` then; the caller puts it at the head of the user message.
+    turn_context: str = ""
 
 
 class AdaptiveContextCanary:
@@ -260,6 +265,29 @@ class AdaptiveContextCanary:
                 out.append(name)
         return tuple(out)
 
+    def _main_brain_memory(self, brain, objective, active, policy) -> list:
+        """F1 (sub_brain.py): in a sub brain, the memories of its main brain that match this turn, marked read-only and
+        ranked below the sub brain's own. Nothing in a main brain, and nothing when the main brain's index cannot answer
+        (the base prompt then names the main brain's folder, so the turn can still read it)."""
+        try:
+            import sub_brain
+            main = sub_brain.readable_parent(brain)   # D10: none for an account not given the main brain
+            if main is None:
+                return []
+            found = self.memory.retrieve(Path(main).resolve(), objective, active_state=active,
+                                         limit=policy.max_items, min_confidence=policy.min_confidence)
+        except Exception:  # noqa: BLE001 - the sub brain's own memory still counts
+            return []
+        if found.fallback_required:
+            return []
+        out = []
+        for item in found.context_items():
+            out.append(dataclasses.replace(
+                item, id="main:" + item.id, relevance=item.relevance * 0.9,
+                content="Main brain memory, read only. " + item.content,
+                conflicts_with=tuple("main:" + x for x in item.conflicts_with)))
+        return out
+
     @staticmethod
     def _recent_item(session_id: str, messages: list[dict], count: int) -> ContextItem | None:
         usable = [x for x in messages if x.get("role") in ("user", "assistant") and x.get("content")]
@@ -287,19 +315,26 @@ class AdaptiveContextCanary:
     def prepare(self, trace: context_runtime.TurnTrace | None, objective: str,
                 brain: str | Path, session_id: str, messages: list[dict], channel: str,
                 provider: str, model: str, provider_kind: str,
-                base_prompt_builder: Callable[[bool, bool], str]) -> AdaptiveContextPlan:
+                base_prompt_builder: Callable[[bool, bool], str],
+                stable_system: bool = False, lang: str = "") -> AdaptiveContextPlan:
+        """`stable_system` (#1329): the lane appends the system prompt as one cached block, so the plan's
+        `system_prompt` must not change between new chats; what does change comes back in `turn_context`.
+
+        `lang` (2026-11-15): a PINNED reply language, "" = follow the person. The API lane's small base has no
+        language block, so before this a language set in Settings never reached a compiled capsule."""
         # Ranh giới fallback cuối: bất kỳ lỗi nào ngoài các block per-source (compile,
         # settings, event ghi trace...) đều phải trả legacy, không được phá lượt chat.
         try:
             return self._prepare(trace, objective, brain, session_id, messages, channel,
-                                 provider, model, provider_kind, base_prompt_builder)
+                                 provider, model, provider_kind, base_prompt_builder, stable_system, lang)
         except Exception as exc:  # noqa: BLE001 - fallback-per-turn invariant
             return AdaptiveContextPlan("legacy", f"prepare_error:{type(exc).__name__}")
 
     def _prepare(self, trace: context_runtime.TurnTrace | None, objective: str,
                  brain: str | Path, session_id: str, messages: list[dict], channel: str,
                  provider: str, model: str, provider_kind: str,
-                 base_prompt_builder: Callable[[bool, bool], str]) -> AdaptiveContextPlan:
+                 base_prompt_builder: Callable[[bool, bool], str],
+                 stable_system: bool = False, lang: str = "") -> AdaptiveContextPlan:
         try:
             settings = self.settings_reader() or {}
         except Exception:  # noqa: BLE001 - settings failure must fail closed to legacy
@@ -376,6 +411,7 @@ class AdaptiveContextCanary:
                     status["memory"]["reason"] = found.fallback_reason
                 else:
                     items.extend(found.context_items())
+                    items.extend(self._main_brain_memory(brain, objective, active, policies["memory"]))
                     memory_applied = True
                     status["memory"].update({"applied": True, "reason": "retrieved"})
             except Exception as exc:  # noqa: BLE001 - source rollback boundary
@@ -394,9 +430,13 @@ class AdaptiveContextCanary:
                     _lang_skill = localefmt.ngon_ngu_tra_loi()
                 except Exception:  # noqa: BLE001 - thiếu ngôn ngữ thì dùng mô tả gốc
                     _lang_skill = ""
+                # M4: owner-applied routing descriptions reach API engines only; CLI engines also read
+                # .claude/skills natively, and one turn must not see two descriptions of one skill.
+                _routing = getattr(self, "routing_descriptions", None)
                 selected = self.skills.resolve(
                     brain, objective, max_body_chars=policies["skill"].max_body_chars,
-                    lang=_lang_skill,
+                    lang=_lang_skill, descriptions=(_routing(brain) if _routing and not subscription else None),
+                    session_key=str(session_id or ""),
                 )
                 status["skill"].update({
                     "reason": selected.reason, "score": selected.score,
@@ -415,13 +455,14 @@ class AdaptiveContextCanary:
         if not any((state_applied, memory_applied, skill_applied)):
             return AdaptiveContextPlan("legacy", "all_assigned_sources_fell_back", feature_status=status)
 
-        # Unapplied/unassigned sources remain in the legacy base independently.
-        base_prompt = base_prompt_builder(not memory_applied, not skill_applied)
+        # Unapplied/unassigned sources remain in the legacy base independently. The skill router stays in the base
+        # either way (2026-11-27): it only names the skills now, a stable list of a few hundred characters, and the
+        # skill source no longer replaces it, it only preloads the body of a skill it is sure of.
+        base_prompt = base_prompt_builder(not memory_applied, True)
         base_tokenizer = HeuristicTokenizer(provider, model)
         base_item = ContextItem(
             id="source_fallback_contract", kind="source_fallback_contract", content=base_prompt,
-            source_ref=("javis:legacy-base:memory=" + str(not memory_applied).lower() +
-                        ":skills=" + str(not skill_applied).lower()),
+            source_ref=("javis:legacy-base:memory=" + str(not memory_applied).lower() + ":skills=true"),
             token_cost=base_tokenizer.count_text(base_prompt), relevance=1.0, confidence=1.0,
             authority=1.0, freshness=1.0, required=True, trust="system",
         )
@@ -435,6 +476,8 @@ class AdaptiveContextCanary:
                 hard_max_input_tokens=quota["hard_input"],
                 reserved_output_tokens=quota["reserved"], execution_mode="canary",
                 context_items=tuple([base_item] + items),
+                stable_system=bool(stable_system), stable_context_ids=(base_item.id,),
+                lang=str(lang or ""),
             ),
             {"selected": [], "selected_count": 0, "candidate_count": 0, "miss_class": ""},
         )
@@ -474,7 +517,8 @@ class AdaptiveContextCanary:
                 return AdaptiveContextPlan(
                     "reject", quota_reason, feature_status=status, compiler_report=report,
                     rejection_message=(
-                        "Javis chưa gửi request vì biết trước là sẽ vượt hạn mức. "
+                        localefmt.chu("Javis chưa gửi request vì biết trước là sẽ vượt hạn mức. ",
+                                      "Javis did not send the request because it would exceed the limit. ")
                         + model_limits.blocked_hint(provider, model, needed,
                                                     self._configured_providers())
                     ),
@@ -491,6 +535,11 @@ class AdaptiveContextCanary:
         if not system_prompt:
             return AdaptiveContextPlan("legacy", "compiled_system_missing", feature_status=status,
                                        compiler_report=report)
+        turn_context = ""
+        if stable_system and compiled.capsule.stable_system:
+            # #1329: hand out the part that stays the same between new chats; the rest rides with the message.
+            system_prompt = compiled.capsule.stable_system
+            turn_context = compiled.capsule.turn_context
         if trace:
             # Ghim TÊN đường chạy. Không ghim thì lượt này vẫn bị đếm là "legacy", nên trang
             # Tiết kiệm token không phân biệt nổi lượt đã tiết kiệm với lượt gửi nguyên
@@ -510,5 +559,5 @@ class AdaptiveContextCanary:
             })
         return AdaptiveContextPlan(
             "use", "compiled", system_prompt, state_applied, memory_applied, skill_applied,
-            status, report,
+            status, report, turn_context=turn_context,
         )

@@ -63,8 +63,18 @@ check("mức xin lạ cũng rơi về auto, không leo lên trần",
       _kep("full", "linh tinh") == "auto", _kep("full", "linh tinh"))
 
 _src = (SERVER / "tasks.py").read_text(encoding="utf-8")
+# 0.59.48: chỗ prepared gọi `_muc_chay` - vẫn kẹp qua `_kep_quyen`, CHỈ khác một điều: trần do
+# người dùng đặt là `full` thì giữ full (specifier là model, không bao giờ trả full, nên kẹp
+# theo nó là việc "toàn quyền" tụt xuống auto rồi dừng xin phép - ngược lời đã hứa).
 check("CANARY: kẹp trần nằm ĐÚNG chỗ specifier ghi vào kho (prepared)",
-      "self._kep_quyen(task.get(\"execution_mode\"), spec[\"execution_mode\"])" in _src)
+      "self._muc_chay(task.get(\"execution_mode\"), spec[\"execution_mode\"])" in _src
+      and "return TasksFeature._kep_quyen(tran, xin)" in _src)
+_muc = TasksFeature._muc_chay
+check("người dùng đặt full thì GIỮ full dù specifier đề xuất thấp hơn",
+      _muc("full", "auto") == "full" and _muc("full", "suggest") == "full")
+check("mức khác vẫn kẹp: suggest không leo lên auto, auto không leo lên full",
+      _muc("suggest", "auto") == "suggest" and _muc("auto", "full") == "auto")
+check("trần rỗng/lạ vẫn rơi về auto, không thành full", _muc("", "full") == "auto")
 
 
 # ============================================================
@@ -210,8 +220,10 @@ check("và nói luôn lối thoát thứ hai: xoá nếu đã xử lý trong cha
 _da_bao = []
 
 
-async def _bao_ghi(chat_id, text, quiet=False):
-    _da_bao.append({"chat": chat_id, "text": text, "quiet": quiet})
+async def _bao_ghi(chat_id, text, quiet=False, **kw):
+    # `**kw` nuốt `ngan` (bản rút gọn cho Telegram/Zalo, thêm ở 0.55.57). Ở đây chỉ soi `text`
+    # vì đó là thứ khung chat web nhận - và từ 0.55.57 nó là bản ĐẦY ĐỦ.
+    _da_bao.append({"chat": chat_id, "text": text, "quiet": quiet, "ngan": kw.get("ngan", "")})
     return True
 
 
@@ -238,7 +250,9 @@ async def _thu_gom():
 _ngay, _sau = asyncio.new_event_loop().run_until_complete(_thu_gom())
 check("ba việc kẹt liền nhau KHÔNG bắn ngay ba tin", _ngay == [], _ngay)
 check("mà gộp thành ĐÚNG MỘT tin", len(_sau) == 1, _sau)
-check("tin đó đếm đúng số việc", "3 việc đang chờ bạn xử lý" in _sau[0]["text"], _sau[0]["text"])
+# 0.411.0: these three wait for a PERMISSION, the one thing in a stopped job only the owner decides; the message
+# says so instead of the old "waiting for you to handle" (owner, 30/10/2026).
+check("tin đó đếm đúng số việc", "3 việc đang chờ bạn cho phép" in _sau[0]["text"], _sau[0]["text"])
 check("và kể tên cả ba để biết là việc nào",
       all(x in _sau[0]["text"] for x in ("Gửi báo cáo", "Đăng bài Facebook", "Tạo đơn hàng")),
       _sau[0]["text"])
@@ -255,8 +269,9 @@ async def _thu_mot():
 _mot = asyncio.new_event_loop().run_until_complete(_thu_mot())
 # Một việc mà cũng in ra "1 việc đang chờ bạn xử lý:" rồi gạch đầu dòng là làm câu văn xấu đi
 # để phục vụ một cái khung không cần thiết.
-check("chỉ MỘT việc kẹt thì giữ nguyên câu cũ, không biến thành danh sách",
-      len(_mot) == 1 and _mot[0]["text"].startswith("⚠ Việc 'Chỉ một việc' bị chặn"), _mot)
+check("chỉ MỘT việc kẹt thì giữ một câu, không biến thành danh sách",
+      len(_mot) == 1 and _mot[0]["text"].startswith("🔐 Việc 'Chỉ một việc' cần bạn cho phép"), _mot)
+check("và nói rõ không đồng ý thì không cần làm gì", "không cần làm gì" in _mot[0]["text"], _mot[0]["text"])
 check("và vẫn nói lý do", "Lý do:" in _mot[0]["text"], _mot[0]["text"])
 
 

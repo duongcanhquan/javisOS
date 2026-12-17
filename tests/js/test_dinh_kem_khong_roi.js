@@ -22,7 +22,7 @@ const fs = require("fs");
 const path = require("path");
 
 const ROOT = path.join(__dirname, "..", "..");
-const D = (f) => fs.readFileSync(path.join(ROOT, "dashboard", f), "utf8").replace(/\r\n/g, "\n");
+const D = (f) => fs.readFileSync(path.join(ROOT, "dashboard", f), "utf8");
 const APP = D("app.js");
 const CSS = D("style.css");
 const HTML = D("index.html");
@@ -74,7 +74,7 @@ check("tên có khoảng trắng được mã hoá trong url",
 
 // Khối GHIM đứng trước khối đính kèm (file đang mở trong trình sửa + dán thêm ảnh).
 const tinGhim =
-  "[FILE ĐANG MỞ trong trình sửa của VMOS: /brain/wiki/a.md\nĐọc nó trước khi trả lời.]\n\n"
+  "[FILE ĐANG MỞ trong trình sửa của Javis: /brain/wiki/a.md\nĐọc nó trước khi trả lời.]\n\n"
   + "[File đính kèm (đường dẫn), Sources=\"/x/Sources\", Attachments=\"/x/attachments\":\n- /tmp/up/hinh.jpg]\n\n"
   + "/notes lưu lại";
 a = fn.docDinhKem(tinGhim);
@@ -87,14 +87,18 @@ check("null/undefined -> rỗng, không nổ", fn.docDinhKem(null).length === 0 
 check("khối không có chỗ kết thúc -> rỗng, không đoán",
   fn.docDinhKem("[File đính kèm để ĐỌC:\n- /x/y.png\nkhông có dấu đóng").length === 0);
 
-// Chỗ gọi thật: openStoredSession phải truyền kết quả này vào bong bóng lẫn convo lưu lại.
-const i0 = APP.indexOf("async function openStoredSession(");
+// Chỗ gọi thật: veTinDaLuu phải truyền kết quả này vào bong bóng lẫn convo lưu lại. Hàm đó
+// dựng lại MỘT tin đã lưu, dùng chung cho cả lượt mở hội thoại lẫn lượt cuộn lên tải tin cũ,
+// nên soi nó là soi đúng cả hai đường. (Trước 0.59.32 khối này nằm thẳng trong
+// openStoredSession; tách ra để đường tải dần khỏi phải chép lại lần thứ hai.)
+const i0 = APP.indexOf("function veTinDaLuu(");
 const thanOpen = APP.slice(i0, APP.indexOf("\n}\n", i0));
-check("openStoredSession đọc đính kèm bằng docDinhKem", /docDinhKem\(m\.content/.test(thanOpen));
+check("dựng lại tin cũ thì đọc đính kèm bằng docDinhKem", /docDinhKem\(m\.content/.test(thanOpen));
 check("và truyền vào appendUserMessage thay vì mảng rỗng",
-  /appendUserMessage\(_sach, _atts, ts\)/.test(thanOpen) && !/appendUserMessage\(_sach, \[\], ts\)/.test(thanOpen));
+  /appendUserMessage\(_sach, _atts, ts[,)]/.test(thanOpen) && !/appendUserMessage\(_sach, \[\], ts\)/.test(thanOpen));
 check("convo lưu lại cũng mang đính kèm (F5 lần sau còn)",
-  /convo\.push\(\{ role: "user", text: _sach, atts: _atts, ts \}\)/.test(thanOpen));
+  // 2026-11-30: the entry may carry more (the message id and the assistant's emoji), after the attachments.
+  /return \{ role: "user", text: _sach, atts: _atts, ts, voice_metadata:m.voice_metadata[ ,]/.test(thanOpen));
 
 // ============================================================
 // 2. Enter sớm: đợi upload xong, không gửi thiếu
@@ -102,8 +106,11 @@ check("convo lưu lại cũng mang đính kèm (F5 lần sau còn)",
 const i1 = APP.indexOf("function sendMessage(");
 const thanSend = APP.slice(i1, APP.indexOf("\n}\n", i1));
 check("sendMessage nhìn thấy file còn đang tải (a.uploading)", /filter\(a => a\.uploading\)/.test(thanSend));
+// Lời gọi lại phải mang THEO cả `opts`: cú gửi bị hoãn là cùng một lượt của người dùng, nên
+// cờ `wfRun` (bấm nút Chạy ở trang Cộng sự) không được rơi mất dọc đường - rơi là câu lệnh
+// chạy quy trình bị server đem ra đoán lại như một tin gõ tay.
 check("còn đang tải thì ĐỢI (Promise.all trên a.xong) rồi tự gọi lại sendMessage",
-  /Promise\.all\(dangTai\.map\(a => a\.xong/.test(thanSend) && /sendMessage\(text\)/.test(thanSend));
+  /Promise\.all\(dangTai\.map\(a => a\.xong/.test(thanSend) && /sendMessage\(text, opts\)/.test(thanSend));
 check("chỉ giữ MỘT lượt chờ (Enter hai lần không thành hai tin)", /if \(!_choTaiLen\)/.test(thanSend));
 check("trong lúc chờ có báo cho người dùng biết vì sao tin chưa đi",
   /showActivity\(escapeHtml\(window\.t\("app\.att_wait_send"\)\)\)/.test(thanSend));

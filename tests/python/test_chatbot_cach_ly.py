@@ -30,7 +30,8 @@ C. **Cùng một trải nghiệm trên cả tám bộ não.** Hệ quả của (
    "dù là claude hay codex hay dùng api thì trải nghiệm nói chuyện với bot cũng vẫn giống
    nhau". Mục B3 chạy THẬT qua cả tám provider rồi đối chiếu payload từng con.
 """
-from _paths import ROOT, SERVER  # noqa: E402,F401  - nạp server/ vào sys.path
+from _paths import ROOT, SERVER
+import json  # noqa: E402,F401  - nạp server/ vào sys.path
 import os
 import sys
 import tempfile
@@ -167,6 +168,8 @@ import asyncio  # noqa: E402
 import types  # noqa: E402
 
 import main  # noqa: E402
+# Issue 2036: a narrow bot's turn starts with the clock line; frozen here so the checks below read a fixed string.
+main.context_compiler.dong_ho_ngan = lambda *a, **k: "[CLOCK]"
 
 _SRC = (SERVER / "main.py").read_text(encoding="utf-8")
 
@@ -180,12 +183,13 @@ for moc, ten in ((_than.index('if prov == "openai-oauth":'), "nhánh Codex"),
                  (_than.index("_schedule_cancel_action("), "xử lý lệnh lịch của chủ")):
     check(f"lượt bot thoát ra TRƯỚC {ten}", _vi_bot < moc)
 
-check("bot đi đường không tool (_api_stream), không phải đường có tool (_api_stream_mcp)",
-      "_api_stream(prov, api_key, api_model, messages, reasoning)" in _SRC)
 # Cắt ĐÚNG thân `_bot_tra_loi` - đường của mức Chỉ đọc. Từ 0.22.0 có thêm `_bot_tra_loi_co_tool`
 # cho hai mức nới quyền, và nó nằm ngay dưới; cắt tới `_tg_answer_engine` như trước là nuốt luôn
 # hàm kia vào rồi báo động giả. Mốc cắt phải là hàm ngay sau, không phải "hàm nào đó ở xa".
 _ham = _SRC[_SRC.index("async def _bot_tra_loi("):_SRC.index("def _bot_stream_co_tool(")]
+# Từ 0.81.0 lượt gửi đi là `gui` (messages kèm ảnh khách gửi, xem `_bot_gan_anh`), nên canh ngay trong thân hàm.
+check("bot đi đường không tool (_api_stream), không phải đường có tool (_api_stream_mcp)",
+      "_api_stream(prov, api_key, api_model, gui, reasoning)" in _ham)
 for cam in ("_api_stream_mcp", "mcp_hub", "discover_all", "claude_engine", "CodexCLI",
             "_apply_mcp", "collect_turn_files"):
     check(f"đường của bot KHÔNG đụng tới '{cam}'", cam not in _ham)
@@ -210,7 +214,8 @@ check("CANARY: đường bot CÓ TOOL không tự dựng engine, chỉ gọi đ�
 check("bot không nhận block kênh, kể cả ở mức có tool",
       "build_channel_block" not in _ham_tool)
 check("tool của bot lấy từ hub, cắm vào ĐÚNG brain của bot",
-      "discover_all(muc_quyen, vault_root=_brain_root(brain))" in _ham_tool)
+      "discover_all(muc_quyen, vault_root=_brain_root(brain), for_bot=True)" in _ham_tool)
+check("tool chỉ-của-chủ (bộ phán xử, 0.77.0) bị bỏ khỏi đường bot API", "for_bot=True" in _ham_tool)
 check("mức quyền đi thẳng xuống hub, không qua bảng dịch nào",
       "discover_all(muc_quyen" in _ham_tool)
 
@@ -218,26 +223,31 @@ check("mức quyền đi thẳng xuống hub, không qua bảng dịch nào",
 _ham_sub = _SRC[_SRC.index("def _claude_sub_stream_tools("):_SRC.index("def _api_stream_goc(")]
 check("LỚP 1: allowlist chỉ có hub, nên cổng can_use_tool từ chối mọi tool native per-call",
       "allowed_tools=list(mcp_hub.allow_patterns())" in _ham_sub)
-check("LỚP 2: chặn thẳng nhóm tool native",
-      "cli.disallowed_tools = list(BOT_CAM_NATIVE)" in _ham_sub)
+check("LỚP 2: chặn thẳng nhóm tool native (và Skill, issue #2071)",
+      "cli.disallowed_tools = (list(BOT_CAM_NATIVE) + [\"Skill\", \"SlashCommand\"]" in _ham_sub)
 for _t in ('"Bash"', '"WebFetch"', '"WebSearch"', '"Task"', '"Read"', '"Write"', '"Edit"',
            '"Glob"', '"Grep"'):
     check(f"LỚP 2 gồm {_t}", _t in _SRC[_SRC.index("BOT_CAM_NATIVE = ["):
                                         _SRC.index("BOT_CAM_NATIVE = [") + 400])
 check("LỚP 3: config hub mang brain CỦA BOT, nên tool file bị _safe_path khoá đúng brain đó",
-      "mcp_hub.claude_config_path(mode, vault_root=vault)" in _ham_sub)
+      "mcp_hub.claude_config_path(mode, vault_root=vault, bot=True, bearer=turn_key)" in _ham_sub)
+check("LỚP 5 (0.77.0): config hub đánh dấu là bot, và tool chỉ-của-chủ bị chặn thêm ở disallowed_tools",
+      "bot=True" in _ham_sub and "mcp_hub.OWNER_ONLY_TOOLS" in _ham_sub)
 check("LỚP 4: strict, nên bot không thấy MCP ambient của máy chủ",
       "cli.mcp_strict = cli.mcp_config is not None" in _ham_sub)
-check("và cwd của engine cũng là brain của bot, không phải gốc project",
-      "cwd=vault" in _ham_sub)
+# Issue #2071: the tool files reach the bot's brain through the hub; the engine's own folder is an empty one of Javis's,
+# never the install (gốc project) and never the owner's brain with its CLAUDE.md, and no settings load from disk.
+check("và cwd của engine là thư mục trống riêng, không phải gốc project, không nạp cài đặt nào",
+      "cwd=_bare_claude_cwd()" in _ham_sub and "_without_claude_settings(cli)" in _ham_sub)
 
-# Fail-closed: chỉ HAI chữ đã khai mới mở tool, mọi thứ khác (bản ghi cũ thiếu khoá, file sửa
+# Fail-closed: chỉ những chữ đã khai mới mở tool (từ 0.80.0 là ba: read_docs, auto, full; read_docs
+# chỉ nhận ba tool đọc tài liệu, xem test_chatbot_doc_tools), mọi thứ khác (bản ghi cũ thiếu khoá, file sửa
 # tay gõ sai, None) rơi về đường không tool. Viết ngược lại - "khác 'suggest' thì mở tool" - là
 # một lỗi chính tả trong chatbots.json cũng đủ cấp tool cho bot đang chat với người lạ.
 _ren = _SRC[_SRC.index("async def _tg_answer_engine"):]
 _ren = _ren[:_ren.index("return await _bot_tra_loi(")]
 check("rẽ sang đường có tool CHỈ khi mức nằm trong danh sách đã khai",
-      "if _muc in chatbot_store.MUC_NANG:" in _ren)
+      "if _muc in chatbot_store.MUC_CO_TOOL:" in _ren)
 
 # _api_stream phục vụ đủ TÁM provider, kể cả hai gói subscription - nên không con nào phải mở
 # CLI, và không con nào bị bỏ lại.
@@ -261,7 +271,8 @@ _goi = []
 
 
 def _stream_gia(prov, key, model, messages, reasoning="off"):
-    _goi.append({"prov": prov, "messages": [dict(m) for m in messages], "reasoning": reasoning})
+    _goi.append({"prov": prov, "messages": [dict(m) for m in messages], "reasoning": reasoning,
+                 "bot_turn": main._AGY_BOT_TURN.get()})
 
     async def _gen():
         yield {"type": "text", "content": "Chào anh chị."}
@@ -289,6 +300,11 @@ for prov, kind in [(d["id"], d["kind"]) for d in main.PROVIDER_DEFS]:
 
 check("cả tám bộ não đều trả lời được", all(isinstance(v, dict) and v["text"] for v in ket.values()))
 check("cả tám đều đi qua đúng một đường", len(_goi) == len(main.PROVIDER_DEFS))
+# Issue #2314: the turn runs inside the bot's scope, so Antigravity answers in its isolated ACP session
+# (`_antigravity_bot_stream`, test_agy_bot_isolated.py), and the scope ends with the turn.
+check("mọi lượt bot chạy trong phạm vi bot (Antigravity đi phiên cách ly)",
+      all(g["bot_turn"] == {"brain": "brain-bot", "tag": "bot:1"} for g in _goi))
+check("và phạm vi đó hết khi lượt bot xong", main._AGY_BOT_TURN.get() is None)
 check("KHÔNG con nào bị từ chối vì engine",
       not any("chưa chạy được" in v.get("text", "") for v in ket.values() if isinstance(v, dict)))
 
@@ -298,17 +314,20 @@ _mau = _goi[0]["messages"]
 check("CANARY: tám bộ não nhận CÙNG một payload", all(g["messages"] == _mau for g in _goi))
 check("payload có system prompt của Agent", _mau[0]["role"] == "system")
 check("payload có tài liệu đã tra sẵn", "185.000" in _mau[0]["content"])
-check("payload có câu hỏi của người dùng", _mau[-1] == {"role": "user", "content": "giá bao nhiêu"})
+# Issue #2071: sau dòng giờ là nhãn "tin nhắn của khách", rồi mới tới câu hỏi.
+check("payload có câu hỏi của người dùng (sau dòng giờ và nhãn khách)",
+      _mau[-1] == {"role": "user", "content": "[CLOCK]\n" + main.chatbot_runtime.customer_label() + "\ngiá bao nhiêu"})
 check("payload KHÔNG kèm tool nào", all("tool" not in str(k).lower() for m in _mau for k in m))
 
 # Nhớ mạch hội thoại, và cắt lịch sử để không phình vô hạn.
 _sess = {"last": None, "sent": set()}
-for i in range(15):
+_turns = main.BOT_HISTORY_MAX_MESSAGES // 2 + 10      # more turns than the ceiling holds, so the cut really runs
+for i in range(_turns):
     chay("openrouter", "api", _sess, hoi=f"câu {i}")
 check("bot nhớ mạch hội thoại", len(_sess["bot"]) > 2)
-check("lịch sử bị cắt, không phình vô hạn", len(_sess["bot"]) <= main.BOT_LICH_SU_MAX)
+check("lịch sử bị cắt, không phình vô hạn", len(_sess["bot"]) == main.BOT_HISTORY_MAX_MESSAGES)
 check("cắt xong vẫn còn câu hỏi gần nhất",
-      _sess["bot"][-2] == {"role": "user", "content": "câu 14"})
+      _sess["bot"][-2] == {"role": "user", "content": f"câu {_turns - 1}"})
 
 # Lượt hỏng thì không để câu hỏi treo lơ lửng không có câu trả lời.
 def _stream_hong(prov, key, model, messages, reasoning="off"):
@@ -321,7 +340,9 @@ main._api_stream = _stream_hong
 _sess2 = {"last": None, "sent": set()}
 r = chay("groq", "api", _sess2)
 check("lượt hỏng trả về chuỗi lỗi", isinstance(r, str) and "hết quota" in r)
-check("lượt hỏng KHÔNG để câu hỏi treo trong lịch sử", _sess2["bot"] == [])
+# Issue #1839: a failed private turn hands its RAM history back to the inbox (None = read it again next turn), where
+# the unanswered question is a real customer message; either way no dangling question stays in RAM.
+check("lượt hỏng KHÔNG để câu hỏi treo trong lịch sử", not (_sess2.get("bot") or []))
 
 
 
@@ -346,8 +367,12 @@ check("lượt bot tự ghim đường của nó", '_CONTEXT_RUNTIME.pin_executi
       and '"bot", None, context_runtime.RUNTIME_VERSION' in _SRC)
 # Bảng nhãn đường giờ chỉ còn MỘT bản, nằm ở khung chat (app.js): trang Tiết kiệm gộp vào
 # Mức dùng ở 0.24.7 và mang theo bản sao thứ hai của bảng này.
+# Nhãn đã vào từ điển i18n (0.55.14): bảng CTX_PATH_LABEL nay giữ KHOÁ, window.t() giải nghĩa
+# lúc vẽ. Kiểm hai vế để không hở: app.js trỏ đường bot vào đúng khoá, và khoá mang đúng chữ.
+_VI = json.loads((ROOT / "dashboard" / "i18n" / "vi.json").read_text(encoding="utf-8"))
 check("giao diện có nhãn tiếng Việt cho đường bot",
-      'bot: "Bot chuyên trách"' in (ROOT / "dashboard" / "app.js").read_text(encoding="utf-8"))
+      'bot: "app.ctx_bot"' in (ROOT / "dashboard" / "app.js").read_text(encoding="utf-8")
+      and _VI.get("app.ctx_bot") == "Bot chuyên trách")
 
 # Đo thật: prompt của bot phải nhỏ hơn hẳn capsule của mức Siêu tiết kiệm. Đây là bằng chứng
 # cho câu "bot không cần hai tầng đó", chứ không phải lời khẳng định suông.

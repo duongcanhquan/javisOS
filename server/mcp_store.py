@@ -6,7 +6,9 @@ Registry KẾT NỐI MCP của Javis - model v2: connector (mẫu, xem mcp_catal
 - GIỮ nguyên bộ hàm legacy (list_servers/add_server/update_server/.../servers_for_client/
   rebuild_config/disallowed_tools) để endpoint /mcp/* cũ và chế độ fallback (không hub) chạy như cũ.
 """
+import hashlib
 import json
+import json_store
 import os
 import re
 import sys
@@ -16,7 +18,9 @@ import uuid
 from pathlib import Path
 
 import mcp_catalog
+import localefmt
 import secrets_store
+import source_address
 import config as cfgmod
 from config import STATE_DIR
 
@@ -59,12 +63,12 @@ def _load():
     raw = None
     path = STORE if STORE.exists() else (_LEGACY_STORE if _LEGACY_STORE.exists() else None)
     if path:
-        try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
-        except Exception as e:
-            print(f"[mcp_store] lỗi đọc {path.name}: {e}", file=sys.stderr)
-            raw = None
-    if not raw:
+        # json_store (#2512): text that is not JSON is moved aside instead of being overwritten by the next save; a
+        # read error (EMFILE...) gives the last good copy, or an empty list `_save` refuses to write over the file.
+        raw = json_store.load(path, empty=dict)
+        if isinstance(raw, json_store.Unreadable):
+            return json_store.Unreadable({"version": 2, "connections": []})
+    if not isinstance(raw, dict) or not raw:
         return {"version": 2, "connections": []}
     if raw.get("version") == 2 and "connections" in raw:
         return raw
@@ -124,9 +128,22 @@ def _hub_on():
         return True
 
 
+# Callables run after every save of the connection list (a connection added, edited, switched on or off). Plain
+# functions with no argument; they may be called from a worker thread and must return fast.
+ON_SAVE: list = []
+
+
 def _save(d):
+    json_store.guard(d, STORE)
     with _LOCK:
-        STORE.write_text(json.dumps(d, ensure_ascii=False, indent=2), encoding="utf-8")
+        text = json.dumps(d, ensure_ascii=False, indent=2)
+        STORE.write_text(text, encoding="utf-8")
+        json_store.remember(STORE, text)
+    for fn in list(ON_SAVE):
+        try:
+            fn()
+        except Exception as e:      # noqa: BLE001 - a listener must never fail a save
+            print(f"[mcp_store] on-save listener: {type(e).__name__}: {e}", file=sys.stderr)
     # Hub bật (mặc định): KHÔNG sinh file fallback .mcp_config.json - file đó chứa header/env
     # ĐÃ GIẢI MÃ (plaintext), để nằm lại là vô hiệu hoá mã hoá at-rest. Xoá bản cũ nếu có.
     if _hub_on():
@@ -177,23 +194,77 @@ def connection_secrets(cid):
     return secrets_store.decrypt_map((c or {}).get("secrets") or {})
 
 
-def reuse_client_fields(target_con, fields, from_cid, keys=("client_id", "client_secret")):
+# Sign-in keys one Google service can lend another: an OAuth client, or a service account file (Sheets and Search
+# Console both take one). The dashboard offers a donor only when both forms carry a whole set; console.js keeps the
+# same list (REUSE_SETS).
+REUSABLE_KEY_SETS = (("client_id", "client_secret"), ("service_account",))
+
+
+def donor_connector(conn_id):
+    """The catalog connector behind a connection, or None. A function so tests can stand in for it."""
+    c = _find(_load(), conn_id) if conn_id else None
+    return mcp_catalog.get(c.get("connector_id")) if c else None
+
+
+def reuse_client_fields(target_con, fields, from_cid, keys=None):
     """Dùng lại key OAuth client từ connection KHÁC, copy hoàn toàn SERVER-SIDE.
 
     Các connector Google dùng chung được một OAuth client, nên user đã tạo key cho
     Calendar thì Gmail chỉ cần "dùng lại key của Calendar" thay vì làm lại 10 phút.
     Secrets không bao giờ đi qua browser: UI chỉ gửi `reuse_from=<conn_id>`, server
     tự đọc và điền. Chỉ copy key nằm trong danh sách fields của connector ĐÍCH, và
-    KHÔNG đè giá trị user đã tự nhập."""
+    KHÔNG đè giá trị user đã tự nhập.
+
+    The donor must be of the same key family as the target (`mcp_catalog.key_family`): the browser only names a
+    connection, so without this check a crafted request could pour, say, a Meta app secret into a Google form.
+    `keys` defaults to every key of `REUSABLE_KEY_SETS`, so a Search Console form can take the service account
+    already given to Sheets."""
     out = dict(fields or {})
     if not from_cid:
         return out
+    family = mcp_catalog.key_family(target_con)
+    if not family or mcp_catalog.key_family(donor_connector(from_cid)) != family:
+        return out
     allowed = {f.get("key") for f in ((target_con or {}).get("auth") or {}).get("fields", [])}
     src = connection_secrets(from_cid)
-    for k in keys:
+    for k in (keys or [k for s in REUSABLE_KEY_SETS for k in s]):
         if k in allowed and not out.get(k) and src.get(k):
             out[k] = src[k]
     return out
+
+
+def holds_last_key(conn_id, leaving=()):
+    """True when this connection holds a reusable sign-in key (REUSABLE_KEY_SETS) that no other connection of its
+    key family holds.
+
+    Google shows a client secret, and a service account key, only once, when it is made. If the owner deletes the
+    last connection that holds it, nothing can bring it back, so the delete dialog says so before it happens
+    (purge.plan_connection). Compares the decrypted values here on the server and returns only yes or no: no key
+    ever reaches the browser.
+
+    `leaving`: ids of other connections deleted in the same action (several accounts ticked on the Apps page).
+    They do not count as holders, so two accounts that share a key and go together are both told it is the last
+    copy."""
+    d = _load()
+    c = _find(d, conn_id)
+    if not c:
+        return False
+    family = mcp_catalog.key_family(mcp_catalog.get(c.get("connector_id")))
+    if not family:
+        return False
+    mine = connection_secrets(conn_id)
+    unshared = [s for s in REUSABLE_KEY_SETS if all(mine.get(k) for k in s)]
+    gone = set(leaving or ())
+    for other in d["connections"]:
+        if not unshared:
+            break
+        if other.get("id") == conn_id or other.get("id") in gone:
+            continue
+        if mcp_catalog.key_family(mcp_catalog.get(other.get("connector_id"))) != family:
+            continue
+        theirs = connection_secrets(other.get("id"))
+        unshared = [s for s in unshared if not all(theirs.get(k) == mine.get(k) for k in s)]
+    return bool(unshared)
 
 
 @_locked
@@ -203,9 +274,11 @@ def add_connection(connector_id, data):
     connector_id = (connector_id or "custom").strip() or "custom"
     con = mcp_catalog.get(connector_id)
     if connector_id != "custom" and not con:
-        return None, f"Không có connector '{connector_id}' trong kho"
+        return None, localefmt.chu(f"Không có connector '{connector_id}' trong kho",
+                                  f"There is no connector '{connector_id}' in the catalog")
     if con and con.get("status") == "soon":
-        return None, "Connector này chưa mở (đang chờ xác minh endpoint)"
+        return None, localefmt.chu("Connector này chưa mở (đang chờ xác minh endpoint)",
+                                  "This connector is not open yet (waiting for endpoint verification)")
     d = _load()
     label = (data.get("label") or "").strip() or (con or {}).get("name") or connector_id
     base = _slugify(label)
@@ -266,6 +339,14 @@ def update_connection(cid, patch):
     if "enabled" in patch and patch["enabled"] is not None:
         c["enabled"] = bool(patch["enabled"])
     doi_dang_nhap = False
+    # `prune`: form Sửa MCP gửi ĐỦ danh sách tên header/env còn giữ. Tên nào vắng mặt là người
+    # dùng đã bấm xoá dòng đó. Không có cờ này thì chỉ gộp thêm, và một header gõ sai tên sẽ
+    # nằm lì trong kết nối mãi mãi, không có đường nào gỡ ngoài xoá cả kết nối đi làm lại.
+    prune = bool(patch.get("prune"))
+    for k in ("headers", "env"):
+        if prune and isinstance(patch.get(k), dict):
+            giu = set(patch[k].keys())
+            c[k] = {kk: vv for kk, vv in (c.get(k) or {}).items() if kk in giu}
     for k, src in (("secrets", "fields"), ("headers", "headers"), ("env", "env")):
         newvals = patch.get(src)
         if newvals:
@@ -284,6 +365,14 @@ def update_connection(cid, patch):
         forget_cred_dir(c)
     _save(d)
     return True
+
+
+# workspace-mcp in Docker (issue #855, see where it is applied). Port 8000 is the package's own default.
+WORKSPACE_MCP_DOCKER_ENV = {
+    "WORKSPACE_MCP_BASE_URI": "http://0.0.0.0",
+    "GOOGLE_OAUTH_REDIRECT_URI": "http://localhost:8000/oauth2callback",
+    "WORKSPACE_EXTERNAL_URL": "http://localhost:8000",
+}
 
 
 def _cred_dir(conn, con=None):
@@ -370,6 +459,52 @@ def set_default(cid):
     return True
 
 
+NOTEBOOKLM_ENV = "NOTEBOOKLM_AUTH_JSON"
+NOTEBOOKLM_MARK = ".javis-paste.sha256"
+
+
+def notebooklm_session_file(env: dict, home: str) -> bool:
+    """Hand a pasted NotebookLM session to the library as the file it keeps up to date (issue #1859).
+
+    notebooklm-py reads `NOTEBOOKLM_AUTH_JSON` before any file and never writes back to it, so the cookies Google rotates
+    were lost and the connection signed out after a few hours. The paste is written once to
+    `<HOME>/.notebooklm/profiles/default/storage_state.json` (the connection's own isolated HOME, file 0600, folders
+    0700) and the env value is removed, so the library reads the file and saves rotated cookies into it. The file is
+    rewritten only when the owner pastes a NEW session (its hash differs from the one noted beside it), never over the
+    library's newer cookies. `JAVIS_NOTEBOOKLM_PASTE` carries a hash prefix so a new paste changes the spawn spec and
+    restarts the server. On any error the env value stays as before. True when the file is in use."""
+    raw = str((env or {}).get(NOTEBOOKLM_ENV) or "")
+    if not raw.strip() or not home:
+        return False
+    try:
+        digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+        folder = Path(home) / ".notebooklm" / "profiles" / "default"
+        folder.mkdir(parents=True, exist_ok=True)
+        for d in (Path(home) / ".notebooklm", folder.parent, folder):
+            try:
+                os.chmod(d, 0o700)
+            except OSError:
+                pass
+        target, mark = folder / "storage_state.json", folder / NOTEBOOKLM_MARK
+        try:
+            noted = mark.read_text(encoding="utf-8").strip()
+        except OSError:
+            noted = ""
+        if noted != digest or not target.is_file():
+            tmp = folder / ".storage_state.json.javis-tmp"
+            fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(raw)
+            os.replace(tmp, target)
+            mark.write_text(digest, encoding="utf-8")
+        env.pop(NOTEBOOKLM_ENV, None)
+        env["JAVIS_NOTEBOOKLM_PASTE"] = digest[:12]
+        return True
+    except OSError as e:
+        print(f"[mcp_store] notebooklm session file: {type(e).__name__}: {e}", file=sys.stderr)
+        return False
+
+
 def resolved(enabled_only=True):
     """Danh sách connection ĐẦY ĐỦ (secret THẬT đã giải mã) cho hub/client nội bộ.
     TUYỆT ĐỐI không trả kết quả hàm này ra frontend.
@@ -419,18 +554,24 @@ def resolved(enabled_only=True):
         taken_ns.add(ns)
         args = list(c.get("args") or [])
         lenh = c.get("command", "")
-        # Kết nối lưu lệnh lúc tạo, nên catalog đổi lệnh thì kết nối cũ vẫn chạy lệnh cũ mãi.
-        # `lenh_cu` liệt kê đúng các lệnh mặc định đã từng phát hành: còn y nguyên một lệnh
-        # trong đó thì chạy lệnh hiện hành. Lệnh người dùng tự sửa không khớp nên được giữ.
+        # Kết nối LƯU lệnh chạy lúc tạo, nên catalog đổi lệnh (lên bản chính thức mới, thêm cờ vá
+        # lỗi) thì kết nối cũ vẫn chạy lệnh cũ mãi. Vụ thật lúc viết: kết nối Zalo tạo trước khi
+        # ghim bản vẫn chạy `zalo-agent-cli` trần, Google Sheets cũ chưa bao giờ nhận cờ `mcp<2`.
+        # `lenh_cu` của catalog liệt kê ĐÚNG các lệnh mặc định đã từng phát hành: kết nối còn y
+        # nguyên một lệnh trong đó thì chạy lệnh hiện hành. Lệnh người dùng tự sửa không khớp
+        # nên được giữ nguyên.
         for cu in ((con or {}).get("lenh_cu") or []):
             if (cu.get("command") == lenh and list(cu.get("args") or []) == args
                     and con.get("command")):
                 lenh, args = con["command"], list(con.get("args") or [])
                 break
+        # Addresses saved before Javis moved to git.javisos.com (0.685.0) still name GitHub: start from the new one.
+        args = [source_address.rewrite(a) for a in args]
         env = secrets_store.decrypt_map(c.get("env") or {})
         if con:
             for k, v in mcp_catalog.build_env(con, secrets).items():
                 env.setdefault(k, v)
+        env = {k: source_address.rewrite(v) for k, v in env.items()}
         # Connector tự giữ token OAuth RIÊNG bên ngoài Javis (vd workspace-mcp cache ở
         # ~/.google_workspace_mcp/credentials). Để mặc định thì mọi tài khoản dùng chung một
         # kho, và Javis KHÔNG có đường nào dọn - xoá kết nối rồi thêm lại vẫn xài đúng token cũ,
@@ -438,6 +579,33 @@ def resolved(enabled_only=True):
         # thật: cài lại chục lần vô ích vì lần nào cũng đọc lại credential cũ trên đĩa).
         # Trỏ mỗi connection vào một thư mục riêng thì xoá kết nối là token đi theo, lần gọi
         # tool kế tiếp server tự mở lại màn đăng nhập Google với đúng bộ quyền hiện hành.
+        # Playwright MCP phải biết Javis tải trình duyệt về ĐÂU, và trên máy chủ Linux thì phải
+        # lái Chromium chứ không phải Google Chrome (container Debian không có Chrome, và câu
+        # lỗi khi nó đi tìm thì không ai đoán ra). Nhận biết theo LỆNH chứ không theo id, để
+        # connector đến từ gói hay người dùng tự thêm tay đều được lo như nhau.
+        if "playwright" in (str(lenh or "") + " " + " ".join(str(a) for a in args)).lower():
+            try:
+                import optional_tools
+                for k, v in optional_tools.env_playwright().items():
+                    env.setdefault(k, v)
+                # The MCP and Javis's download button are different Playwright versions that want
+                # different browser builds (16/11/2026: every call failed). Name the file instead.
+                for k, v in optional_tools.executable_env(env, args).items():
+                    env.setdefault(k, v)
+            except Exception as e:
+                print(f"[mcp_store] env playwright: {type(e).__name__}: {e}", file=sys.stderr)
+        # workspace-mcp (Google Workspace, Google Tasks) in DOCKER (issue #855): its OAuth callback listens on the
+        # container's own loopback, which the browser on the host never reaches. Listen on every container address
+        # instead and keep the redirect at http://localhost:8000 (a "Desktop app" OAuth client accepts any loopback
+        # port); docker-compose.google.yml publishes that port on the host's loopback only.
+        if "workspace-mcp" in (str(lenh or "") + " " + " ".join(str(a) for a in args)).lower():
+            try:
+                import deploy_info
+                if deploy_info.deploy_mode() == "docker":
+                    for k, v in WORKSPACE_MCP_DOCKER_ENV.items():
+                        env.setdefault(k, v)
+            except Exception as e:  # noqa: BLE001
+                print(f"[mcp_store] env workspace-mcp: {type(e).__name__}: {e}", file=sys.stderr)
         cred = _cred_dir(c, con)
         if cred:
             try:
@@ -452,6 +620,11 @@ def resolved(enabled_only=True):
                 STATE_DIR / "connector-home" / f"{c['connector_id']}-{c.get('slug')}")
             env.setdefault("HOME", home)
             env.setdefault("USERPROFILE", home)
+            # NotebookLM (issue #1859): the library saves Google's rotated cookies only to a session FILE, never back to
+            # NOTEBOOKLM_AUTH_JSON, so a session passed in the env died a few hours after each start. Matched by
+            # command, like Playwright above, so a copy from a Store pack is covered too.
+            if "notebooklm-mcp" in (str(lenh or "") + " " + " ".join(str(a) for a in args)).lower():
+                notebooklm_session_file(env, env.get("HOME") or home)
         # Field dạng FILE (vd service account JSON của Google): nội dung dán khi kết nối
         # (mã hoá trong store) → ghi ra file 0600 riêng, cấp cho tiến trình con qua env đường dẫn.
         for f in (((con or {}).get("auth") or {}).get("fields") or []):
@@ -502,6 +675,27 @@ def resolved(enabled_only=True):
                     env[of["env"]] = str(fp)
             except Exception as e:
                 print(f"[mcp_store] oauth file {c['id']}: {e}", file=sys.stderr)
+        # Same bridge for a STDIO server that reads the sign-in from VARIABLES (Stape's Tag Manager MCP:
+        # GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET + GOOGLE_REFRESH_TOKEN). setdefault: a value the connection set
+        # by hand wins, like the hand-pasted file above.
+        oe = (con or {}).get("oauth_env") or {}
+        if oe:
+            try:
+                import oauth_mcp   # late import: oauth_mcp imports mcp_store at module level
+                for k, v in oauth_mcp.credentials_env(c["id"], oe).items():
+                    env.setdefault(k, v)
+            except Exception as e:
+                print(f"[mcp_store] oauth env {c['id']}: {type(e).__name__}: {e}", file=sys.stderr)
+        if c.get("connector_id") == "zalo" and (c.get("transport") or "http") == "stdio":
+            # Live push (2026-11-10): javis-zalo 1.10.0 wakes Javis when a message arrives, so the read loop stops
+            # asking on a timer. Set HERE, not where the loop builds its spec: the session's identity includes its
+            # env, and every caller of this connection (loop, hub tools, health check) must hand over the same one.
+            try:
+                import zalo_push
+                for k, v in zalo_push.env_for(c["id"]).items():
+                    env.setdefault(k, v)
+            except Exception as e:  # noqa: BLE001 - without the variables the account is read on the timer
+                print(f"[mcp_store] zalo push env {c['id']}: {type(e).__name__}: {e}", file=sys.stderr)
         out.append({
             "id": c["id"], "connector_id": c["connector_id"], "label": c.get("label"),
             "slug": c.get("slug"), "namespace": ns,

@@ -17,8 +17,9 @@ khi có plugin đăng ký (0 overhead khi không plugin nào dùng hook).
 
 AN TOÀN (lớp CỨNG - plugin chạy code Python THẬT trong tiến trình server):
     - Bundled: tự nạp khi effective-enabled (mặc định theo manifest `enabled:`).
-    - Vault:  CHỈ nạp khi env  JAVIS_ENABLE_VAULT_PLUGINS=true  (giống Hermes
-      HERMES_ENABLE_PROJECT_PLUGINS - chống RCE khi ai đó ghi được vào vault) VÀ enabled:true.
+    - Vault:  loaded when the manifest says enabled:true. Since 0.162.0 (owner decision) user and vault
+      plugins load by default; JAVIS_ENABLE_USER_PLUGINS=false opts out (it used to be opt-in, like
+      Hermes HERMES_ENABLE_PROJECT_PLUGINS).
     - Enable-state: bundled ở STATE_DIR/plugins.json (override, KHÔNG mutate file app);
       vault ở frontmatter plugin.yaml.
     - 1 plugin lỗi KHÔNG làm sập hub: mọi load/tool/hook đều bọc try/except.
@@ -43,6 +44,11 @@ import yaml
 import fastyaml
 
 import mcp_catalog
+import localefmt
+import plugin_api
+import plugin_menu
+import plugin_tool_calls
+import turn_context
 from config import STATE_DIR
 
 PROJECT_ROOT = Path(__file__).parent.parent
@@ -57,12 +63,68 @@ _ENTRY_FILES = ("plugin.py", "__init__.py")
 # slug + tool name: chống traversal / chèn tên tool lạ
 _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 _TOOL_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+_HTTP_PATH_RE = re.compile(r"^[A-Za-z0-9._~-]+(/[A-Za-z0-9._~-]+)*$")
+_WELL_KNOWN_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+_HTTP_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE"})
+# Nguồn được mở đường HTTP. Thiếu 'vault' là CHỦ Ý: model ghi được vào brain.
+_HTTP_NGUON = frozenset({"bundled", "pack", "user"})
 
 # Tên tool builtin/lõi - plugin KHÔNG được trùng (mcp_hub cũng skip lúc merge, đây là lớp 2).
 _RESERVED_TOOLS = {"javis_connections", "javis_read_file", "javis_list_dir",
-                   "javis_write_file", "javis_use_skill"}
+                   "javis_write_file", "javis_use_skill", "javis_edit_file", "javis_search_files",
+                   "javis_run_command", "javis_terminal", "javis_process",
+                   "javis_web_search", "javis_web_fetch"}
+
+# Name of the in-process plugin MCP server the Claude Agent SDK engine mounts (claude_sdk_engine).
+PLUGIN_SERVER = "javis-plugins"
+
+
+def grant_patterns(names) -> List[str]:
+    """Allowlist entries that grant a gated background session exactly these plugin tools.
+
+    Background lanes below Full run with an allowlist (Read/Write/Edit...) and no MCP, which used
+    to mean no plugin tool at all: a Kanban job or a workflow step that had to make an image could
+    never reach `javis_generate_image` without opening Full access, which also opens posting and
+    messaging. Naming the tool here grants that one tool and nothing else. Both server names are
+    listed: the SDK engine serves plugins in-process as `javis-plugins`, and when the hub is
+    attached the same tool is also reachable as `mcp__javis__<name>`. The tool's own `min_mode`
+    is still checked at call time against the session mode, so this never lifts a level."""
+    out: List[str] = []
+    for n in names or ():
+        n = str(n or "").strip()
+        if _TOOL_RE.match(n):
+            out += [f"mcp__{PLUGIN_SERVER}__{n}", f"mcp__javis__{n}"]
+    return list(dict.fromkeys(out))
+
+
+def granted_plugin_tools(allowed) -> set:
+    """Plugin tool names an allowlist grants through the in-process server (see grant_patterns)."""
+    pre = f"mcp__{PLUGIN_SERVER}__"
+    return {str(p)[len(pre):] for p in (allowed or ()) if str(p).startswith(pre) and "*" not in str(p)}
+
 
 _lock = threading.Lock()
+_holding = threading.local()     # set on the thread that holds _lock (see ensure_shared_loaded)
+
+
+class _locked:
+    """`with _locked():` takes `_lock` and marks this thread as holding it. A plugin's `register` or `on_unload`
+    runs under the lock and may ask access.py a question; the mark tells the loader not to take the lock again on
+    the same thread, which would wait forever."""
+
+    def __enter__(self):
+        _lock.acquire()
+        self._was = getattr(_holding, "on", False)
+        _holding.on = True
+        return self
+
+    def __exit__(self, *exc):
+        _holding.on = self._was
+        _lock.release()
+        return False
+
+
+_PROVIDER_PLUGINS: set = set()   # slugs that installed a permission provider through their ctx (see _settle_provider)
 # cache theo vault_root: {sig, plugins:[LoadedPlugin], hooks:{event:[cb]}, errors:{slug:msg}}
 _cache: Dict[str, dict] = {}
 
@@ -71,14 +133,22 @@ def valid_slug(s: Any) -> bool:
     return bool(_SLUG_RE.match(str(s or "")))
 
 
+_OFF_VALUES = ("0", "false", "no", "off")
+
+
 def _env_user_enabled() -> bool:
-    """Cho phép chạy plugin do NGƯỜI DÙNG cài (global STATE_DIR/plugins + vault/plugins). Chúng chạy
-    code Python THẬT trong tiến trình server nên mặc định TẮT - bật bằng JAVIS_ENABLE_USER_PLUGINS=true
-    (hoặc alias cũ JAVIS_ENABLE_VAULT_PLUGINS=true) rồi khởi động lại. Plugin BUNDLED không chịu gate này."""
+    """May user-installed plugins run (global STATE_DIR/plugins + vault/plugins)?
+
+    0.162.0, owner decision: YES BY DEFAULT. Each plugin still runs only when its own manifest says
+    `enabled: true` (a plugin created from chat starts at `enabled: false`), and the permission level
+    of the caller still decides every tool call. Opt out with JAVIS_ENABLE_USER_PLUGINS=false (or
+    the old alias JAVIS_ENABLE_VAULT_PLUGINS=false) and a restart. The new name wins when both are
+    set; an empty value counts as not set. Bundled plugins never go through this gate."""
     for k in ("JAVIS_ENABLE_USER_PLUGINS", "JAVIS_ENABLE_VAULT_PLUGINS"):
-        if str(os.getenv(k, "")).strip().lower() in ("1", "true", "yes", "on"):
-            return True
-    return False
+        v = str(os.getenv(k, "") or "").strip().lower()
+        if v:
+            return v not in _OFF_VALUES
+    return True
 
 
 # Alias tương thích: main.py + code cũ còn gọi _env_vault_enabled().
@@ -220,6 +290,28 @@ def _slug_bundled() -> set:
         return set()
 
 
+def _theo_ngon_ngu(manifest: dict, khoa: str, goc: str) -> str:
+    """Tên/mô tả HIỂN THỊ trên trang Plugins theo ngôn ngữ giao diện của thiết bị đang xem.
+
+    Cùng quy ước với SKILL.md: khoá `name_<mã>` / `description_<mã>` nằm cạnh bản gốc
+    (`name_en: ...`). Không có bản cho ngôn ngữ đó thì dùng bản tiếng Anh nếu có (cùng luật suy
+    biến với dashboard), không nữa thì bản gốc. Chỉ dùng để HIỂN THỊ: mô tả tool gửi cho model
+    vẫn lấy bản gốc."""
+    try:
+        import lang_registry
+        import localefmt
+        ma = localefmt.ngon_ngu_giao_dien()
+        if ma == lang_registry.MAC_DINH:
+            return goc
+        for m in (ma, lang_registry.DU_PHONG_GIAO_DIEN):
+            v = manifest.get(f"{khoa}_{m}")
+            if isinstance(v, str) and v.strip():
+                return v.strip()
+    except Exception:
+        pass
+    return goc
+
+
 def _read_manifest(pdir: Path) -> Tuple[dict, str]:
     f = pdir / "plugin.yaml"
     if not f.is_file():
@@ -292,17 +384,23 @@ def describe(vault_root: Optional[str] = None) -> List[dict]:
         # Nguồn 'pack' KHÔNG chịu cổng env: nó đã đi qua trình cài, tức có người xem rồi bấm
         # đồng ý, và chữ ký mã được đối chiếu lại ở mỗi lần nạp. Thiếu vế này thì thẻ báo
         # "bật (chưa nạp)" trong khi tool của nó đã ra tới mọi engine - nói sai với người dùng.
-        loaded = want and (env_ok or source in ("bundled", "pack"))
+        loaded = want and (env_ok or source in ("bundled", "pack")) and plugin_api.supports(manifest)
         mm = manifest.get("min_mode", "readonly")
         out.append({
-            "slug": slug, "name": name, "source": source,
-            "description": manifest.get("description", ""),
+            "slug": slug, "name": _theo_ngon_ngu(manifest, "name", name), "source": source,
+            "description": _theo_ngon_ngu(manifest, "description", manifest.get("description", "")),
             "version": str(manifest.get("version", "")), "author": manifest.get("author", ""),
             "enabled": bool(want), "loaded": bool(loaded), "gated": gated,
             "min_mode": mm if mm in VALID_MIN_MODE else "readonly",
             "tools": list(manifest.get("tools") or []),
             "hooks": list(manifest.get("hooks") or []),
             "valid_slug": valid_slug(slug), "removed": da_go(slug),
+            "requires_api": plugin_api.required_api(manifest), "api_ok": plugin_api.supports(manifest),
+            # Trang riêng của plugin: chỉ đưa ra khi plugin có quyền mở đường HTTP và đang nạp
+            # được, không thì nút "Mở trang" trỏ vào một đường 404.
+            "page": (f"/ext/{slug}/" + (_trang_cua(manifest) or "")
+                     if (_trang_cua(manifest) is not None and loaded
+                         and source in _HTTP_NGUON) else ""),
             "error": merr or errors.get(slug, ""),
             "dir": str(pdir),
         })
@@ -321,9 +419,13 @@ class PluginContext:
         self.dir = Path(plugin_dir)
         self.vault_root = vault_root
         self.state_dir = STATE_DIR
+        self.api_version = plugin_api.VERSION     # what this Javis offers; see plugin_api.py
         self._tools: List[dict] = []
         self._hooks: Dict[str, List[Callable]] = {}
         self._on_unload: List[Callable] = []
+        self._http: List[dict] = []
+        self._well_known: Dict[str, Callable] = {}
+        self._webhook_handlers: Dict[str, dict] = {}
 
     @property
     def data_dir(self) -> Path:
@@ -338,18 +440,35 @@ class PluginContext:
     def register_tool(self, name: str, description: str, handler: Callable,
                       schema: Optional[dict] = None, parameters: Optional[dict] = None,
                       min_mode: str = "readonly", check_fn: Optional[Callable] = None,
-                      emoji: str = "") -> None:
+                      emoji: str = "", visible_fn: Optional[Callable] = None,
+                      op_modes: Optional[dict] = None, op_key: str = "op") -> None:
         """Thêm 1 tool cho MỌI engine. handler(args: dict, ctx: PluginContext) -> str (sync|async).
         min_mode: readonly(mặc định, luôn chạy) | safe(chặn ở chế độ suggest) | full(chỉ chế độ full).
-        check_fn(): None nếu sẵn sàng, hoặc str lý do để chặn (vd chưa đăng nhập)."""
+        check_fn(): None nếu sẵn sàng, hoặc str lý do để chặn (vd chưa đăng nhập).
+        visible_fn(vault_root) -> bool: tool chỉ có mặt trong danh sách khi hàm trả True cho brain đó.
+        Khác check_fn: check_fn chặn lúc GỌI nhưng tool vẫn hiện, visible_fn giấu hẳn tool khỏi brain
+        chưa bật tính năng, nên brain đó không thấy, không tốn chỗ trong prompt và không gọi nhầm.
+
+        op_modes: per-operation levels for a tool that multiplexes several operations through one
+        argument (`op_key`, default "op"), e.g. {"write": "safe"} on a tool whose other ops only
+        read. `min_mode` stays the floor every op needs; an op listed here needs the stronger of the
+        two, and an op NOT listed needs the strongest level the tool declares at all, so a typo can
+        never slip a write through at the read level. The tool stays listed at every level and the
+        gate runs at call time, like any plugin tool."""
         if not _TOOL_RE.match(str(name or "")):
             raise ValueError(f"tên tool không hợp lệ (a-z0-9_): {name!r}")
         if min_mode not in VALID_MIN_MODE:
             min_mode = "readonly"
+        ops = {}
+        for k, v in (op_modes or {}).items():
+            k = str(k or "").strip().lower()
+            if k and v in VALID_MIN_MODE:
+                ops[k] = v
         self._tools.append({
             "name": name, "description": description or name, "handler": handler,
             "schema": schema or parameters or {"type": "object", "properties": {}},
-            "min_mode": min_mode, "check_fn": check_fn, "emoji": emoji,
+            "min_mode": min_mode, "check_fn": check_fn, "emoji": emoji, "visible_fn": visible_fn,
+            "op_modes": ops, "op_key": str(op_key or "op"),
         })
 
     def on_unload(self, fn: Callable) -> None:
@@ -368,12 +487,158 @@ class PluginContext:
 
     def register_hook(self, event: str, callback: Callable) -> None:
         """Đăng ký callback lifecycle. v1 hỗ trợ: 'pre_tool_call', 'post_tool_call'
-        (bắn quanh MỌI tool call). callback(**kwargs) - nhận tool_name, args, result, mode, vault_root."""
+        (bắn quanh MỌI tool call). callback(**kwargs) - nhận tool_name, args, result, mode,
+        vault_root, turn. Luôn khai `**kwargs` trong callback: các khoá mới được thêm theo thời gian
+        (vd `denied` ở post_tool_call), và một callback khai cứng tham số sẽ gãy khi đó.
+
+        **`pre_tool_call` CHẶN ĐƯỢC** (từ 0.63.1 - trước đó nó chỉ quan sát được dù docstring
+        này nói "bắn quanh mọi tool call" nên ai cũng tưởng là chốt chặn). Giá trị trả về:
+
+            return {"deny": "lý do"}    -> tool KHÔNG chạy, model nhận đúng câu lý do đó
+            return {"args": {...}}      -> thay tham số rồi mới chạy
+            return None                 -> không ảnh hưởng (mặc định, plugin cũ giữ nguyên)
+
+        Hook ném lỗi thì tool VẪN CHẠY (fail-open có chủ ý, xem `_fire_pre`). `post_tool_call`
+        không chặn được: lúc đó tool đã chạy rồi.
+
+        **`turn`** (cả pre lẫn post): ai đang nói trong lượt gọi tool này, dạng
+        `{"kenh", "sender_id", "chat_type", "chat_id", "la_chu"}` - chi tiết ở `turn_context`.
+        `None` = không xác định được (việc nền, engine chưa mang được khoá lượt): hook cần danh
+        tính thì coi None là "không ai", KHÔNG phải "chủ máy".
+
+        **`chatbot_turn_context`**: fired once per chatbot turn, right before the engine runs. It
+        receives `channel, account_id, bot_id, chat_type, chat_id, sender_id, vault_root, trial` and
+        may return ONE short line for that turn's system prompt. See `chatbot_turn_context` below.
+        """
         self._hooks.setdefault(str(event), []).append(callback)
 
 
+    # ---- đường HTTP (0.64.26) ----
+    #
+    # Sinh ra để "Javis trong ChatGPT" rời lõi thành một gói trong kho: gói đó phải mở cửa OAuth
+    # và một địa chỉ MCP cho máy chủ OpenAI gọi vào, mà plugin trước đây chỉ đăng ký được tool
+    # và hook. Cố ý làm CHUNG chứ không may đo cho một gói: webhook của dịch vụ ngoài là cùng
+    # một nhu cầu.
+    #
+    # Ranh giới (lõi ép, plugin không nới được):
+    #   - Mọi đường nằm dưới `/ext/<slug>/`, không chiếm được đường nào của lõi.
+    #   - MẶC ĐỊNH đòi phiên đăng nhập dashboard thật (token API không qua).
+    #   - `public=True`: không đòi đăng nhập - plugin TỰ xác thực (token OAuth, chữ ký webhook).
+    #   - `no_cookie=True` (chỉ đi kèm public): miễn hàng rào CSRF, và lõi GỠ HẲN cookie khỏi
+    #     request trước khi giao cho plugin. Miễn CSRF mà vẫn mang cookie là mở đường cho trang
+    #     lạ mượn phiên của chủ; gỡ cookie thì đường đó không còn gì để mượn.
+    #   - Chỉ plugin đi kèm app, plugin của GÓI đã đồng ý cài, và plugin global (đã qua cổng
+    #     env) mới có đường. Plugin trong brain KHÔNG: model ghi được vào brain.
+
+    def register_http(self, path: str, handler: Callable, methods=("GET",),
+                      public: bool = False, no_cookie: bool = False) -> None:
+        """Mở `/ext/<slug>/<path>`. handler(request, ctx) (sync|async) trả về một Response của
+        Starlette, một dict/list (thành JSON) hoặc một chuỗi (thành HTML)."""
+        duong = str(path or "").strip("/")
+        if duong and (not _HTTP_PATH_RE.match(duong)
+                      or any(p in (".", "..") for p in duong.split("/"))):
+            raise ValueError(f"đường HTTP không hợp lệ: {path!r}")
+        if no_cookie and not public:
+            raise ValueError("no_cookie chỉ đi kèm public=True")
+        mt = tuple(sorted({str(m).upper() for m in (methods or ("GET",))}))
+        if not mt or any(m not in _HTTP_METHODS for m in mt):
+            raise ValueError(f"method không hợp lệ: {methods!r}")
+        self._http.append({"path": duong, "handler": handler, "methods": mt,
+                           "public": bool(public), "no_cookie": bool(no_cookie)})
+
+    def register_event_handler(self, name: str, handler: Callable, schema: Optional[dict] = None,
+                               min_mode: str = "full", description: str = "", ai: bool = False,
+                               idempotent: bool = True) -> None:
+        """Webhook platform (spec §8.2): a handler a webhook can bind as an action
+        (`{"kind": "plugin", "plugin": "<slug>", "handler": "<name>"}`). Only the bound plugin + handler receives the
+        event: nothing is broadcast to other plugins, and `fire_hook` is never used for business events.
+
+        handler(envelope: dict, ctx) -> {"status": ..., "ref"?: job id, "detail"?: str} (sync or async). `envelope`
+        holds `delivery_id` (the SAME on every retry of this delivery: keep it, and answer a second copy with the same
+        job id), `event_id`, `hook_id`, `action_id`, `attempt`, `generation`, `source`, `brain`, `revision`,
+        `verified`, `fields`, `payload`, `raw_sha256`, `business_key`, `level`. Never the owner's cookie or the
+        sender's signing secret. Status:
+          completed        done now (a short receipt in `detail`);
+          accepted         the plugin committed the work in its OWN store and runs it on its own schedule (a 15-minute
+                           wait, an approval list): return its job id in `ref`. Only after the plugin's commit;
+          retryable_error  not done, try again later;     permanent_error  not done, never for this event;
+          unknown          may have acted, the owner reconciles;     waiting_approval  waits for someone in the plugin.
+        `schema` (webhook rules schema format, paths over the envelope: {"fields": {"fields.order_id": {"type":
+        "string", "required": true}}}) is checked before the call: an event that does not fit is never handed over.
+        `ai=True` declares that the handler calls a model: it then runs only when the owner allowed it in the action,
+        and each call counts against the hook's AI budget. `idempotent` (default True: the contract above) lets a
+        delivery whose worker died mid-call be handed over again under the same delivery id."""
+        if not _TOOL_RE.match(str(name or "")):
+            raise ValueError(f"tên handler không hợp lệ (a-z0-9_): {name!r}")
+        if min_mode not in VALID_MIN_MODE:
+            min_mode = "full"
+        sch = None
+        if schema:
+            import webhook_rules
+            sch = webhook_rules._v_schema(schema)
+        self._webhook_handlers[str(name)] = {"handler": handler, "min_mode": min_mode,
+                                             "description": str(description or "")[:300], "schema": sch,
+                                             "ai": bool(ai), "idempotent": bool(idempotent)}
+
+    def register_webhook_handler(self, name: str, handler: Callable, min_mode: str = "full",
+                                 description: str = "", schema: Optional[dict] = None, ai: bool = False,
+                                 idempotent: bool = True) -> None:
+        """Older name of register_event_handler (same contract)."""
+        self.register_event_handler(name, handler, schema=schema, min_mode=min_mode, description=description, ai=ai,
+                                    idempotent=idempotent)
+
+    async def call_tool(self, name: str, args: Optional[dict] = None) -> str:
+        """Call another tool Javis lists, by name (#2103): `await ctx.call_tool("inbox_reply", {...})`. It goes through
+        the same permission guard as an AI's call, at this run's level capped by what the running tool or handler
+        declared (`min_mode`). Returns the tool's text, or "ERROR: ..." (refused, not listed, or broken)."""
+        return await plugin_tool_calls.call(name, args, self.vault_root)
+
+    def call_tool_sync(self, name: str, args: Optional[dict] = None, timeout: float = 150.0) -> str:
+        """call_tool for a plain (sync) webhook event handler, which runs in a worker thread."""
+        return plugin_tool_calls.call_sync(name, args, self.vault_root, timeout)
+
+    def register_permission_provider(self, provider: Callable) -> None:
+        """Answer "may this account do this" for accounts that are not the owner (access.py).
+
+        provider(question: dict) -> bool. The question holds `version`, `user_id`, `via`, `need` ("admin", "member"
+        or "plugin") and what is being asked about (`kind`, `method`, `path`...). Only an answer of exactly True
+        allows; an error counts as no. The owner is never asked, and nothing public is asked about.
+
+        One plugin holds this at a time, and only a plugin that ships with Javis or came in an installed pack: a
+        plugin folder inside a brain can be written by a model, so it may not decide who is allowed. The provider is
+        removed when the plugin is turned off or uninstalled."""
+        if self.source not in ("bundled", "pack"):
+            raise PermissionError("only a bundled plugin or a plugin of an installed pack may answer permission questions")
+        import access
+        access.set_provider(provider, self.slug)
+        _PROVIDER_PLUGINS.add(self.slug)
+        self.on_unload(lambda: access.clear_provider(self.slug))
+
+    def accounts(self):
+        """The account store (accounts.py), for the plugin that manages who else may use this Javis: `listed`, `get`,
+        `create`, `rename`, `set_password`, `set_status`, `remove`, and the names `ACTIVE`, `LOCKED`, `AccountError`.
+        Javis only keeps the accounts and signs them in; what each may do is the permission provider's answer.
+
+        Only for a plugin that ships with Javis or came in an installed pack, for the reason given in
+        `register_permission_provider`."""
+        if self.source not in ("bundled", "pack"):
+            raise PermissionError("only a bundled plugin or a plugin of an installed pack may manage accounts")
+        import accounts
+        return accounts
+
+    def register_well_known(self, name: str, handler: Callable) -> None:
+        """Phục vụ `GET /.well-known/<name>` và `/.well-known/<name>/<phần sau>` (ví dụ metadata
+        OAuth, vốn BẮT BUỘC nằm ở gốc tên miền). Công khai và không cookie. Hai plugin cùng xin
+        một tên thì plugin nạp trước giữ tên đó."""
+        ten = str(name or "").strip("/")
+        if not _WELL_KNOWN_RE.match(ten):
+            raise ValueError(f"tên well-known không hợp lệ: {name!r}")
+        self._well_known[ten] = handler
+
+
 class LoadedPlugin:
-    __slots__ = ("slug", "source", "name", "description", "min_mode", "tools", "hooks", "ctx")
+    __slots__ = ("slug", "source", "name", "description", "min_mode", "tools", "hooks", "ctx",
+                 "http", "well_known", "page", "menu", "strings")
 
     def __init__(self, ctx: PluginContext, manifest: dict):
         self.slug = ctx.slug
@@ -385,6 +650,20 @@ class LoadedPlugin:
         self.tools = ctx._tools
         self.hooks = ctx._hooks
         self.ctx = ctx
+        self.http = ctx._http
+        self.well_known = ctx._well_known
+        self.page = _trang_cua(manifest)
+        # E2 (2026-12-17): its one item in the dashboard menu and its strings (plugin_menu.py). A wrong `menu` only
+        # loses the item, never the plugin.
+        self.menu, why = plugin_menu.menu_of(manifest)
+        if why:
+            print(f"[plugins] '{ctx.slug}' menu left out: {why}", file=sys.stderr)
+        try:
+            import lang_registry
+            languages = lang_registry.ma_list()
+        except Exception:  # noqa: BLE001
+            languages = ()
+        self.strings = plugin_menu.strings_of(manifest, languages)
 
 
 # ============================================================
@@ -397,14 +676,14 @@ def _key(vault_root: Optional[str], scope_vault: bool = True) -> str:
 def _signature(vault_root: Optional[str], scope_vault: bool = True) -> tuple:
     """Chữ ký để biết khi nào phải nạp lại: mtime state + mtime entry/manifest mọi plugin + env flag.
 
-    Tính chữ ký phải đi qua từng thư mục plugin và stat vài file mỗi plugin. `_load_all` hỏi
-    chữ ký này ở mỗi danh sách tool, mỗi lần gọi tool có hook và mỗi lượt bot. Trên vòng lặp
-    chính, chữ ký lấy từ bộ nhớ (kept.py); `invalidate()` quên nó nên plugin đổi qua Javis thấy ngay."""
+    2026-11-13: computing it walks every plugin folder (bundled, packs, user, vault) and stats four files per
+    plugin, a few hundred disk calls with a dozen packs installed, and `_load_all` asks for it on every tool list,
+    every tool call that has hooks and every bot turn. On the event loop it now comes from memory (kept.py);
+    `invalidate()` drops it, so a plugin changed through Javis is seen at once."""
     return _SIGS.get((vault_root, bool(scope_vault)))
 
 
 def _signature_now(vault_root: Optional[str], scope_vault: bool = True) -> tuple:
-    """Chữ ký để biết khi nào phải nạp lại: mtime state + mtime entry/manifest mọi plugin + env flag."""
     sig: List[Any] = [_env_user_enabled()]
     try:
         sig.append(_STATE_PATH.stat().st_mtime)
@@ -431,6 +710,12 @@ def _signature_now(vault_root: Optional[str], scope_vault: bool = True) -> tuple
 
 
 _SIGS = kept.Keyed(lambda a: _signature_now(a[0], a[1]), name="plugins signature")
+
+
+def shared_signature() -> tuple:
+    """Signature of the plugin sources every brain shares (bundled, packs, global user plugins, plugins.json).
+    Stat calls only; ops_index_watch takes it once per sweep instead of once per brain."""
+    return _signature(None, scope_vault=False)
 
 
 def _import_entry(slug: str, source: str, entry: Path):
@@ -525,7 +810,7 @@ def _load_all(vault_root: Optional[str], scope_vault: bool = True) -> dict:
     tách hai nghĩa của tham số vault_root cũ (xem plugin_tools)."""
     k = _key(vault_root, scope_vault)
     sig = _signature(vault_root, scope_vault)
-    with _lock:
+    with _locked():
         ent = _cache.get(k)
         if ent and ent.get("sig") == sig:
             return ent
@@ -534,8 +819,11 @@ def _load_all(vault_root: Optional[str], scope_vault: bool = True) -> dict:
         errors: Dict[str, str] = {}
         env_ok = _env_user_enabled()
         dirs_vault_root = vault_root if scope_vault else None
+        shadowed = set()     # slugs whose folder here is a user or brain plugin, over any bundled or pack one
         for source, pdir in _iter_plugin_dirs(dirs_vault_root):
             slug = pdir.name
+            if source in ("user", "vault"):
+                shadowed.add(slug)
             manifest, merr = _read_manifest(pdir)
             if merr:
                 errors[slug] = merr
@@ -544,7 +832,7 @@ def _load_all(vault_root: Optional[str], scope_vault: bool = True) -> dict:
                 continue
             if source in ("user", "vault"):
                 if not env_ok:
-                    continue   # gate CỨNG: plugin user (global+vault) cần JAVIS_ENABLE_USER_PLUGINS=true
+                    continue   # opted out on this machine: JAVIS_ENABLE_USER_PLUGINS=false
                 if not valid_slug(slug):
                     errors[slug] = "slug không hợp lệ"
                     continue
@@ -559,6 +847,21 @@ def _load_all(vault_root: Optional[str], scope_vault: bool = True) -> dict:
             entry = _entry_file(pdir)
             if not entry:
                 errors[slug] = "thiếu plugin.py"
+                continue
+            if not plugin_api.supports(manifest):
+                # Built for a plugin API this Javis does not offer: running it would fail somewhere inside.
+                need = plugin_api.required_api(manifest)
+                if need > plugin_api.VERSION:
+                    errors[slug] = localefmt.chu(
+                        f"cần Javis mới hơn (plugin API {need}, bản này có {plugin_api.VERSION}). Hãy cập nhật Javis.",
+                        f"needs a newer Javis (plugin API {need}, this one offers {plugin_api.VERSION}). "
+                        "Update Javis.")
+                else:
+                    errors[slug] = localefmt.chu(
+                        f"viết cho plugin API {need}, bản Javis này chỉ còn {plugin_api.OLDEST}-{plugin_api.VERSION}. "
+                        "Hãy cập nhật plugin.",
+                        f"built for plugin API {need}, this Javis offers {plugin_api.OLDEST}-{plugin_api.VERSION} "
+                        "only. Update the plugin.")
                 continue
             try:
                 ctx = PluginContext(slug, source, pdir, vault_root)
@@ -576,7 +879,186 @@ def _load_all(vault_root: Optional[str], scope_vault: bool = True) -> dict:
                 print(f"[plugins] nạp '{slug}' lỗi: {e}", file=sys.stderr)
         ent = {"sig": sig, "plugins": plugins, "hooks": hooks, "errors": errors}
         _cache[k] = ent
+        if dirs_vault_root is None:
+            _settle_provider(plugins, shadowed)
         return ent
+
+
+def _settle_provider(plugins: List["LoadedPlugin"], shadowed: set) -> None:
+    """Empty the permission provider slot when the plugin holding it was not loaded this time.
+
+    Run after a fresh load of the plugins every brain shares (bundled, packs, global user plugins), never after a
+    brain's own load: a folder inside one brain may hide a plugin there and must not decide for the whole install.
+    Not loaded there means the plugin was turned off, removed, refused (a changed digest, a too-new
+    `requires_api`) or its `register` failed. Its `on_unload` never ran on those paths, and a provider left behind
+    would keep answering for a pack the owner switched off. A slug hidden by a global user plugin folder is left as
+    it is, so a written folder cannot empty the slot; so is a provider installed straight through
+    `access.set_provider`, not by a plugin. Called under `_lock`, right after the load."""
+    try:
+        import access
+        holder = access.provider_name()
+        if holder in _PROVIDER_PLUGINS and holder not in shadowed and not any(lp.slug == holder for lp in plugins):
+            access.clear_provider(holder)
+            print(f"[plugins] '{holder}' is no longer loaded; its permission provider was removed", file=sys.stderr)
+    except Exception as e:  # noqa: BLE001
+        print(f"[plugins] cannot settle the permission provider: {type(e).__name__}: {e}", file=sys.stderr)
+
+
+def ensure_shared_loaded() -> None:
+    """Load the plugins every brain shares, if they are not loaded yet or changed since. access.py asks for this
+    before it reads an empty provider slot as "no provider": plugins load lazily (first hub discovery, first /ext
+    request, first chat turn), and until then the slot is empty even with a provider installed.
+
+    On a thread that already holds the plugin lock (a plugin's `register` or `on_unload` asking a question) it does
+    nothing: the slot is read as it is."""
+    if getattr(_holding, "on", False):
+        return
+    _load_all(None, scope_vault=False)
+
+
+# ============================================================
+# Đường HTTP của plugin (0.64.26) - lõi tra ở đây, main.py chỉ chuyển request
+# ============================================================
+def _trang_cua(manifest: dict) -> Optional[str]:
+    """Đường tương đối của trang riêng plugin khai trong `plugin.yaml` (`page: ""` là gốc), hoặc
+    None nếu không khai. Thẻ trên trang Plugin dùng nó để hiện nút "Mở trang"."""
+    if "page" not in (manifest or {}):
+        return None
+    v = str(manifest.get("page") or "").strip("/")
+    if v and (not _HTTP_PATH_RE.match(v) or any(p in (".", "..") for p in v.split("/"))):
+        return None
+    return v
+
+
+def _plugin_http() -> List["LoadedPlugin"]:
+    """Plugin đang nạp được mở đường HTTP. MỘT bản nạp cố định, không theo brain: cùng một
+    đường mà mỗi brain một bản plugin thì trạng thái trong RAM của plugin (yêu cầu đang chờ,
+    mã một lần) sẽ nằm ở bản này còn request tới bản kia."""
+    ent = _load_all(None, scope_vault=False)
+    return [lp for lp in ent["plugins"] if lp.source in _HTTP_NGUON]
+
+
+def ui_menu() -> List[dict]:
+    """The dashboard menu items of the loaded plugins that may serve pages (plugin_menu.item), one per plugin at most,
+    ordered by slug. Who may see each one is the caller's question (main.py, GET /ui/plugin-menu)."""
+    out = []
+    for lp in _plugin_http():
+        try:
+            it = plugin_menu.item(lp.slug, lp.menu, lp.strings, lp.http)
+        except Exception as e:  # noqa: BLE001 - one plugin's item never hides the others
+            print(f"[plugins] '{lp.slug}' menu item: {type(e).__name__}: {e}", file=sys.stderr)
+            it = None
+        if it:
+            out.append(it)
+    return sorted(out, key=lambda x: x["slug"])
+
+
+def tim_http(slug: str, duong: str, method: str = ""):
+    """(plugin, route) phục vụ `/ext/<slug>/<duong>`, hoặc None.
+    `method` rỗng = khớp theo đường thôi (hàng rào cần biết đường có tồn tại, chưa cần method)."""
+    duong = str(duong or "").strip("/")
+    for lp in _plugin_http():
+        if lp.slug != slug:
+            continue
+        for r in lp.http:
+            if r["path"] == duong and (not method or method.upper() in r["methods"]):
+                return lp, r
+    # 0.440.0: plugin đổi tên theo gói (gói khai `replaces`): địa chỉ cũ đã dán ra ngoài vẫn tới
+    # plugin mới. Chỉ một bước, và chỉ khi slug cũ không còn plugin nào giữ.
+    try:
+        import packs
+        moi = packs.plugin_alias(slug)
+    except Exception:
+        moi = ""
+    if moi and moi != slug and not any(lp.slug == slug for lp in _plugin_http()):
+        for lp in _plugin_http():
+            if lp.slug != moi:
+                continue
+            for r in lp.http:
+                if r["path"] == duong and (not method or method.upper() in r["methods"]):
+                    return lp, r
+    return None
+
+
+def find_webhook_handler(vault_root: Optional[str], slug: str, name: str) -> Optional[dict]:
+    """The webhook handler `name` of the ENABLED plugin `slug` visible to this brain (its own vault plugins, plus
+    bundled, pack and global ones), as {"handler", "ctx", "min_mode"}; None if absent or off. Another brain's vault
+    plugin is never found here."""
+    ent = _load_all(vault_root)
+    for lp in ent["plugins"]:
+        if lp.slug == slug:
+            h = getattr(lp.ctx, "_webhook_handlers", {}).get(name)
+            if h:
+                return {"handler": h["handler"], "ctx": lp.ctx, "min_mode": h["min_mode"], "schema": h.get("schema"),
+                        "ai": h.get("ai", False), "idempotent": h.get("idempotent", True)}
+    return None
+
+
+def webhook_handlers(vault_root: Optional[str] = None) -> List[dict]:
+    """Handlers a webhook of this brain can choose (for the dashboard)."""
+    out = []
+    for lp in _load_all(vault_root)["plugins"]:
+        for n, h in getattr(lp.ctx, "_webhook_handlers", {}).items():
+            out.append({"plugin": lp.slug, "handler": n, "label": lp.name, "min_mode": h["min_mode"],
+                        "description": h["description"], "ai": h.get("ai", False),
+                        "schema": h.get("schema") or {}})
+    return out
+
+
+def tim_well_known(ten: str):
+    """(plugin, handler) phục vụ `/.well-known/<ten>`, hoặc None. Plugin nạp trước giữ tên."""
+    for lp in _plugin_http():
+        h = lp.well_known.get(ten)
+        if h:
+            return lp, h
+    return None
+
+
+def _tach_ext(path: str):
+    """'/ext/<slug>/<phần sau>' -> (slug, phần sau), hoặc None."""
+    if not path.startswith("/ext/"):
+        return None
+    con = path[len("/ext/"):]
+    slug, _, sau = con.partition("/")
+    return (slug, sau) if valid_slug(slug) else None
+
+
+def _ten_well_known(path: str) -> str:
+    if not path.startswith("/.well-known/"):
+        return ""
+    return path[len("/.well-known/"):].split("/", 1)[0]
+
+
+def http_cong_khai(path: str, method: str) -> bool:
+    """Hàng rào đăng nhập hỏi: đường này của plugin có được vào KHÔNG cần đăng nhập không.
+    Xét theo CẶP (đường, method): một plugin có thể để GET công khai mà POST cùng đường thì không."""
+    try:
+        ten = _ten_well_known(path)
+        if ten:
+            return method.upper() == "GET" and tim_well_known(ten) is not None
+        t = _tach_ext(path)
+        if not t:
+            return False
+        tr = tim_http(t[0], t[1], method or "?")
+        return bool(tr and tr[1]["public"])
+    except Exception:
+        return False
+
+
+def http_khong_cookie(path: str, method: str) -> bool:
+    """Hàng rào CSRF hỏi: đường này có được miễn không. Chỉ đường KHÔNG dùng cookie (lõi gỡ
+    cookie trước khi giao cho plugin), nên miễn CSRF không cho ai mượn được phiên của chủ."""
+    try:
+        ten = _ten_well_known(path)
+        if ten:
+            return method.upper() == "GET" and tim_well_known(ten) is not None
+        t = _tach_ext(path)
+        if not t:
+            return False
+        tr = tim_http(t[0], t[1], method or "?")
+        return bool(tr and tr[1]["no_cookie"])
+    except Exception:
+        return False
 
 
 def invalidate() -> None:
@@ -586,7 +1068,7 @@ def invalidate() -> None:
     nhưng mtime trên vài hệ tệp chỉ chính xác tới giây, mà bật rồi tắt liền nhau trong cùng
     một giây lại đúng là thao tác user hay làm nhất trên trang Plugin.
     """
-    with _lock:
+    with _locked():
         _cache.clear()
     _SIGS.drop()
     _STATE_CACHE["sig"] = None
@@ -603,21 +1085,145 @@ def _min_mode_ok(min_mode: str, mode: str) -> bool:
     return rank.get(eff, 2) >= rank.get(min_mode, 0)
 
 
+def _strongest(*modes: str) -> str:
+    """The strongest of the given levels (readonly < safe < full)."""
+    rank = mcp_catalog.PERM_RANK
+    return max((m for m in modes if m in VALID_MIN_MODE), key=lambda m: rank.get(m, 0), default="readonly")
+
+
+def _required_mode(tool: dict, args) -> str:
+    """Level one call of this tool needs. Plain tools: `min_mode`. A tool with `op_modes`: the op's
+    level (never below `min_mode`); an op it does not list needs the strongest level it declares."""
+    min_mode = tool.get("min_mode") or "readonly"
+    ops = tool.get("op_modes") or {}
+    if not ops:
+        return min_mode
+    op = str((args or {}).get(tool.get("op_key") or "op") or "").strip().lower()
+    if op in ops:
+        return _strongest(min_mode, ops[op])
+    return _strongest(min_mode, *ops.values())
+
+
 async def _maybe_await(v):
     if inspect.isawaitable(v):
         return await v
     return v
 
 
+# Tools that queue work which runs LATER, and the argument holding that work's level (security fix, 2026-11-05 audit).
+# Both are `safe`, so an "auto" run (a customer bot, a loop reading untrusted text) could call them, and the work they
+# queued ran at Full access by default: shell, every connection. The level a run hands on is now capped at its own.
+_JOB_LEVEL_ARG = {"javis_schedule": "muc_quyen", "javis_task": "mode"}
+_JOB_LEVEL_RANK = {"suggest": 0, "auto": 1, "full": 2}
+
+
+# Tools through which a turn leaves work for LATER (security fix, 2026-11-10).
+_QUEUE_TOOLS = frozenset({"javis_schedule", "javis_task", "javis_job"})
+
+
+def _chatbot_turn() -> bool:
+    """True when the turn being served belongs to a dedicated chatbot, i.e. somebody who is not the owner is steering
+    the model. The host stamps `bot_id` on the turn (main.py), the model never does."""
+    try:
+        import turn_context
+        return bool(str((turn_context.current() or {}).get("bot_id") or "").strip())
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _chatbot_queue_refusal(name: str, args: dict, mode: str) -> str:
+    """Refusal text when a chatbot below Full access tries to leave AI-run work for later, "" otherwise.
+
+    Capping the level of that work (`_cap_job_level`) was not enough. The job a customer queued through a "can write"
+    bot ran later as one of the OWNER's background jobs: Claude Code's own Read / Write / Edit (not confined to the
+    bot's brain), and every tool a bot never sees (the login vault, web fetch, memory). One message was a way out of the
+    bot's sandbox. A bot below Full access now leaves exactly one kind of thing for later: a reminder that only SAYS
+    its text at the set time (`notify_only`), with no model and no tool behind it. A bot the owner raised to Full access
+    keeps queueing work as before, and so does every turn of the owner."""
+    if name not in _QUEUE_TOOLS or not _chatbot_turn():
+        return ""
+    m = str(mode or "").strip().lower()
+    if m == "gated":
+        return ""
+    try:
+        import mcp_catalog
+        if mcp_catalog.effective_perm("full", m) == "full":
+            return ""
+    except Exception:  # noqa: BLE001
+        if m in ("", "full"):
+            return ""
+    a = args or {}
+    op = str(a.get("op") or ("create" if name == "javis_schedule" else "")).strip().lower()
+    if op == "list":
+        return ""
+    if name == "javis_schedule" and op == "create" and a.get("notify_only") in (True, "true", "True", 1, "1"):
+        return ""
+    return ("ERROR: chatbot trả lời khách ở mức dưới Toàn quyền không được giao việc cho AI chạy sau (việc nền, loop, "
+            "nhắc hẹn có AI làm hộ) và không được sửa, huỷ hay trả lời việc đã có. Đây là rào bảo mật: việc đó sẽ chạy "
+            "bằng quyền của chủ, ngoài phạm vi của bot. Vẫn làm được: tạo lời nhắc CHỈ NHẮC bằng javis_schedule với "
+            "notify_only=true. Việc cần AI làm thì ghi lại để chủ tự giao, hoặc chủ nâng bot này lên Toàn quyền.")
+
+
+def _cap_job_level(name: str, args: dict, mode: str):
+    """(args, refusal). A run below Full access may only queue work at its own level or lighter.
+
+    Full-access runs and gated Team steps (they go through the owner's approval) pass unchanged. Below Full, the level
+    argument is set to the weaker of what was asked (missing = the tool's default, Full) and the run's own level, and
+    `javis_schedule op=update` is refused: it would rewrite the prompt of a job the owner may have made at Full."""
+    why = _chatbot_queue_refusal(name, args, mode)
+    if why:
+        return args, why
+    field = _JOB_LEVEL_ARG.get(name)
+    m = str(mode or "").strip().lower()
+    if not field or m == "gated":
+        return args, ""
+    try:
+        import mcp_catalog
+        eff = mcp_catalog.effective_perm("full", m)
+    except Exception:  # noqa: BLE001
+        eff = "full" if m in ("", "full") else "readonly"
+    if eff == "full":
+        return args, ""
+    tran = "auto" if eff == "safe" else "suggest"
+    a = dict(args or {})
+    op = str(a.get("op") or ("create" if name == "javis_schedule" else "")).strip().lower()
+    if name == "javis_schedule" and op == "update":
+        return a, ("ERROR: việc chạy dưới mức Toàn quyền không được sửa việc đã lên lịch (việc đó có thể đang chạy "
+                   "toàn quyền). Nhờ chủ sửa ở trang Việc, hoặc tạo việc mới.")
+    if name == "javis_task" and op != "add":
+        return a, ""
+    xin = str(a.get(field) or "full").strip().lower()
+    if _JOB_LEVEL_RANK.get(xin, 2) > _JOB_LEVEL_RANK[tran]:
+        a[field] = tran
+    return a, ""
+
+
 def _make_call(tool: dict, ctx: PluginContext, mode: str):
     """Bọc 1 handler plugin thành async call(args) có gate min_mode + check_fn + chống crash."""
     handler = tool["handler"]
-    min_mode = tool["min_mode"]
     check_fn = tool.get("check_fn")
     name = tool["name"]
 
     async def _call(args):
-        if not _min_mode_ok(min_mode, mode):
+        # A turn of an account that is not the owner calls no plugin tool yet: what plugins create (reminders, loops,
+        # team jobs) does not record who made it and would later run with the owner's reach. Checked at the call,
+        # because an engine can wire plugin tools in-process without the hub's list.
+        import identity
+        if identity.turn_account(turn_context.current()):
+            return "ERROR: " + localefmt.chu(
+                f"Tài khoản của bạn chưa dùng được công cụ '{name}'. Nhờ chủ máy làm việc này.",
+                f"Your account cannot use the tool '{name}' yet. Ask the owner to do this.")
+        min_mode = _required_mode(tool, args)
+        if str(mode or "").strip().lower() == "gated" and min_mode != "readonly":
+            # 0.207.0: a gated Team step. A plugin that writes or acts (review: `javis_task` and `javis_schedule` are
+            # `safe` yet queue work that runs at full later) needs the owner's approval of this exact call
+            # (team_gate.py). Read-only plugin tools run.
+            import asyncio
+            import team_gate
+            ok, why = await asyncio.to_thread(team_gate.hub_check, name, args or {}, f"plugin: {name}")
+            if not ok:
+                return why
+        elif not _min_mode_ok(min_mode, mode):
             loai = "ghi/hành động" if min_mode == "safe" else "nguy hiểm (chỉ chế độ full)"
             return (f"ERROR: tool '{name}' cần mức quyền cao hơn ({min_mode}) - thao tác {loai} "
                     f"bị chặn ở chế độ hiện tại. Nâng chế độ chạy nếu thật sự cần.")
@@ -629,12 +1235,48 @@ def _make_call(tool: dict, ctx: PluginContext, mode: str):
                 return f"ERROR: kiểm tra điều kiện tool '{name}' lỗi: {type(e).__name__}: {e}"
             if why:
                 return f"ERROR: {why}"
-        try:
-            res = handler(args or {}, ctx)
-            res = await _maybe_await(res)
-            return res if isinstance(res, str) else json.dumps(res, ensure_ascii=False, default=str)
-        except Exception as e:
-            return f"ERROR: tool plugin '{name}' lỗi: {type(e).__name__}: {e}"
+        args, tu_choi = _cap_job_level(name, args, mode)
+        if tu_choi:
+            return tu_choi
+
+        async def _run(a):
+            # ctx.call_tool inside this handler runs at this call's level, capped by what the tool declared (#2103).
+            tok = plugin_tool_calls.bind(mode, min_mode)
+            try:
+                res = handler(a or {}, ctx)
+                res = await _maybe_await(res)
+                return res if isinstance(res, str) else json.dumps(res, ensure_ascii=False, default=str)
+            except Exception as e:
+                return f"ERROR: tool plugin '{name}' lỗi: {type(e).__name__}: {e}"
+            finally:
+                plugin_tool_calls.reset(tok)
+
+        run = _run
+        if name.startswith("zalo_send"):
+            # Issue #1775: a pack tool that sends into a personal Zalo chat (`zalo_send_image`, `zalo_send_mention`):
+            # its echo is Javis's work, not the owner typing. The account is not known here, so it matches the chat.
+            import zalo_sent_ledger
+
+            async def run(a):
+                return await zalo_sent_ledger.sending("", name, a or {}, _run)
+
+        if min_mode == "full":
+            # 0.238.0: an outside action (send, post, order) runs once per Kanban job, even when the job runs again.
+            import once_ledger
+            result = await once_ledger.run(name, args or {}, run)
+        else:
+            result = await run(args)
+        if min_mode != "readonly":
+            # Issues #1846, #1851: whatever this call delivered to a chat (a photo, a file, a text) is not sent there
+            # again by the end of the turn. Known by what the arguments name, never by the tool's name.
+            import delivery_ledger
+            delivery_ledger.note_call(args or {}, result, base_dir=getattr(ctx, "vault_root", None))
+        if min_mode == "readonly" and not str(result).startswith("ERROR:"):
+            # A product photo a read-only plugin tool (a POS pack) returns to a bot's turn may be sent to that chat
+            # (bot_images); never a link that was in the arguments.
+            import bot_images
+            bot_images.note_tool_result(result, args)
+        return result
 
     return _call
 
@@ -654,7 +1296,7 @@ def unload(slug: str) -> dict:
     ra = {"ok": True, "callbacks": 0, "modules": 0}
     if not slug:
         return ra
-    with _lock:
+    with _locked():
         for k, ent in list(_cache.items()):
             for lp in list(ent.get("plugins") or []):
                 if lp.ctx.slug != slug:
@@ -685,7 +1327,7 @@ def set_removed(slug: str, removed: bool) -> dict:
     cập nhật sau không làm nó mọc lại."""
     slug = str(slug or "").strip()
     if not slug:
-        return {"ok": False, "error": "thiếu slug"}
+        return {"ok": False, "error": localefmt.chu("thiếu slug", "missing slug")}
     st = _read_state()
     ds = set(st.get("removed") or [])
     ds.add(slug) if removed else ds.discard(slug)
@@ -715,6 +1357,14 @@ def plugin_tools(mode: str = "full", vault_root: Optional[str] = None, *,
             if fn in _RESERVED_TOOLS or fn in seen:
                 print(f"[plugins] tool '{fn}' ({lp.slug}) trùng tên - bỏ qua", file=sys.stderr)
                 continue
+            vis = t.get("visible_fn")
+            if vis is not None:
+                try:
+                    if not vis(vault_root):
+                        continue
+                except Exception as e:  # noqa: BLE001 - không chắc thì giấu, đừng lộ tool chưa bật
+                    print(f"[plugins] visible_fn của '{fn}' lỗi: {type(e).__name__}: {e}", file=sys.stderr)
+                    continue
             seen.add(fn)
             desc = t["description"]
             if lp.source == "vault":
@@ -733,8 +1383,11 @@ def plugin_tools(mode: str = "full", vault_root: Optional[str] = None, *,
                           "description": desc, "schema": t["schema"],
                           "namespace": lp.slug, "label": lp.name,
                           "group_desc": lp.description})
-            effect = "read" if t["min_mode"] == "readonly" else (
-                "write" if t["min_mode"] == "safe" else "danger"
+            # A tool with per-op levels is described by its strongest op: the registry and the fast
+            # paths must never take a tool that can write for a read-only one.
+            top = _strongest(t["min_mode"], *(t.get("op_modes") or {}).values())
+            effect = "read" if top == "readonly" else (
+                "write" if top == "safe" else "danger"
             )
             route[fn] = {
                 "call": _make_call(t, lp.ctx, mode),
@@ -742,9 +1395,11 @@ def plugin_tools(mode: str = "full", vault_root: Optional[str] = None, *,
                 "source_type": "plugin",
                 "source_id": f"{lp.source}:{lp.slug}",
                 "effect": effect,
-                "required_mode": t["min_mode"],
+                "required_mode": top,
                 "health": "healthy",
             }
+            if t.get("op_modes"):
+                route[fn]["op_modes"] = dict(t["op_modes"])
     return tools, route
 
 
@@ -758,6 +1413,10 @@ def has_tool_hooks(vault_root: Optional[str] = None) -> bool:
 
 
 async def _fire(event: str, vault_root: Optional[str], payload: dict) -> None:
+    """Bắn hook và BỎ QUA thứ nó trả về. Dùng cho hook chỉ để quan sát (post_tool_call).
+
+    Muốn hook CHẶN được thì dùng `_fire_pre` - xem chú thích dài ở đó.
+    """
     ent = _load_all(vault_root)
     for cb in ent["hooks"].get(event, []):
         try:
@@ -766,16 +1425,215 @@ async def _fire(event: str, vault_root: Optional[str], payload: dict) -> None:
             print(f"[plugins] hook {event} lỗi: {type(e).__name__}: {e}", file=sys.stderr)
 
 
+async def _fire_pre(vault_root: Optional[str], payload: dict) -> dict:
+    """Bắn `pre_tool_call` và ĐỌC thứ hook trả về. Trả {"deny": str} hoặc {"args": dict} hoặc {}.
+
+    **Vì sao hàm này tồn tại.** Tới 0.63.0, `wrap_with_hooks` gọi `await _fire("pre_tool_call")`
+    rồi vứt giá trị trả về, và `_fire` còn nuốt cả exception. Nghĩa là hook CHỈ QUAN SÁT được:
+    nó không chặn nổi một lời gọi tool nào, dù docstring của `register_hook` hứa "bắn quanh
+    MỌI tool call" nên ai đọc cũng tưởng đó là chốt chặn. Một lớp bảo vệ mà không bảo vệ được
+    gì thì nguy hiểm hơn là không có, vì người ta tin vào nó.
+
+    **Hợp đồng với plugin** (giữ nguyên chữ ký cũ, plugin cũ không phải sửa gì):
+      - trả `{"deny": "lý do"}`  -> tool KHÔNG chạy, model nhận đúng câu lý do đó
+      - trả `{"args": {...}}`    -> thay tham số rồi mới chạy (vd nắn đường dẫn về đúng thư mục)
+      - trả None / bất cứ gì khác -> không ảnh hưởng, y như trước
+
+    **FAIL-OPEN là cố ý.** Hook ném lỗi thì tool VẪN CHẠY, chỉ ghi một dòng stderr. Hook là
+    thứ người dùng tự cài; để một plugin hỏng khoá được mọi tool của Javis là đổi một lỗi nhỏ
+    lấy một hệ thống chết. Ai cần fail-closed thì tự bắt lỗi trong hook rồi trả `deny`.
+
+    Nhiều hook cùng đăng ký thì hook ĐẦU TIÊN nói `deny` thắng và dừng luôn vòng lặp: đã có
+    một lý do từ chối rõ ràng thì chạy tiếp mấy hook sau chỉ tổ sinh tác dụng phụ.
+    """
+    ent = _load_all(vault_root)
+    ra: dict = {}
+    for cb in ent["hooks"].get("pre_tool_call", []):
+        try:
+            out = await _maybe_await(cb(**payload))
+        except Exception as e:
+            print(f"[plugins] hook pre_tool_call lỗi: {type(e).__name__}: {e}", file=sys.stderr)
+            continue
+        if not isinstance(out, dict):
+            continue
+        ly_do = str(out.get("deny") or "").strip()
+        if ly_do:
+            return {"deny": ly_do[:2000]}
+        moi = out.get("args")
+        if isinstance(moi, dict):
+            payload = {**payload, "args": moi}
+            ra["args"] = moi
+    return ra
+
+
+# Câu báo khi hook chặn. Đi thẳng vào chỗ model đọc kết quả tool, nên phải nói ĐƯỢC GÌ TIẾP
+# THEO chứ không chỉ nói "bị chặn" - model nhận một câu cụt thì nó thử lại y hệt.
+def _cau_bi_chan(fn: str, ly_do: str) -> str:
+    return (f"ERROR: lời gọi `{fn}` bị chặn bởi một hook đang bật trên máy này.\n"
+            f"Lý do: {ly_do}\n"
+            f"Đọc kỹ lý do rồi làm lại theo đúng cách nó chỉ. Đừng gọi lại y nguyên.")
+
+
 def wrap_with_hooks(fn: str, base_call: Callable, mode: str, vault_root: Optional[str]) -> Callable:
-    """Bọc 1 route call để bắn pre/post_tool_call. base_call(args) -> result (async)."""
+    """Bọc 1 route call để bắn pre/post_tool_call. base_call(args) -> result (async).
+
+    `pre_tool_call` CHẶN được và SỬA được tham số (xem `_fire_pre`). `post_tool_call` thì
+    không: lúc đó tool đã chạy rồi, thứ nó trả về không còn đổi được gì.
+    """
     async def _wrapped(args):
-        await _fire("pre_tool_call", vault_root,
-                    {"tool_name": fn, "args": args, "mode": mode, "vault_root": vault_root})
+        # Read at CALL time, never when the route is built: routes are cached and shared by every
+        # turn (mcp_hub.discover_all), so a turn captured at build time would be someone else's.
+        turn = turn_context.current()
+        quyet = await _fire_pre(vault_root,
+                                {"tool_name": fn, "args": args, "mode": mode,
+                                 "vault_root": vault_root, "turn": turn})
+        if quyet.get("deny"):
+            ket = _cau_bi_chan(fn, quyet["deny"])
+            # Vẫn bắn post_tool_call: hook kiểm toán cần thấy CẢ lời gọi bị chặn, không thì
+            # nhật ký chỉ có phần trôi lọt và đó là loại nhật ký tệ nhất.
+            await _fire("post_tool_call", vault_root,
+                        {"tool_name": fn, "args": args, "result": ket, "mode": mode,
+                         "vault_root": vault_root, "denied": True,
+                         "turn": dict(turn) if turn else None})
+            return ket
+        if isinstance(quyet.get("args"), dict):
+            args = quyet["args"]
         result = await base_call(args)
         await _fire("post_tool_call", vault_root,
-                    {"tool_name": fn, "args": args, "result": result, "mode": mode, "vault_root": vault_root})
+                    {"tool_name": fn, "args": args, "result": result, "mode": mode, "vault_root": vault_root,
+                     "turn": dict(turn) if turn else None})
         return result
     return _wrapped
+
+
+# ============================================================
+# chatbot_turn_context - one line of operator context per chatbot turn
+# ============================================================
+# Why this hook exists: a chatbot turn only shows the model "[Display name] text", and a display name
+# is something anyone can type. The channel layer does know which platform account sent the message,
+# but no plugin could see it, so any rule of the form "this account gets X" had to be baked into the
+# core (PR #659, closed: one tutoring centre's roster). This is the generic seam instead: a plugin
+# hears who sent the turn and may hand back ONE short line of context for the bot's system prompt.
+#
+# Contract (callback(**kwargs), always declare **kwargs):
+#     channel, account_id, bot_id, chat_type ("private" | "group"), chat_id, sender_id,
+#     vault_root (the bot's brain), trial (True on the "Try bot" turn)
+#   returns a str (one line) or None. Anything else is ignored.
+#
+# What the core guarantees, so a careless plugin cannot hurt a reply:
+#   - no plugin registered -> nothing runs and the prompt is byte-for-byte the same as before;
+#   - a raising or slow callback (CHATBOT_CONTEXT_TIMEOUT_S) is logged and skipped, the turn goes on;
+#   - each line is flattened to one line without control characters and cut at CHATBOT_CONTEXT_LINE_MAX,
+#     all lines together at CHATBOT_CONTEXT_TOTAL_MAX; a cut is logged (`_log_context_cut`), never silent;
+#   - the core never writes the sender id into the prompt itself: only what a plugin chose to return.
+#
+# Why the two caps exist, and why these numbers (issue #2489, 2026-12-17):
+#   - prompt size: this block goes into the system prompt of EVERY bot turn, so it is paid on every reply;
+#   - injection surface: a plugin may echo text a customer controls (a name or a note from a CRM). The block is
+#     fenced as <operator_context> and flattened to one line per plugin, and the caps bound how much such text
+#     can ride along. They are a size bound, not the safety rail itself (that is the fence plus the flattening);
+#   - fairness: the per-line cap stops the first plugin in load order from eating the whole budget.
+# The first values (300 / 900) were sized for a verdict line such as "verified customer". Plugins now hand over
+# a live lookup (order, refund status, wallet, lead): one real support bot measured p99 1,183 and max 1,191
+# characters over 218 turns, and the refund status, which sits last, was the part cut. 1,200 per line holds such
+# a lookup whole in one line; 1,600 in total still leaves a second plugin 400 characters. Worst case is about
+# 400 tokens, and only on a turn where a plugin really returns that much (no plugin = no block at all).
+CHATBOT_TURN_CONTEXT = "chatbot_turn_context"
+CHATBOT_CONTEXT_LINE_MAX = 1200
+CHATBOT_CONTEXT_TOTAL_MAX = 1600
+CHATBOT_CONTEXT_TIMEOUT_S = 2.0
+# A plugin that overflows usually does so on many turns: log a cut at most once per callback per this many seconds.
+CHATBOT_CONTEXT_CUT_LOG_EVERY_S = 3600.0
+_context_cut_logged: Dict[str, float] = {}
+_CTRL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]+")
+
+
+def clean_context_line(value: Any, limit: int = CHATBOT_CONTEXT_LINE_MAX) -> str:
+    """A hook's return value as one safe prompt line, or "" (not a string, or nothing left).
+    Newlines and every control / bidi / zero-width character become one space, so a line can never
+    start a new block of the prompt; the result is cut at `limit` characters."""
+    if not isinstance(value, str):
+        return ""
+    s = re.sub(r"\s+", " ", _CTRL_RE.sub(" ", value)).strip()
+    return s[:max(0, int(limit))].rstrip()
+
+
+def has_chatbot_context_hooks(vault_root: Optional[str] = None) -> bool:
+    return bool(_load_all(vault_root)["hooks"].get(CHATBOT_TURN_CONTEXT))
+
+
+async def _call_with_timeout(cb: Callable, payload: dict, timeout: float):
+    """Run one callback within `timeout` seconds. A sync callback runs in a worker thread so it cannot
+    block the event loop that serves every other chat; past the deadline its thread is abandoned (Python
+    cannot kill it) and its answer, if it ever comes, is dropped."""
+    if inspect.iscoroutinefunction(cb):
+        return await asyncio.wait_for(cb(**payload), timeout)
+    loop = asyncio.get_running_loop()
+    t0 = loop.time()
+    out = await asyncio.wait_for(asyncio.to_thread(cb, **payload), timeout)
+    if inspect.isawaitable(out):
+        out = await asyncio.wait_for(out, max(0.01, timeout - (loop.time() - t0)))
+    return out
+
+
+def _log_context_cut(cb: Callable, dropped: Optional[int], room: int) -> None:
+    """One stderr line when a callback's context is cut (`dropped` characters past `room`) or, `dropped`=None, not
+    called at all because earlier plugins used the whole budget. Throttled per callback, so a plugin that overflows
+    on every turn writes one line an hour, not one per reply."""
+    name = f"{getattr(cb, '__module__', '') or ''}.{getattr(cb, '__qualname__', None) or cb!r}"
+    now = time.monotonic()
+    last = _context_cut_logged.get(name)
+    if last is not None and now - last < CHATBOT_CONTEXT_CUT_LOG_EVERY_S:
+        return
+    _context_cut_logged[name] = now
+    if dropped is None:
+        msg = f"skipped: the {CHATBOT_CONTEXT_TOTAL_MAX}-character budget was used up by earlier plugins"
+    else:
+        msg = f"cut {dropped} characters past {room} (caps: {CHATBOT_CONTEXT_LINE_MAX} per line, " \
+              f"{CHATBOT_CONTEXT_TOTAL_MAX} in total)"
+    print(f"[plugins] hook {CHATBOT_TURN_CONTEXT}: {name} {msg}; the bot did not see that part. "
+          f"Shorten what the plugin returns. Logged at most once an hour per plugin.", file=sys.stderr)
+
+
+async def chatbot_turn_context(vault_root: Optional[str], payload: dict,
+                               timeout: Optional[float] = None) -> List[str]:
+    """Fire `chatbot_turn_context` and return the cleaned lines, in plugin load order. [] when no plugin
+    listens, which is the common case. Never raises. `timeout` per callback, default
+    CHATBOT_CONTEXT_TIMEOUT_S (read at call time)."""
+    timeout = CHATBOT_CONTEXT_TIMEOUT_S if timeout is None else float(timeout)
+    try:
+        # On a worker thread, as mcp_hub reads plugin_tools: the first call imports every plugin and reads their folders
+        # (about 0.2 s), and on the event loop that held every other bot and channel for as long. Since 2026-12-14 the
+        # bot turn runs this beside its document search (chatbot_runtime asyncio.gather), which it also blocked.
+        cbs = list((await asyncio.to_thread(_load_all, vault_root))["hooks"].get(CHATBOT_TURN_CONTEXT) or [])
+    except Exception as e:      # noqa: BLE001 - a broken plugin host must not cost a reply
+        print(f"[plugins] hook {CHATBOT_TURN_CONTEXT}: load failed: {type(e).__name__}: {e}", file=sys.stderr)
+        return []
+    lines: List[str] = []
+    used = 0
+    for i, cb in enumerate(cbs):
+        if used >= CHATBOT_CONTEXT_TOTAL_MAX:
+            for rest in cbs[i:]:
+                _log_context_cut(rest, None, CHATBOT_CONTEXT_TOTAL_MAX)
+            break
+        try:
+            out = await _call_with_timeout(cb, dict(payload), timeout)   # a fresh copy: one hook cannot edit the next one's view
+        except asyncio.TimeoutError:
+            print(f"[plugins] hook {CHATBOT_TURN_CONTEXT}: {getattr(cb, '__qualname__', cb)} "
+                  f"timed out after {timeout}s, skipped", file=sys.stderr)
+            continue
+        except Exception as e:      # noqa: BLE001
+            print(f"[plugins] hook {CHATBOT_TURN_CONTEXT} failed: {type(e).__name__}: {e}", file=sys.stderr)
+            continue
+        room = min(CHATBOT_CONTEXT_LINE_MAX, CHATBOT_CONTEXT_TOTAL_MAX - used)
+        full = clean_context_line(out, len(out) if isinstance(out, str) else 0)
+        line = full[:room].rstrip()
+        if len(full) > room:
+            _log_context_cut(cb, len(full) - room, room)
+        if line:
+            lines.append(line)
+            used += len(line)
+    return lines
 
 
 def fire_hook(event: str, vault_root: Optional[str] = None, **payload) -> None:
@@ -800,7 +1658,7 @@ def set_enabled(slug: str, enabled: bool, vault_root: Optional[str] = None) -> d
     """Bật/tắt 1 plugin. Bundled → ghi STATE_DIR/plugins.json (không đụng file app);
     vault → ghi enabled vào frontmatter plugin.yaml. Trả {ok, source, gated, note}."""
     if not valid_slug(slug):
-        return {"ok": False, "error": "slug không hợp lệ"}
+        return {"ok": False, "error": localefmt.chu("slug không hợp lệ", "invalid slug")}
     # xác định plugin thuộc nguồn nào
     found = None
     for source, pdir in _iter_plugin_dirs(vault_root):
@@ -808,7 +1666,7 @@ def set_enabled(slug: str, enabled: bool, vault_root: Optional[str] = None) -> d
             found = (source, pdir)
             break
     if not found:
-        return {"ok": False, "error": "không tìm thấy plugin"}
+        return {"ok": False, "error": localefmt.chu("không tìm thấy plugin", "plugin not found")}
     source, pdir = found
     if not enabled:
         # "Tắt" phải là DỪNG, không phải "biến khỏi danh sách". Thiếu bước này thì thread hay
@@ -819,7 +1677,8 @@ def set_enabled(slug: str, enabled: bool, vault_root: Optional[str] = None) -> d
         # tắt. Ghi `enabled` vào manifest trong thư mục gói sẽ làm chữ ký mã lệch ngay lần nạp
         # sau, tức tự tay biến gói thành "đã đổi so với lúc đồng ý".
         return {"ok": False, "source": source,
-                "error": "Plugin này đến từ một gói. Bật hoặc tắt cả gói ở Kho cài đặt."}
+                "error": localefmt.chu("Plugin này đến từ một gói. Bật hoặc tắt cả gói ở Kho cài đặt.",
+                                       "This plugin comes from a pack. Turn the whole pack on or off in the Store.")}
     if source == "bundled":
         st = _read_state()
         en = set(st.get("enabled") or [])
@@ -843,9 +1702,20 @@ def set_enabled(slug: str, enabled: bool, vault_root: Optional[str] = None) -> d
     try:
         f.write_text(yaml.safe_dump(manifest, allow_unicode=True, sort_keys=False), encoding="utf-8")
     except Exception as e:
-        return {"ok": False, "error": f"ghi manifest lỗi: {e}"}
+        return {"ok": False, "error": localefmt.chu(f"ghi manifest lỗi: {e}", f"could not write the manifest: {e}")}
     invalidate()
     gated = bool(enabled and not _env_user_enabled())
-    note = ("Đã bật trong manifest NHƯNG plugin do người dùng cài chỉ chạy khi đặt biến môi trường "
-            "JAVIS_ENABLE_USER_PLUGINS=true rồi khởi động lại (bảo vệ chống chạy code lạ).") if gated else ""
+    note = localefmt.chu(
+        "Đã bật trong manifest NHƯNG máy này đang tắt plugin do người dùng cài bằng "
+        "JAVIS_ENABLE_USER_PLUGINS=false. Bỏ biến đó (hoặc đặt true) rồi khởi động lại để chạy.",
+        "Enabled in the manifest, BUT this machine turns user-installed plugins off with "
+        "JAVIS_ENABLE_USER_PLUGINS=false. Remove it (or set it to true) and restart to run it.") if gated else ""
     return {"ok": True, "source": source, "gated": gated, "note": note}
+
+
+def _install_loader() -> None:
+    import access
+    access.set_loader(ensure_shared_loaded)
+
+
+_install_loader()

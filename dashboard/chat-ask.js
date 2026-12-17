@@ -13,6 +13,20 @@
 (function () {
   "use strict";
 
+  // Chữ hiện ra lấy từ từ điển. Trong trình duyệt là window.t (i18n/index.js nạp trước mọi
+  // module này); dưới node - nơi test require() thẳng file này - `window` CHƯA KHAI BÁO nên
+  // đọc window.t là ReferenceError chứ không phải undefined, phải hỏi bằng typeof. Ở đó đọc
+  // thẳng vi.json để hàm vẫn trả về chữ thật, không phải mã khoá trần.
+  function tw(khoa, bien) {
+    if (typeof window !== "undefined" && window.t) return window.t(khoa, bien);
+    try {
+      var s = require("./i18n/vi.json")[khoa] || khoa;
+      return String(s).replace(/\{(\w+)\}/g, function (m, ten) {
+        return (bien && bien[ten] != null) ? String(bien[ten]) : m;
+      });
+    } catch (e) { return khoa; }
+  }
+
   var ASK_RE = /<!--\s*JAVIS_ASK:\s*([\s\S]*?)\s*-->/;
   var MAX_OPTS = 4;
   var MAX_LABEL = 40;
@@ -73,14 +87,17 @@
     var tag = ask.header ? '<span class="jv-ask-tag">' + esc(ask.header) + "</span>" : "";
     var chips = ask.options.map(function (o, i) {
       // label da duoc cut() trong extract() - thu ve va thu gui LUON la cung mot chuoi,
-      // khong cat lai o day nua.
+      // khong cat lai o day nua. desc ve thanh dong phu trong chip (title chi hover moi
+      // thay - dien thoai khong co hover nen truoc day nguoi dung khong bao gio doc duoc).
+      var d = o.desc ? '<span class="jv-ask-chip-desc">' + esc(o.desc) + "</span>" : "";
       return '<button class="jv-ask-chip" type="button" data-i="' + i + '" title="' +
-        esc(o.desc || o.label) + '">' + esc(o.label) + "</button>";
+        esc(o.desc || o.label) + '"><span class="jv-ask-chip-label">' + esc(o.label) +
+        "</span>" + d + "</button>";
     }).join("");
     box.innerHTML =
       '<div class="jv-ask-q">' + tag + esc(ask.question) + "</div>" +
       '<div class="jv-ask-row">' + chips +
-        '<button class="jv-ask-chip jv-ask-other" type="button" data-other="1">Ý khác…</button>' +
+        '<button class="jv-ask-chip jv-ask-other" type="button" data-other="1">' + esc(tw("cask.other")) + "</button>" +
       "</div>";
     box._ask = ask;              // giu lai de doc nhan luc bam chip (nhan trong day da bi cut())
     host.appendChild(box);
@@ -119,6 +136,6 @@
     window.JavisAsk = { extract: extract, render: render, freezeAll: freezeAll };
   }
   if (typeof module !== "undefined" && module.exports) {
-    module.exports = { extract: extract };
+    module.exports = { extract: extract, render: render };
   }
 })();

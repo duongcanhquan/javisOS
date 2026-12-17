@@ -6,7 +6,7 @@ This page takes you from opening Javis for the first time to Javis being ready t
 
 ## What this covers
 
-Javis OS is an AI operating layer that runs on your own machine or VPS. The brain is whichever AI provider you wire in: Claude Code, ChatGPT (through Codex), Antigravity CLI, OpenRouter, OpenAI API, Anthropic API, Google Gemini, Groq or Ollama Cloud. The first-run wizard **preselects** Claude Code because that is the recommended choice, but Javis is not locked to any provider.
+Javis OS runs on your own machine or VPS. Connect AI during setup or choose a provider later in **Models**.
 
 Before it is usable, Javis needs three things:
 
@@ -14,7 +14,7 @@ Before it is usable, Javis needs three things:
 2. An AI provider that is signed in or has an API key pasted in.
 3. A main model to answer conversations.
 
-The first time you open the app, a wizard appears and walks you through exactly those three. Everything set here can be changed later on the management pages.
+Setup has four steps. Once your account exists, reloading the page resumes unfinished setup.
 
 ## Where to find it
 
@@ -26,62 +26,48 @@ Once setup is done, the related items sit on the navigation rail on the left. Th
 | Group | Item | Used for |
 |---|---|---|
 | Connections | **Models** | Change the main model, sign providers in and out (see [Models & engines](../10-models-va-engine.md)) |
-| System | **Settings** | Four collapsible config groups: system status, interface & brain, voice/branding, start with Windows |
-| System | **Updates** | The running version, the update button, progress and the version changelog |
+| System | **Settings** | Five tabs: General, Voice, Mascot, Usage, Updates |
+| System | **Share links** | View, copy and revoke public links |
 | System | **Account** | Change the password, sign out, disable login (see [Security & accounts](../14-bao-mat-tai-khoan.md)) |
 
 ## Step by step
 
-### Step 1: Open the app and meet the wizard
+### Step 1. Personalize
 
-Open `http://localhost:7777` (or your VPS address). If this is the first run and no account exists, Javis shows a **Welcome to Javis** window with three numbered sections.
+Choose the interface language, time zone, your name and the assistant's name. Picking a language turns the whole wizard to it at once. Javis adds your preferred names to your profile on completion. Select **Skip** to keep existing preferences.
 
-On a personal machine (localhost), the password and SETUP TOKEN fields are optional and can be left empty. When running publicly (VPS/Docker), Javis requires both a password and a SETUP TOKEN before letting you through; a prompt then appears under the button explaining that an account, a password of at least 8 characters and the SETUP TOKEN are needed to protect Javis on a public server.
+### Step 2. Account
 
-### Step 2: Name the workspace
+On the computer running Javis, open `http://localhost:7777` for automatic verification. If you set `JAVIS_ADMIN_PASSWORD`, sign in with the existing account.
 
-Under **1. Workspace**, type a display name in the **Display name** box (your shop name or your own name, for instance). Left empty, Javis uses "Javis OS". It is only a label and can be changed at any time.
+From this version a first install needs no activation code: whoever opens the Javis link before an account exists can create the owner account, so open the link and create yours right after installing (or preset `JAVIS_ADMIN_PASSWORD`). If a stranger got there first, set `JAVIS_ADMIN_PASSWORD` and `JAVIS_RESET_2FA=1` in your deploy configuration (Hostinger: the Environment box) and Redeploy; Javis resets the account to your password and signs every session out. A plain restart is not enough. To require a code as before, set `JAVIS_REQUIRE_SETUP_CODE=1`. Javis then prints a code to its logs on the line `JAVIS ACTIVATION CODE` at each start (it works for 24 hours), or run `docker compose exec javis python server/admin_setup.py` for a 15-minute code.
 
-### Step 3: Create the admin account (and the SETUP TOKEN if needed)
+Choose a username and enter your password twice (at least eight characters). You can also select **Generate password**. Save it in a password manager before pressing **Continue**.
 
-Under **2. Admin account**:
+### Step 3. Connect AI
 
-1. Type a username in the **Username** box (it suggests `admin`).
-2. Type a password in the **Password** box. It must be at least 8 characters.
-3. If Javis is running publicly, a **Setup token** box appears. Paste the SETUP TOKEN there (see "When you need a SETUP TOKEN" below for how to get one).
+Sign in to ChatGPT or Claude, save an OpenRouter API key or choose an installed Ollama model on the Javis host. All four options support the full set of Javis features. You can **Skip** this step and connect later in **Models**.
 
-On a personal machine, leaving the password empty means Javis creates no account and anyone who can open the link on this machine can use it. Only do that when you are the only person on the machine.
+### Step 4. Finish
 
-### Step 4: Choose the AI provider (the brain)
+Review your choices. Select **Start using Javis** to enter the dashboard or **Set up 2FA** to finish and open **Account → Security**. Follow the instructions there to enable two-factor authentication.
 
-Under **3. AI provider (brain)**, pick one of three cards:
+### Step 5: Connect Claude as the brain
 
-| Choice | Text on the card | What it needs |
-|---|---|---|
-| **🧠 Claude Code** (preselected) | "Sign in with a Claude subscription → full MCP, skills, file read/write, self-improvement loops. The strongest, most complete option." | One sign-in with a Claude subscription (no API key) |
-| **💬 ChatGPT (subscription)** | "Sign in with ChatGPT Plus/Pro (through Codex) → still reaches every Javis MCP." | Sign in to ChatGPT on the Models page |
-| **🌐 OpenRouter** | "Many cheap models in one place, still with full Javis MCP + skills + brain file access. Only needs an API key - no sign-in." | Paste an OpenRouter API key (now or later on Models) |
-
-Any of the three gives you a fully capable Javis: all of them reach the connection store (MCP), read and write files in the brain, run skills, queue work and create loops. The only difference is **running shell commands**, which only the CLI engines (Claude Code, Codex, Antigravity CLI) can do. The wizard shows three cards for brevity; the **Models** page also has OpenAI API, Google Gemini, Anthropic API, Groq, DeepSeek and Ollama, and you can change at any time.
-
-Pick **OpenRouter** and an **OpenRouter API key** box appears - paste the key now or leave it empty and paste it later on the Models page. Below the list is a hint line that changes with your choice; picking ChatGPT, for example, suggests "Once inside: **Models** → sign in to ChatGPT".
-
-Press **Start using Javis →** to save and enter the app. The wizard also sets a default model for the provider you chose: `sonnet` for Claude Code, `gpt-5.5` for ChatGPT, `openai/gpt-4o-mini` for OpenRouter. Change it on the Models page whenever you like.
-
-### Step 5: Sign in to Claude as the brain
-
-This is the important step if you chose Claude Code. The wizard only saves the provider choice; signing in to Claude happens on the **Models** page (**Connections** group):
+If you skipped Claude in step 3, connect it later in **Models**.
 
 1. Open **Models** on the left rail.
-2. Find the **Anthropic OAuth (Claude Code)** card. It starts at "○ Not signed in".
-3. Press **Sign in to Claude**.
+2. Find the **Claude Code** card. It starts at "○ Not signed in".
+3. Type a name in the **Account name** box so it is never mixed up later, then press **Connect Claude**. Javis runs `claude setup-token` itself.
 4. Javis shows a link. Open it (in a new tab) and sign in at claude.ai.
-5. If the page shows a code afterwards, paste it into the **paste code (if any)** box and press **Send code**. Some flows need no code; Javis re-checks status every 3 seconds and updates the card.
-6. When it is done, the card reads "● Connected" (with the email/plan when available).
+5. If the page shows a code afterwards, paste it into the **Paste the code here** box and press **Confirm code**. On a machine with a browser the page may show no code: just come back to Javis and the card finishes by itself in a few seconds.
+6. When it is done, Javis saves the token (encrypted) and the card reads "● Connected".
 
-This is a device-code flow: no API key required. It works on a headless VPS. If you have terminal access to the server you can instead sign in once with `claude auth login --claudeai`.
+No API key required. The token lasts **one year** (Anthropic sets that) and is never signed out midway like the old sign-in. Near the end Javis reminds you in the bell; press **Get a new token** on the card and sign in once more for another year. It works on a headless VPS too.
 
-The **↻ Re-check** button on the card reloads the sign-in status at any time. **Disconnect** signs Claude out of Javis.
+Already have a token made elsewhere with `claude setup-token` (it starts with `sk-ant-oat01-`)? Press the small **Paste a token** button, paste it and press **Save token**. On **Windows** the automatic step is not available: open a terminal, run `claude setup-token`, then paste the token into the card this way.
+
+The **↻ Check again** button on the card reloads the status while not connected. **Disconnect** disconnects Claude from Javis and forgets the token. `claude auth login --claudeai` in the server terminal still works as a fallback, but that is the old kind of sign-in, which can run out midway.
 
 The Javis Claude engine runs through the **Claude Agent SDK**, but the SDK still calls the `claude` CLI on the machine, so the machine running Javis must have `claude` installed for sign-in and native MCP to work.
 
@@ -90,7 +76,7 @@ The Javis Claude engine runs through the **Claude Agent SDK**, but the SDK still
 Once signed in, check and choose models on the **Models** page:
 
 - **◆ Main Model** shows the model used for conversations. Press **Change model ▾** to pick another.
-- **◆ Providers** lists all providers: Anthropic OAuth (Claude Code), OpenAI OAuth (ChatGPT), xAI Grok Build CLI, Google Antigravity CLI, OpenRouter, Anthropic (API), OpenAI (ChatGPT API), Google Gemini (API), Groq (API) and Ollama Cloud. Cards that need a key have a key box and **Connect** / **Change key** / **Disconnect** buttons.
+- **◆ Providers** lists all providers: Claude Code, OpenAI OAuth (ChatGPT), xAI Grok Build CLI, Google Antigravity CLI, OpenRouter, Anthropic (API), OpenAI (ChatGPT API), Google Gemini (API), Groq (API) and Ollama Cloud. Cards that need a key have a key box and **Connect** / **Change key** / **Disconnect** buttons.
 - **◆ Background-work model** (subtitled "loops · Kanban work · reminders · self-learning · source ingestion") lets you pick a cheap model for background work to spare your quota. Until you change it, the status line reads "Claude Code default". Press **Change model ▾** to pick, **Reset to default** to undo. Choosing a provider that is not connected shows "⚠ this provider is not connected - background work will fall back to Claude".
 - **◆ Reasoning** sets how deeply it thinks before answering: **Off**, **Low**, **Medium**, **High**. The default is Off (fast answers).
 
@@ -98,24 +84,24 @@ Background work runs on API providers too, not just Claude. The real difference 
 
 Full detail on each provider and model: [Models & engines](../10-models-va-engine.md).
 
-## The Settings page: four config groups
+## The Settings page: five tabs
 
-Open **Settings** (**System** group on the rail). The page splits into four collapsible groups; click a heading to open or close it.
+Open **Settings** (**System** group on the rail). The page has five tabs: **General**, **Voice**, **Mascot**, **Usage**, **Updates**. Share links and Account remain separate System menu items. On a phone, swipe the tab row horizontally to reach the remaining tabs.
 
-### Group 1: System
+### General tab: System
 
 Subtitle: "Current status and shortcuts into the deeper groups". Four status boxes:
 
 | Box | Tells you |
 |---|---|
-| **Engine** | The provider label behind the main model, e.g. "Anthropic OAuth (Claude Code)", "OpenRouter", "Google Gemini (API)" |
+| **Engine** | The provider label behind the main model, e.g. "Claude Code", "OpenRouter", "Google Gemini (API)" |
 | **Model** | The main model in use, or "Default" |
-| **Workspace** | The workspace name you set in the wizard |
+| **Workspace** | Current workspace name |
 | **Telegram** | "On" or "Off" (see [Telegram](../11-telegram.md)) |
 
-Below are four shortcuts that jump straight to the matching page: **Models**, **Channels**, **Account**, **Updates**.
+Below are two shortcuts: **Models** and **Channels**.
 
-### Group 2: Interface & Brain
+### General tab: Interface & Brain
 
 Subtitle: "Graph performance and data structure". Three cards.
 
@@ -128,27 +114,31 @@ Graph detail: [Knowledge graph](../03-do-thi-tri-thuc.md).
 
 **The Normalise brain card** collects the `agents`, `workflows`, `memory` and `skills` folders of the selected brain into one flat structure. Press **Normalise the selected brain** to run it.
 
-It is safe: agents/workflows only move when the destination does not exist (never overwrite); capital-`Memory` is merged into lowercase `memory` even when both already exist on Linux. Running it repeatedly is harmless. Afterwards Javis reports what it moved, or "Nothing to move (already normalised)".
+It is safe: it only moves when the destination does not exist, it never overwrites, and running it repeatedly is harmless (for example moving `Javis/agents` to `agents`, `Memory` to `memory`). Afterwards Javis reports what it moved, or "Nothing to move (already normalised)".
 
 **The AI image provenance card** decides whether images Javis generates carry a provenance mark (Content Credentials, the C2PA standard). The corner label reads "Keeping" or "Stripping".
 
 - The default is **Keep the mark**: images carry a record that they were AI-generated. Facebook reads it and labels posts "AI-generated content".
 - Press **Strip the mark** and new images no longer carry it, so platforms usually stop showing the label. Images generated earlier are unchanged.
-- Either way the `Javis OS` software tag stays, and you remain responsible for disclosing AI content under the law and the terms of whatever platform you post to.
+- Either way the `javisos.com` author tag stays, and you remain responsible for disclosing AI content under the law and the terms of whatever platform you post to.
 
-### Group 3: Voice, branding & access
+### General tab: Language and timezone
 
-Subtitle: "TTS, avatar and custom domain". This holds the **⚙ QUICK SETTINGS** block:
+The **Language and timezone** block has two boxes: interface language and **Timezone** (since 0.443.0). The language box only changes the words on screen: Javis always replies in the language you write in, and if you want one language every time, tell Javis once and it remembers (the "Javis replies in" box is gone since 2026-11-15). A new timezone is saved at once, and Javis uses it from the next chat turn for today, yesterday, tomorrow, reminders and reports. The timezone box opens with a **Suggested** group (the current one, your device's and a few common ones), followed by the full list sorted by UTC offset. A repeating reminder scheduled before the change may run once more at the old time before it follows the new one.
 
-- The **🔊 Read answers aloud** switch.
-- The **VOICE PROVIDER** block: choose "Edge TTS - free (default)", "OpenAI - smooth, multilingual" or "ElevenLabs - most natural", paste the matching key and press **Save provider**. A paid provider that errors falls back to Edge.
-- **LISTENING LANGUAGE** (Vietnamese `vi-VN` or English `en-US`), **VOICE (Edge)**, **SPEED** and a **▶ Preview** button. The Edge voice block only appears when the provider is Edge.
+### Voice tab and branding in General
+
+The **Voice** tab is a single card for voice calls, and every field saves itself at once; there is no Save button. Interface language, avatar and domain settings live in **General**:
+
+- The **Using** line: the call path in use (ChatGPT Live, Live with an API key or Basic), plus the reason and what to do when Javis had to fall back to a lower path.
+- **Javis's voice**: the voice list for the call path; picking a voice also picks the provider (Edge, OpenAI or ElevenLabs), with a **▶ Preview** button. OpenAI voices need an OpenAI API key on the **Models** page.
+- **Advanced**, with **Call path**, **Quick-reply brain** and its **Model** (Basic path only), **Speaking rate** (Basic path only), and the ElevenLabs API key and Voice ID (only when the ElevenLabs voice is picked). The listening language follows the interface language.
 - **AVATAR**: **Upload an image** or **Restore default**.
 - **DOMAIN & SSL**: enter a domain, press **Save & check**, watch the `DNS:` and `SSL:` labels, then **Enable SSL** or **Re-check**.
 
 Detail: [Chat & voice](../02-tro-chuyen-va-giong-noi.md) and [Branding & domains](../15-thuong-hieu-ten-mien.md).
 
-### Group 4: Start with Windows
+### General tab: Start with Windows
 
 This group **only appears on the Windows build**; the Docker/Linux build hides it entirely. The **Auto-start Javis** card shows the state ("On" or "Off") and has a single button: **Enable auto-start** or **Disable auto-start**. When on, Javis runs in the background as soon as you sign in to Windows, and `localhost:7777` is ready.
 
@@ -166,7 +156,7 @@ For the Second Brain (memory, Wiki, vault structure), see [Second Brain: memory,
 
 ## Updating the version
 
-This lives under **Updates** (**System** group). The Javis OS panel at the top shows the running version and whether a newer one exists on GitHub.
+This lives under **System → Settings → Updates**. The Javis OS panel at the top shows the running version and whether a newer one exists on GitHub.
 
 - A new version: "🆕 New version **v...** available (running v...)" with an environment label (`Windows`, `Linux`, `macOS` or `Docker / VPS`), and a "What's new" block listing up to the two most recent releases.
 - Already current: "✅ Running the latest version (v...)".
@@ -181,19 +171,24 @@ This lives under **Updates** (**System** group). The Javis OS panel at the top s
 | Windows | Yes |
 | Linux / macOS, run directly | Yes |
 | Docker with Watchtower running | Yes |
-| Docker without Watchtower | No; the panel says why and how to enable it |
+| Docker built from an older compose (no Watchtower) | No; the panel says why and how to get the new file |
 
-**Why one machine has the button and another does not.** Almost always because Watchtower sits inside `profiles: ["update"]` in `docker-compose.yml`, so the habitual `docker compose up -d` **does not start it**. Enable it once, in the folder holding the compose file:
+**Since 0.55.56 Watchtower ships by default** in both `docker-compose.yml` and `docker-compose.hostinger.yml`, so a fresh install has the button straight away, with no extra command to remember.
+
+**Why one machine has the button and another does not.** Before 0.55.56 Watchtower sat inside `profiles: ["update"]`, so the habitual `docker compose up -d` **did not start it**, and the Hostinger stack shipped without it. A machine still missing the button is running from one of those older files. Fetch the new one and bring it up again, in the folder holding the compose file:
 
 ```bash
-docker compose --profile update up -d
+curl -fsSLO https://git.javisos.com/javis-os/raw/docker-compose.yml
+docker compose up -d --pull always
 ```
 
-Reload the page and the button appears. If you would rather not enable it, updating by hand still works: `docker compose up -d --pull always`.
+On Hostinger, open Docker Manager and hit **Redeploy** (the stack re-reads the compose from its URL). Not ready to swap the compose file? Starting Watchtower on its own works too: `docker compose --profile update up -d`.
 
-The **Hostinger stack** (`docker-compose.hostinger.yml`) deliberately omits Watchtower - it cannot reach the Docker socket there, so running it just loops on errors. Hostinger machines update via **Redeploy** in Docker Manager; there is nothing extra to enable.
+Reload the page and the button appears. If you would rather go without Watchtower, updating by hand still works: `docker compose up -d --pull always`.
 
-The Updates panel distinguishes these two cases and prints the right procedure for your machine.
+**Want Javis to update itself with no button at all:** add `JAVIS_AUTO_UPDATE=true` to `.env` (Hostinger: the Environment box) and bring the stack up again. It is off by default on purpose: auto-updating means the app restarts itself whenever a new version lands, cutting across background work. The default cadence is 24 hours, changed with `JAVIS_AUTO_UPDATE_INTERVAL` (seconds).
+
+The Updates panel distinguishes these cases and prints the right procedure for your machine.
 
 ### The six-step progress bar
 
@@ -208,36 +203,29 @@ The running step shows ⏳, finished steps show ✅. During the run the status l
 Javis keeps a way back and will not strand you on a broken build:
 
 - **Automatic rollback:** if the new build fails the health check, Javis returns to the old one. The progress bar shows "↩ New build failed, rolling back…", then "↩ New build failed, **rolled back automatically**."
-- **Manual rollback on Docker:** if the version still has not changed after a while, Javis reports "⚠ The new build has not come up - it may have failed." and shows a **How to roll back on Docker** block with `docker compose pull && docker compose up -d`, plus a hint to pin `ghcr.io/duongcanhquan/javisos:<old-version>` and Redeploy.
+- **Manual rollback on Docker:** if the version still has not changed after a while, Javis reports "⚠ The new build has not come up - it may have failed." and shows a **How to roll back on Docker** block with `docker compose pull && docker compose up -d`, plus a hint to pin `git.javisos.com/javis-os:<old-version>` and Redeploy.
 - **Other errors:** the panel names the specific error and points at `update.log`. If the server does not come back within roughly 3 minutes, the panel says "The server has not come back after about 3 minutes - try reloading the page."
 
 Below the update panel is the version changelog: what each release added, paginated, with the installed version marked.
 
-## When you need a SETUP TOKEN, and where to get it
+## Public server: create the admin early and turn on 2FA
 
-A **SETUP TOKEN** only appears when Javis runs publicly (listening on `0.0.0.0`, i.e. VPS/Docker/Hostinger) and has no admin account yet. Because the brain runs with full rights on the machine at that point, Javis will not let anyone who merely has the link create the admin account. The SETUP TOKEN is a secret string printed only to the server log/terminal, so only someone with server access can read it.
+From this version a first install needs no activation code: whoever opens the Javis link before an account exists can create the owner account, so open the link and create yours right after installing (or preset `JAVIS_ADMIN_PASSWORD`). If a stranger got there first, set `JAVIS_ADMIN_PASSWORD` and `JAVIS_RESET_2FA=1` in your deploy configuration (Hostinger: the Environment box) and Redeploy; Javis resets the account to your password and signs every session out. A plain restart is not enough.
 
-On a personal machine (localhost), Javis never asks for it.
-
-How to get it:
-
-| Situation | Command |
-|---|---|
-| Hostinger, in the App terminal (inside the `javis` container) | `cat /data/state/.setup_token` |
-| SSH into the Docker host | `docker compose logs javis`, then look for the `SETUP TOKEN` line |
-
-Paste it into the **Setup token** box in the wizard and press **Start using Javis →**. The token is single-use; Javis deletes it once the account is created.
-
-**How to skip the token entirely:** set the environment variables `JAVIS_ADMIN_USER` and `JAVIS_ADMIN_PASSWORD` at deploy time. Javis creates the admin at startup, and opening the app gives you a sign-in screen with no token prompt. Details: [.env configuration](../16-cau-hinh-env.md).
+- **Recommended:** set the environment variables `JAVIS_ADMIN_USER` and `JAVIS_ADMIN_PASSWORD` at deploy time (`install.sh` already asks for both). Javis creates the admin at startup and opening the app gives you a sign-in screen, with no gap at all. Details: [.env configuration](../16-cau-hinh-env.md).
+- Without presetting, open the link and create the account right after installing. To require a code as before, set `JAVIS_REQUIRE_SETUP_CODE=1`. Javis then prints a code to its logs on the line `JAVIS ACTIVATION CODE` at each start (it works for 24 hours), or run `docker compose exec javis python server/admin_setup.py` for a 15-minute code.
+- **After the first sign-in:** turn on two-factor authentication (2FA) on the **Account** page. See [Security & accounts](../14-bao-mat-tai-khoan.md).
 
 ## Quick reference: buttons and states
 
 | Button / label | Where | What it does |
 |---|---|---|
-| **Start using Javis →** | Wizard | Saves the workspace, account and provider, then enters the app |
-| **Sign in to Claude** | Models, Anthropic OAuth (Claude Code) card | Starts the device-code flow and shows the claude.ai link |
-| **Send code** | Models, after pressing Sign in to Claude | Submits the code taken from claude.ai |
-| **↻ Re-check** | Models, Claude Code card | Reloads the sign-in status |
+| **Start using Javis** | Setup | Completes setup and opens Javis |
+| **Connect Claude** | Models, Claude Code card | Javis runs `claude setup-token` and shows the claude.ai link to get a long-lived token |
+| **Confirm code** | Models, after pressing Connect Claude | Submits the code taken from claude.ai |
+| **Paste a token** | Models, Claude Code card | Paste a token made elsewhere with `claude setup-token` |
+| **Get a new token** | Models, Claude Code card (connected) | Sign in to claude.ai once more for a token good for another year |
+| **↻ Check again** | Models, Claude Code card | Reloads the status while not connected |
 | **Disconnect** | Models | Signs the provider out of Javis |
 | **Change model ▾** | Models, Main Model and Background-work model | Opens the model picker |
 | **Reset to default** | Models, Background-work model | Returns background work to the Claude Code default |
@@ -251,23 +239,23 @@ Paste it into the **Setup token** box in the wizard and press **Start using Javi
 
 ## Tips
 
-- If you only run this on a personal machine and are not worried about strangers, leave the wizard password empty for a fast entry. You can set one later on the **Account** page.
-- If the app reports Claude is not signed in after you get in, go back to **Models** and press **Sign in to Claude** once.
-- Avatar, domain, voice and speed live under **Settings → Voice, branding & access**, not in the first-run wizard.
+- Save your admin password in a password manager.
+- If the app reports Claude is not signed in after you get in, go back to **Models** and press **Connect Claude** once.
+- Avatar and domain live under **Settings → General**; voice and speed under **Settings → Voice**.
 - If the interface does not change after a version update, press Ctrl+Shift+R for a clean reload.
 - Pick a cheap **Background-work model** from the start: loops, Kanban work, reminders, self-learning and source ingestion run a lot, and leaving them on an expensive model burns quota fast. Watch the real figures on the [Usage](../23-muc-dung-token.md) page.
 
 ## Common problems
 
-- **The app wants a SETUP TOKEN and you do not know where to get it:** in the App terminal (Hostinger) run `cat /data/state/.setup_token`, or on the host run `docker compose logs javis` and look for `SETUP TOKEN`. Or preset `JAVIS_ADMIN_PASSWORD` so no token is needed.
-- **"Wrong or missing SETUP TOKEN":** the pasted token is wrong or absent. Fetch the correct one from the server log and paste again, watching for stray whitespace.
 - **"Password must be at least 8 characters":** use a password of 8 characters or more.
 - **"An account already exists - please sign in":** an admin was created earlier (through env vars, for instance). Use the sign-in screen with those credentials.
-- **Claude reports it is not signed in:** go to **Models**, press **Sign in to Claude**, open the link, paste the code if asked. Or run `claude auth login --claudeai` in the server terminal.
-- **Forgot the admin password:** press "Forgot password?" on the sign-in screen for instructions. The procedure is to open `server/settings.json`, delete the `"auth"` block (or empty it), and restart the server; reopening the app returns you to the wizard to create a new account. See [Security & accounts](../14-bao-mat-tai-khoan.md).
+- **Claude reports it is not signed in:** go to **Models**, on the Claude Code card press **Connect Claude**, open the link, paste the code if the page shows one and press **Confirm code**. On a machine still on the old sign-in, press **Switch to a long-lived token**. Fallback: run `claude auth login --claudeai` in the server terminal.
+- **Claude says the token expires soon or has expired:** go to **Models**, Claude Code card, press **Get a new token** and sign in to claude.ai once more.
+- **Forgot the admin password:** press "Forgot password?" on the sign-in screen for instructions. On Windows double-click `reset-auth.bat` in the Javis install folder (Mac: `reset-auth.command`): the old password is gone, open Javis again and set a new one on the Account page. On a server change `JAVIS_ADMIN_PASSWORD` and restart. See [Security & accounts](../14-bao-mat-tai-khoan.md).
 - **Too many failed sign-ins, "Too many attempts":** Javis locks temporarily to stop password guessing. Wait a few minutes and try again.
 - **Update says "Already updating, hold on.":** another update is in flight. Wait for it to finish and try again.
-- **No "⬆ Update now" button:** you are on Docker without Watchtower running. The Updates panel says exactly what your machine is missing. On a self-managed VPS run `docker compose --profile update up -d` once and reload - the habitual `docker compose up -d` does NOT start Watchtower because it sits in its own profile. On Hostinger it cannot be enabled; use Redeploy.
+- **Docker/VPS says the Docker image is still being packaged:** the new version was just released and its image is usually ready 2 to 5 minutes later. Try again in a few minutes. If Watchtower finishes without replacing the version, the page shows why and the button works again right away.
+- **No "⬆ Update now" button:** you are on Docker without Watchtower running, which since 0.55.56 means the stack was built from an older compose file. The Updates panel says exactly what your machine is missing. On a self-managed VPS, fetch the current `docker-compose.yml` and run `docker compose up -d --pull always`; on Hostinger, hit Redeploy in Docker Manager. Sticking with the old file? `docker compose --profile update up -d` starts Watchtower on its own.
 - **The port is right but nothing loads:** check that the address really is `http://localhost:7777` (or the VPS IP with port 7777). If you just changed code, restart the server and try again.
 
 Still stuck? See [Troubleshooting & FAQ](../17-khac-phuc-su-co.md).
@@ -276,7 +264,7 @@ Still stuck? See [Troubleshooting & FAQ](../17-khac-phuc-su-co.md).
 
 - [Chat & voice](../02-tro-chuyen-va-giong-noi.md) - the first thing to do once setup is done.
 - [Models & engines](../10-models-va-engine.md) - every provider in detail and how to change model.
-- [Connections & business data](../09-mcp-va-so-lieu.md) - wire data sources into the **Connections** page.
+- [Connections & business data](../09-mcp-va-so-lieu.md) - wire data sources into the **Apps** page.
 - [Plugins](../20-plugins.md) - add native tools for every engine.
 - [Work / Kanban](../21-viec-kanban.md) - hand over one-off background work.
 - [Recurring jobs & reminders](../08-viec-dinh-ky.md) - repeating work and clock-time reminders.

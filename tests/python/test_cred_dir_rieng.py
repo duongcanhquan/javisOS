@@ -36,8 +36,7 @@ catalog = json.loads((ROOT / "system" / "mcp-catalog.json").read_text(encoding="
 by_id = {c["id"]: c for c in catalog["connectors"]}
 
 # ---- 1. Mọi connector chạy workspace-mcp đều phải khai kho token riêng ----
-chay_ws = [c for c in catalog["connectors"]
-            if any(str(a).startswith("workspace-mcp") for a in (c.get("args") or []))]
+chay_ws = [c for c in catalog["connectors"] if "workspace-mcp@latest" in (c.get("args") or [])]
 check("tìm được connector chạy workspace-mcp", len(chay_ws) >= 2)
 thieu = [c["id"] for c in chay_ws
          if (c.get("cred_dir") or {}).get("env") != "WORKSPACE_MCP_CREDENTIALS_DIR"]
@@ -136,12 +135,10 @@ check("relogin KHÔNG xoá connection (chỉ vứt token)",
       "delete_connection" not in than_relogin)
 
 # ---- 6. UI: nút chỉ hiện cho connector có kho token riêng ----
-js = (DASHBOARD / "console.js").read_text(encoding="utf-8", errors="replace")
+# 2026-12-14: the Models page moved from console.js to console-models.js and the Apps page to console-apps.js (lazy groups "models" and "apps").
+js = (DASHBOARD / "console-apps.js").read_text(encoding="utf-8", errors="replace")
 check("dashboard có nút Đăng nhập lại", 'data-m="relogin"' in js)
-# Nút hiện khi connector có cred_dir RIÊNG (workspace-mcp) HOẶC OAuth Google (Gmail/Lịch/Chat)
-# vì token thiếu scope cũng phải xoá được mà không xoá cả kết nối.
-check("nút hiện cho cred_dir hoặc OAuth Google (không mọc bừa cho mọi nguồn)",
-      "con.cred_dir" in js and "oauth" in js and "/google/" in js)
+check("nút gắn cờ cred_dir nên nguồn khác không mọc nút thừa", "con.cred_dir ?" in js)
 check("nút gọi đúng endpoint", '"/connect/relogin"' in js)
 check("có hỏi xác nhận trước khi vứt token", 'act === "relogin"' in js and "confirm(" in js)
 

@@ -1,5 +1,5 @@
 // ============================================
-// VMOS - Console layer (sidebar + router)
+// JAVIS OS - Console layer (sidebar + router)
 // Bọc ngoài cockpit: rail điều hướng + trang quản lý. KHÔNG sửa app.js.
 // Đồ thị tự pause khi rời cockpit (qua window.__javisGraph). Alpine cho UI.
 // Thêm trang mới = thêm 1 mục vào RAIL_ITEMS + 1 case trong renderPage().
@@ -11,6 +11,9 @@
   // ngôn ngữ giao diện thì ngày giờ phải đổi theo, nếu không thì nửa màn hình tiếng Anh
   // mà ngày vẫn dd/mm/yyyy kiểu Việt.
   const LOC = () => (window.JavisI18n && JavisI18n.locale()) || "vi-VN";
+  // Cập nhật xong: tải lại khi máy chủ đã lên hẳn (freshness.js, 0.415.0), không thì trang mới mở ra giữa lúc nó còn
+  // khởi động và kẹt với chữ mã khoá.
+  const _taiLaiKhiSan = () => (window.JavisReloadWhenReady ? window.JavisReloadWhenReady() : location.reload());
   // ---- Khai báo các mục trên rail (mở rộng = thêm dòng ở đây) ----
   // type 'view' = render trong cview ; có launch() = nút mở overlay/modal sẵn có.
   const APP_VERSION = "0.4.3";   // fallback hiển thị tức thời; nguồn thật là /version (file VERSION)
@@ -23,41 +26,54 @@
   // Giá trị là TÊN icon Lucide. Tra tên tại https://lucide.dev/icons/, thêm vào
   // dashboard/icons.manifest.json rồi chạy python tools/gen_icons.py.
   const VIEW_ICON = {
-    home: "hexagon",
+    // 2026-11-05 (owner): the graph page is named "Neural network" (Mạng nơ-ron), with Javis's own 2-3-2 network icon
+    // (RIENG in icons.js, the owner picked it over Lucide's brain-circuit and network).
+    home: "neural-net",
     chat: "message-circle",
     settings: "settings",
     workspace: "bot",
-    conversations: "messages-square",
-    share: "link",
-    workflows: "workflow",
-    agents: "bot",
+    // Nhóm chat team (0.140.0): nhiều trợ lý cùng một khung chat, cạnh trang Cộng sự.
+    teams: "users",
     chatbots: "headset",
+    conversations: "messages-square",
     skills: "puzzle",
     files: "folder-tree",
-    drive: "hard-drive",
     selfimprove: "repeat",
-    learn: "brain",
-    meetings: "mic",
-    baigiang: "book-open",
-    video: "play",
-    marketing: "megaphone",
+    // 0.204.0: webhooks are their own page under Work (they were a section of the scheduled-jobs page).
+    webhooks: "webhook",
+    // 2026-11-05 (owner): no longer the same brain as the Brain group header; a brain with a cog = learning by itself.
+    learn: "brain-cog",
     kanban: "square-kanban",
+    // 0.422.0: the Tasks page (tasks.js) replaces Kanban and Scheduled under Work.
+    tasks: "list-checks",
     terminal: "terminal",
+    // The Browser page (browser-panel.js): a real Chromium on the Javis machine, shown here.
+    browser: "globe",
+    // </> chứ không phải "một file mã": trang này là chỗ SAI VIỆC cho engine trên một thư
+    // mục, không phải chỗ mở một file. Ký hiệu </> ai nhìn cũng hiểu ngay là lập trình.
+    coding: "code-xml",
     models: "cpu",
-    tool_apis: "key",
+    resources: "gauge",
     channels: "send",
-    mcp: "plug",
-    nhac_truong: "messages-square",
+    // 2026-12-14 (owner): the page is named Apps, so it wears the app grid, not the plug.
+    mcp: "layout-grid",
     plugins: "toolbox",
     packs: "package",
     logs: "scroll-text",
     account: "circle-user",
     usage: "chart-column",
+    // Không phải "smile" của Lucide: trang Linh vật mang chính khuôn mặt linh vật (vành cam,
+    // mắt liếc), xem RIENG trong dashboard/icons.js. Cái tab dẫn tới con pet mà không giống
+    // con pet thì nó là tab duy nhất trong app nói sai về nơi nó dẫn tới.
+    pet: "javis-pet",
+    // "share-2" chu khong phai "link": nhan nhom "Ket noi" ngay trong cung mot rail da dung
+    // ic("link"), nen de "link" o day la hai muc canh nhau deo y het nhau.
+    share: "share-2",
+    // 0.251.0: login vault, the owner's stored sign-ins (login-vault.js). 0.261.0: renamed Cookies, cookie icon.
+    logins: "cookie",
+    // Fork Tổ chức + Nhạc trưởng
     org: "building-2",
-    guide_what: "sparkles",
-    guide_connect: "link",
-    guide_studio: "puzzle",
-    guide_work: "clipboard-check",
+    nhac_truong: "clapperboard",
   };
   // Cỡ icon rail do CSS lo (.rail-ico svg { width: 19px }), độ ưu tiên chọn tử
   // cao hơn .ic nên không cần truyền cỡ ở đây.
@@ -65,17 +81,16 @@
     Object.entries(VIEW_ICON).map(([id, name]) => [id, ic(name)])
   );
 
-  // Icon cho TẦNG 1 (nhãn nhóm) - chỉ dùng ở header nhóm rail.
-  const GICON = {
-    "Trợ lý": ic("sparkles"),
-    "Bộ não": ic("brain"),
-    "Code": ic("file-code"),
-    "Năng lực": ic("lightbulb"),
-    "Việc": ic("clipboard-check"),
-    "Kết nối": ic("link"),
-    "Hướng dẫn": ic("circle-help"),
-    "Hệ thống": ic("sliders-horizontal"),
+  // Icon cho TẦNG 1 (nhãn nhóm) - chỉ dùng ở header nhóm rail. Khoá theo `id` nhóm trong
+  // RAIL_GROUPS, không theo tên nhóm: tên là chữ hiện ra, đã nằm ở từ điển (nav.group.*).
+  const GICON_NAME = {
+    bo_nao: "brain",
+    nang_luc: "lightbulb",
+    viec: "clipboard-check",
+    ket_noi: "link",
+    he_thong: "sliders-horizontal",
   };
+  const GICON = Object.fromEntries(Object.entries(GICON_NAME).map(([id, name]) => [id, ic(name)]));
   // Icon nút thu/mở sidebar: kiểu "panel sidebar". Tĩnh, không xoay.
   const COLLAPSE_ICON = ic("panel-left");
 
@@ -87,6 +102,13 @@
   // hoặc Icons.ok(text) để chữ được escape. Ghép tay chỉ dành cho chữ tĩnh
   // hoặc chữ đã qua esc() rồi.
   const WARN_ICON = ic("triangle-alert", { cls: "ic-warn" });
+  // Nút Cập nhật ngay CHỜ đến khi bản mới lên rồi tự tải lại. Docker qua Watchtower phải kéo cả
+  // image mới, máy yếu hay mạng chậm mất vài phút; trước 0.85.9 trang bỏ cuộc sau 36 giây và báo
+  // "có thể lỗi" dù việc cập nhật vẫn đang chạy, rồi tự tải lại lên bản mới ngay sau đó. Lỗi THẬT
+  // thì server tự ghi vào /update/status (Watchtower báo lỗi, không có image mới, rollback) và
+  // trang dừng ngay theo đó, nên chỉ hết 10 phút mà vẫn im mới coi là kẹt.
+  const UPD_WAIT_MS = 10 * 60 * 1000;
+  const UPD_LONG_MS = 45 * 1000;   // quá mốc này thì nói rõ là vẫn đang kéo, chưa phải lỗi
   const OK_ICON = ic("circle-check", { cls: "ic-ok" });
   const CHECK_ICON = ic("check", { cls: "ic-ok" });
   const SAVE_ICON = ic("save");
@@ -95,118 +117,193 @@
   // Nhãn rail lấy từ TỪ ĐIỂN (thư mục dashboard/i18n) chứ không viết cứng. `t()` suy biến về
   // tiếng Việt khi thiếu key, nên một bản dịch làm dở không bao giờ để lại key trần trên rail.
   const RAIL_ITEMS = [
-    "home", "chat", "settings", "workspace", "nhac_truong", "skills", "conversations", "files", "drive",
-    "terminal", "selfimprove", "learn", "meetings", "baigiang", "video", "marketing", "kanban", "models", "tool_apis", "channels", "mcp", "plugins",
-    "packs", "logs", "account", "usage", "share", "org",
-    "guide_what", "guide_connect", "guide_studio", "guide_work",
-  ].map(id => ({ id, icon: ICON[id], get label() { return t(`page.${id}.label`); } }));
+    "home", "chat", "settings", "workspace", "teams", "skills", "chatbots", "conversations", "files",
+    "terminal", "coding", "browser", "tasks", "webhooks", "learn", "models", "resources", "channels", "mcp", "plugins",
+    "packs", "logs", "account", "usage", "logins", "pet", "share", "org", "nhac_truong",
+  ].map(id => ({
+    id,
+    icon: ICON[id] || ic("circle"),
+    get label() {
+      const k = `page.${id}.label`;
+      const v = t(k);
+      if (v && v !== k) return v;
+      if (id === "org") return "Tổ chức";
+      if (id === "nhac_truong") return "Nhạc trưởng";
+      return id;
+    },
+  }));
 
   // ---- Gom rail thành nhóm theo chức năng (dễ tìm hơn danh sách phẳng 18 mục) ----
   // Nhóm cuối (foot:true) được ghim xuống ĐÁY rail; các nhóm còn lại cuộn ở giữa.
   // Thứ tự & thành viên đổi ở đây; RAIL_ITEMS vẫn là nguồn icon/label + tra cứu cho go().
   const RAIL_GROUPS = [
-    { id: "tro_ly", get label() { return t("nav.group.tro_ly"); },      icon: GICON["Trợ lý"],   ids: ["home", "chat"] },
-    { id: "bo_nao", get label() { return t("nav.group.bo_nao"); },      icon: GICON["Bộ não"],   ids: ["files", "drive", "learn"] },
-    // "Code" là NHÓM riêng, không phải một mục nhét vào "Bộ não". Đây là một KHU VỰC làm việc
-    // sẽ dày lên (Terminal hôm nay, các công cụ lập trình khác sau này), chứ không phải một
-    // chức năng của Second Brain - chủ repo nói rõ điều đó khi thấy bản đầu xếp nhầm.
-    // Thêm chức năng Code mới = thêm 1 mục vào RAIL_ITEMS + 1 id vào đây + 1 dòng trong
-    // CHUC_NANG của dashboard/code-term.js.
-    { id: "code", get label() { return t("nav.group.code"); },        icon: GICON["Code"],     ids: ["terminal"] },
-    { id: "nang_luc", get label() { return t("nav.group.nang_luc"); },    icon: GICON["Năng lực"], ids: ["workspace", "nhac_truong", "conversations", "skills", "plugins"] },
-    { id: "viec", get label() { return t("nav.group.viec"); },        icon: GICON["Việc"],     ids: ["meetings", "baigiang", "video", "marketing", "kanban", "selfimprove"] },
-    { id: "ket_noi", get label() { return t("nav.group.ket_noi"); },     icon: GICON["Kết nối"],  ids: ["mcp", "packs", "channels", "models", "tool_apis"] },
-    { id: "huong_dan", get label() { return t("nav.group.huong_dan"); },   icon: GICON["Hướng dẫn"], ids: ["guide_what", "guide_connect", "guide_studio", "guide_work"] },
-    { id: "quan_tri", get label() { return t("nav.group.quan_tri"); },    icon: ic("building-2"), ids: ["org"], foot: true },
-    { id: "he_thong", get label() { return t("nav.group.he_thong"); },    icon: GICON["Hệ thống"], ids: ["usage", "settings", "share", "logs", "account"], foot: true },
+    // Voice commands use stable group ids. Keep Work first and System pinned at the bottom.
+    { id: "viec", get label() { return t("nav.group.viec"); },        icon: GICON.viec,        ids: ["tasks", "workspace", "teams", "conversations", "nhac_truong"] },
+    { id: "bo_nao", get label() { return t("nav.group.bo_nao"); },      icon: GICON.bo_nao,      ids: ["home", "files", "learn", "share"] },
+    // 0.347.0: the "Code" group is gone (owner, 27/10/2026): every chat now works in a folder and
+    // can code, so a separate Coding area is redundant. Terminal lives here; Coding stays a real
+    // page (old links, voice commands) but is hidden from the rail, see RAIL_AN.
+    { id: "nang_luc", get label() { return t("nav.group.nang_luc"); },    icon: GICON.nang_luc,    ids: ["skills", "plugins", "terminal", "browser"] },
+    { id: "ket_noi", get label() { return t("nav.group.ket_noi"); },     icon: GICON.ket_noi,     ids: ["mcp", "packs", "channels", "logins", "webhooks"] },
+    { id: "he_thong", get label() { return t("nav.group.he_thong"); },    icon: GICON.he_thong,    ids: ["models", "resources", "settings", "account"], foot: true },
+    { id: "quan_tri", get label() { return "Quản trị"; }, icon: ic("building-2"), ids: ["org"], foot: true },
   ];
-  const RAIL_BY_ID = Object.fromEntries(RAIL_ITEMS.map(i => [i.id, i]));
-
-  // Trang CÓ THẬT nhưng KHÔNG hiện trên thanh bên. Bỏ hẳn khỏi `RAIL_ITEMS` thì không dùng
-  // được, vì đó mới là nguồn icon và nhãn; nên chỗ ẩn nằm ở đây.
-  //
-  // Rỗng từ 0.55.37. Trước đó VMOS Store bị ẩn với lý do "nó không phải một chức năng ngang
-  // hàng với Trợ lý hay Kỹ năng, đường vào đúng là cái tab trên chính trang bạn đang đứng".
-  // Lập luận đó đúng khi kho chỉ có vài gói và ai cũng tới nó từ một trang năng lực. Nó sai
-  // ngay khi kho thành chỗ chứa PHẦN LỚN kết nối của VMOS (0.55.36 dọn 16 khuôn ra kho):
-  // một người mới cài, chưa đấu gì, không có trang nào để mà bấm tab - họ cần thấy lối vào
-  // ngay trên thanh bên. Chủ dự án yêu cầu đưa ra, và đặt cạnh Kết nối.
-  const RAIL_AN = new Set(["org"]);
-  window.JAVIS_UPDATES_UI = false;
-  window.JAVIS_ORG_MANAGER = false;
-
-  async function napUpdatesUiFlag() {
+  // 2026-12-14 (owner): one group open at a time. Opening a group folds the others, so the menu never grows longer than
+  // the window. The saved value is the id of the open group ("" when the owner folded them all); the key is new because
+  // the value of the day before (one true/false per group) means something else.
+  const RAIL_OPEN_KEY = "javis_rail_open_one";
+  const RAIL_OPEN_DEFAULT = "viec";
+  function railOpenSaved() {
     try {
-      const d = await (await fetch("/config", { cache: "no-store" })).json();
-      window.JAVIS_UPDATES_UI = d.updates_ui === true;
-      window.JAVIS_ORG_MANAGER = d.org_manager === true;
-      window.JAVIS_ORG_TENANT = d.org_tenant === true;
-    } catch (e) {
-      window.JAVIS_UPDATES_UI = false;
-    }
-    if (window.JAVIS_UPDATES_UI === false) {
-      RAIL_AN.add("logs");
-      const trig = document.getElementById("notificationTrigger");
-      if (trig) { trig.hidden = true; trig.style.display = "none"; }
-      const panel = document.getElementById("notificationPanel");
-      if (panel) panel.remove();
-      const shade = document.getElementById("notificationShade");
-      if (shade) shade.remove();
-      document.querySelectorAll(".cview-section").forEach((sec) => {
-        const h = sec.querySelector("h3");
-        if (h && /Phiên bản|Version/i.test((h.textContent || "").trim())) sec.remove();
-      });
-      try {
-        const st = window.Alpine && Alpine.store("nav");
-        if (st) {
-          st.i18nTick = (st.i18nTick || 0) + 1;
-          if (st.active === "logs") st.go("home");
-        }
-      } catch (e) {}
-    }
-    if (window.JAVIS_ORG_MANAGER) RAIL_AN.delete("org");
+      const v = localStorage.getItem(RAIL_OPEN_KEY);
+      if (v === null) return RAIL_OPEN_DEFAULT;
+      return RAIL_GROUPS.some(g => g.id === v) ? v : "";
+    } catch (e) { return RAIL_OPEN_DEFAULT; }
   }
+  const railGroupByLabel = (label) => RAIL_GROUPS.find(g => g.label === label);
+  const RAIL_BY_ID = Object.fromEntries(RAIL_ITEMS.map(i => [i.id, i]));
+  // Rows that stand ALONE at the very top of the rail, outside every group: no header, never folded, always on screen.
+  // 2026-11-05 (owner): "phần trò chuyện tách luôn ra làm mục đầu tiên". Not a group, so voice commands that open a
+  // group (ui_targets.GROUPS) never see it; opening the page itself works as before.
+  const RAIL_TOP = ["chat"];
 
+  // Hidden pages keep their ids, icons and labels for voice commands, old links and settings tabs.
+  const RAIL_AN = new Set(["chatbots", "usage", "pet", "logs", "coding", "org"]);
+  window.JAVIS_ORG_MANAGER = false;
+  window.JAVIS_ORG_TENANT = false;
   async function napOrgFlag() {
     try {
       const r = await fetch("/org/status", { cache: "no-store" });
       const d = await r.json();
-      if (r.ok) {
-        window.JAVIS_ORG_MANAGER = d.manager === true;
-        window.JAVIS_ORG_TENANT = d.tenant === true;
-      }
+      window.JAVIS_ORG_MANAGER = d.manager === true;
+      window.JAVIS_ORG_TENANT = d.tenant === true;
     } catch (e) {}
     if (window.JAVIS_ORG_MANAGER) RAIL_AN.delete("org");
     else RAIL_AN.add("org");
     document.body.classList.toggle("org-manager", window.JAVIS_ORG_MANAGER === true);
+  }
+  napOrgFlag();
+  // E2 (2026-12-17): the plugins' items (one per plugin, in one of the five groups), from GET /ui/plugin-menu through
+  // rail-layout.js. Each opens the plugin's own page inside the Javis frame (renderPluginPage). None: the menu is as
+  // it always was.
+  let _railPlugins = [];
+  const _pluginRailItems = {};
+  function railItem(id) {
+    if (RAIL_BY_ID[id]) return RAIL_BY_ID[id];
+    const p = _railPlugins.find(x => x.id === id);
+    if (!p) return null;
+    if (!_pluginRailItems[id] || _pluginRailItems[id].src !== p) {
+      _pluginRailItems[id] = {
+        id, src: p, plugin: true, path: p.path, icon: ic(p.icon),
+        get label() {
+          const k = this.src.labelKey;
+          const s = k ? t(k) : "";
+          return s && s !== k ? s : this.src.label;
+        },
+      };
+    }
+    return _pluginRailItems[id];
+  }
+  // D7 (2026-12-17): an account that is not the owner keeps its own order inside each group (GET /me/prefs,
+  // `menu_order`). The owner keeps the app's order: null here.
+  let _menuOrder = null;
+  function railGroupIds(useOrder = true) {
+    const L = typeof window !== "undefined" ? window.JavisRailLayout : null;
+    if (!L) return RAIL_GROUPS.map(g => ({ id: g.id, ids: g.ids || [] }));
+    const base = L.groupIds(RAIL_GROUPS, _railPlugins);
+    return useOrder && _menuOrder ? L.applyOrder(base, _menuOrder) : base;
+  }
+  function _railTick() { try { const s = Alpine.store("nav"); s.i18nTick++; } catch (e) {} }
+  async function loadMenuOrder() {
+    const who = window.JavisAccount ? await window.JavisAccount.ready : null;
+    if (!who || !who.member) return;
     try {
-      const st = window.Alpine && Alpine.store("nav");
-      if (st) {
-        st.i18nTick = (st.i18nTick || 0) + 1;
-        if (st.active === "org" && !window.JAVIS_ORG_MANAGER) st.go("home");
-      }
-    } catch (e) {}
+      const r = await fetch("/me/prefs", { credentials: "same-origin" });
+      const order = r.ok ? (((await r.json()) || {}).prefs || {}).menu_order : null;
+      _menuOrder = Array.isArray(order) && order.length ? order : null;
+    } catch (e) { return; }
+    _railTick();
+  }
+  // The box that orders the menu (reorder-dialog.js with groups), opened from the account's Account page. Rows move
+  // inside their group, Chat stays first, the groups keep their order; "Back to the default order" and Save.
+  function openMenuOrder() {
+    const R = window.JavisReorder, L = window.JavisRailLayout;
+    if (!R || !L) return;
+    const toBox = (gs) => gs.map(g => {
+      const def = RAIL_GROUPS.find(x => x.id === g.id) || {};
+      const items = g.ids.filter(id => !RAIL_AN.has(id)).map(railItem).filter(Boolean)
+        .map(it => ({ id: it.id, label: it.label, icon: it.plugin ? it.src.icon : (VIEW_ICON[it.id] || "") }));
+      return { id: g.id, label: def.label || g.id, icon: GICON_NAME[g.id] || "", items };
+    }).filter(g => g.items.length);
+    const info = "<ul><li>" + esc(t("menu_order.tip_1")) + "</li><li>" + esc(t("menu_order.tip_2")) + "</li><li>" +
+      esc(t("menu_order.tip_3")) + "</li></ul>";
+    R.open({
+      title: t("menu_order.title"), info,
+      groups: toBox(railGroupIds()), defaults: toBox(railGroupIds(false)),
+      fixed: RAIL_TOP.map(id => ({ label: t(`page.${id}.label`), icon: VIEW_ICON[id] || "" })),
+      fixedLabel: t("menu_order.always_first"),
+      save: async (ids, groups) => {
+        const mine = groups.map(g => ({ id: g.id, ids: g.items.map(x => x.id) }));
+        // Both sides without hidden pages, so the default order still saves as null.
+        const shown = railGroupIds(false).map(g => ({ id: g.id, ids: g.ids.filter(id => !RAIL_AN.has(id)) }));
+        const order = L.orderToSave(mine, shown);
+        try {
+          const r = await fetch("/me/prefs", { method: "POST", credentials: "same-origin",
+            headers: { "Content-Type": "application/json" }, body: JSON.stringify({ menu_order: order.length ? order : null }) });
+          const d = await r.json().catch(() => ({}));
+          if (!r.ok || !d.ok) return d.error || t("reorder.save_err");
+        } catch (e) { return t("reorder.save_err"); }
+        _menuOrder = order.length ? order : null;
+        _railTick();
+        toast(t("menu_order.saved"));
+        return "";
+      },
+    });
+  }
+  async function loadPluginMenu() {
+    const L = window.JavisRailLayout;
+    if (!L) return;
+    let raw = [];
+    try {
+      const r = await fetch("/ui/plugin-menu", { credentials: "same-origin" });
+      raw = r.ok ? ((await r.json()) || {}).items : [];
+    } catch (e) { return; }
+    _railPlugins = L.pluginItems(raw);
+    _railPlugins.forEach(p => { try { if (window.JavisI18n && JavisI18n.addStrings) JavisI18n.addStrings(p.strings); } catch (e) {} });
+    try { const s = Alpine.store("nav"); s.i18nTick++; } catch (e) {}
   }
   // Trả về [{label, foot, items:[...]}], bỏ id không tồn tại. Mục nào chưa xếp nhóm → dồn vào "Khác".
   function railGroups() {
-    const seen = new Set();
+    const seen = new Set(RAIL_TOP);
+    const top = RAIL_TOP.map(id => RAIL_BY_ID[id]).filter(Boolean);
+    const idsOf = Object.fromEntries(railGroupIds().map(g => [g.id, g.ids]));
     const groups = RAIL_GROUPS.map(g => {
-      const items = (g.ids || [])
-        .map(id => { seen.add(id); return RAIL_AN.has(id) ? null : RAIL_BY_ID[id]; })
+      const items = (idsOf[g.id] || g.ids || [])
+        .map(id => { seen.add(id); return RAIL_AN.has(id) ? null : railItem(id); })
         .filter(Boolean);
       return { label: g.label, icon: g.icon || "", foot: !!g.foot, items };
     }).filter(g => g.items.length);
-    const rest = RAIL_ITEMS.filter(i => !seen.has(i.id));
+    // Mục chưa xếp nhóm cũng phải đi qua RAIL_AN. Thiếu chỗ này là một lỗi thật, sống từ
+    // 0.61.0 tới 0.62.4: `chatbots` nằm trong RAIL_AN nhưng KHÔNG nằm trong `ids` của nhóm
+    // nào, nên `seen` không bao giờ chứa nó, nên nó rơi vào nhánh "dồn vào nhóm cuối" và
+    // hiện ra ở cuối nhóm Hệ thống - đúng chỗ chẳng ai ngờ (chủ repo thấy 21/09). Chú thích
+    // của RAIL_AN thì vẫn khẳng định nó đã bị ẩn.
+    const rest = RAIL_ITEMS.filter(i => !seen.has(i.id) && !RAIL_AN.has(i.id));
     if (rest.length) {
       const foot = groups.find(g => g.foot);
-      if (foot) foot.items.push(...rest); else groups.push({ label: "Khác", foot: false, items: rest });
+      if (foot) foot.items.push(...rest); else groups.push({ label: t("nav.group.khac"), foot: false, items: rest });
     }
+    // The top rows ride along as one headerless "solo" block, first in the list (index.html hides its header).
+    if (top.length) groups.unshift({ label: "solo:" + RAIL_TOP.join(","), icon: "", foot: false, solo: true, items: top });
     return groups;
   }
   // Nhãn nhóm chứa một mục id (cho accordion: mở đúng nhóm của trang đang xem).
   function groupLabelOf(id) {
-    const g = RAIL_GROUPS.find(gr => (gr.ids || []).includes(id));
-    return g ? g.label : (RAIL_GROUPS[0] && RAIL_GROUPS[0].label) || "";
+    if (RAIL_TOP.includes(id)) return "";   // a top row belongs to no group: leave the open group as it is
+    if (["pet", "usage", "logs", "runtime"].includes(id)) id = "settings";
+    const p = _railPlugins.find(x => x.id === id);
+    const g = RAIL_GROUPS.find(gr => (p ? gr.id === p.group : (gr.ids || []).includes(id)));
+    return g ? g.label : (RAIL_GROUPS.find(gr => gr.id === "bo_nao") || RAIL_GROUPS[0] || {}).label || "";
   }
 
   // icon lấy từ VIEW_ICON ở đầu file - đừng khai icon riêng ở đây, hai bảng
@@ -216,19 +313,50 @@
   //
   // `page.<id>.title` cho phép tiêu đề trang KHÁC nhãn trên rail khi cần (rail chật nên
   // "Việc", trang rộng nên "Việc (Kanban)"); thiếu key đó thì tự rơi về `page.<id>.label`.
-  const VIEW_META = Object.fromEntries(["home", "chat", "settings", "workspace", "nhac_truong", "skills", "files", "drive", "terminal", "selfimprove", "chatbots", "conversations", "learn", "meetings", "baigiang", "video", "marketing", "kanban", "models", "tool_apis", "channels", "mcp", "plugins", "packs", "logs", "account", "usage", "share", "org", "guide_what", "guide_connect", "guide_studio", "guide_work"].map(id => [id, {
+  const VIEW_META = Object.fromEntries(["home", "chat", "settings", "workspace", "teams", "skills", "files", "terminal", "coding", "browser", "tasks", "webhooks", "chatbots", "conversations", "learn", "models", "resources", "channels", "mcp", "plugins", "packs", "logs", "account", "usage", "pet", "share", "logins"].map(id => [id, {
     icon: VIEW_ICON[id],
     get label() {
       const rieng = t(`page.${id}.title`);
       return rieng === `page.${id}.title` ? t(`page.${id}.label`) : rieng;
     },
-    get sub() {
-      const v = t(`page.${id}.sub`);
-      return v === `page.${id}.sub` ? "" : v;
-    },
   }]));
 
-  // Skills còn trong Studio; Agents/Workflows gộp vào Cộng sự (workspace).
+  // E2 (2026-12-17): a plugin's page, opened from its menu item, inside the Javis frame (top bar, bell and menu stay).
+  // The page is the plugin's own, same origin, so it reads the dashboard's theme and font itself (javis.gate 2.2.2
+  // shows how); a theme change here is passed on to it at once. The page draws no title: the menu item is lit.
+  function renderPluginPage(el, id) {
+    const item = railItem(id);
+    el.classList.add("cview-flush");
+    _pageLeave = () => { el.classList.remove("cview-flush"); };
+    if (!item) {
+      el.innerHTML = '<div class="plugin-gone">' + esc(window.t("rail.plugin_gone")) + "</div>";
+      return;
+    }
+    el.innerHTML = '<iframe class="plugin-frame" src="' + esc(item.path) + '" title="' + esc(item.label) + '"></iframe>';
+    const frame = el.querySelector("iframe");
+    const passTheme = () => {
+      try {
+        const doc = frame.contentDocument;
+        if (doc && doc.documentElement) {
+          doc.documentElement.setAttribute("data-theme",
+            document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark");
+        }
+      } catch (e) {}
+    };
+    // A page that forbids being framed (X-Frame-Options: DENY, like the Javis Gate sign-in pages) loads as an error
+    // the dashboard cannot read: say so and offer the page in a tab of its own, never a blank area.
+    frame.addEventListener("load", () => {
+      let own = false;
+      try { own = !!(frame.contentDocument && frame.contentDocument.location.pathname.indexOf("/ext/") === 0); } catch (e) {}
+      if (own || el.querySelector(".plugin-gone")) return;
+      el.insertAdjacentHTML("afterbegin", '<div class="plugin-gone">' + esc(window.t("rail.plugin_no_frame")) +
+        ' <a href="' + esc(item.path) + '" target="_blank" rel="noopener">' + esc(window.t("rail.plugin_open_tab")) + "</a></div>");
+    });
+    window.addEventListener("javis-theme-change", passTheme);
+    _pageLeave = () => { window.removeEventListener("javis-theme-change", passTheme); el.classList.remove("cview-flush"); };
+  }
+
+  // Trang tách từ Studio cũ - render container rồi gọi loader trong studio.js (window.JavisStudio).
   const STUDIO_PAGES = ["skills"];
 
   let _settings = null;
@@ -237,9 +365,29 @@
   let _fmSauKhiDong = null;    // việc trang Tệp tin cần làm khi đóng trình sửa (nạp lại danh sách)
   let graphEnabled = true;
   const isNarrow = () => window.matchMedia("(max-width: 860px)").matches;
-  const liteMode = () => !graphEnabled || isNarrow();
+  // Màn hẹp KHÔNG còn tự tắt đồ thị (0.422.0). Lệnh tắt đó có từ trước khi đồ thị biết tự thôi vẽ lúc đứng yên
+  // (autoPauseRedraw, 0.63.7). Từ 0.415.0 nó còn chạy ngay sau khi đồ thị dựng xong, tức là dừng TRƯỚC khung vẽ đầu
+  // tiên, nên trên điện thoại khoang não trống trơn, chỉ còn tên các cụm (chủ repo báo 30/10/2026). Giờ đồ thị đứng
+  // yên thì cũng không tốn gì, nên điện thoại chạy như máy tính; chỉ công tắc Đồ thị trong Cài đặt tắt được nó.
+  const liteMode = () => !graphEnabled;
 
+  const SECRET_ATTRS = 'type="text" data-secret autocomplete="off" autocapitalize="off" spellcheck="false"';
   const esc = (s) => (s || "").toString().replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  // After an automatic rollback the updater keeps the failed start's error line (updater.record_startup_failure), so the
+  // screen says why instead of only "the new version failed" (Python 3.15, 27/11/2026).
+  const _updCause = (st) => (st && st.cause ? " " + esc(window.t("cs.upd_rb_cause")) + " <code>" + esc(st.cause) + "</code>." : "");
+  // (i) button (info-tip.js, 0.214.0): long explanations hide behind it. Without info-tip.js
+  // (Node tests) the text is drawn open so nothing is lost.
+  const _infoLabel = () => (typeof window.t === "function" ? window.t("info.more") : "i");
+  function infoBtn() { const J = typeof window !== "undefined" && window.JavisInfo; return J ? J.btn(_infoLabel()) : ""; }
+  function infoBody(html) {
+    const J = typeof window !== "undefined" && window.JavisInfo;
+    return J ? J.body(html) : '<div class="info-body">' + html + "</div>";
+  }
+  function infoPair(html) {
+    const J = typeof window !== "undefined" && window.JavisInfo;
+    return J ? J.pair(html, _infoLabel()) : '<div class="info-body">' + html + "</div>";
+  }
   // Chỉ cho link http(s) HOẶC đường dẫn cùng origin (chặn javascript:/data: XSS); dùng kèm
   // esc() khi nhúng vào href.
   //
@@ -256,7 +404,9 @@
     if (/^\/(?!\/)/.test(s)) return s;
     return "#";
   };
-  const _shield = (on) => ic("shield", { cls: on ? "ic-ok" : "ic-dim" });
+  const _shield = (on) => on
+    ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V5l8-3z"/><path d="M9 12l2 2 4-4"/></svg>'
+    : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V5l8-3z"/></svg>';
   const body = () => document.getElementById("cviewBody");
 
   /** Phân trang phía client cho các khung nhật ký: tải một lần rồi lật trang tại chỗ.
@@ -272,91 +422,206 @@
    * @param box       node chứa (bị ghi đè innerHTML)
    * @param items     mảng đã sắp sẵn, mới nhất trước
    * @param perPage   số mục mỗi trang
-   * @param renderPage  (mảng con) -> chuỗi HTML
+   * @param renderPage  (mảng con) -> chuỗi HTML, HOẶC một Node/DocumentFragment. Khung nhật
+   *   ký dựng bằng chuỗi; danh sách có nút bấm (trang Kỹ năng) phải dựng bằng node, vì gắn
+   *   handler qua chuỗi HTML thì mỗi lần lật trang lại phải đi dò lại từng nút mà nối.
    * @param emptyHtml HTML hiện khi không có mục nào
+   * @param opts      tuỳ chọn: { page, onPage }. `page` = trang mở ra (đếm từ 0), `onPage(p)`
+   *   báo lại mỗi lần lật để nơi gọi nhớ trang. Trang Kỹ năng cần cái này: vẽ lại danh sách
+   *   sau khi bật/tắt một skill mà quay về trang 1 thì người đang ở trang 3 phải lật lại từ đầu.
    */
-  function pager(box, items, perPage, renderPage, emptyHtml) {
+  function pager(box, items, perPage, renderPage, emptyHtml, opts) {
     if (!box) return;
     const all = items || [];
-    if (!all.length) { box.innerHTML = emptyHtml || `<div class="dim" style="color:var(--text3)">Chưa có gì.</div>`; return; }
+    if (!all.length) { box.innerHTML = emptyHtml || `<div class="dim" style="color:var(--text3)">${window.t("common.none")}</div>`; return; }
     const pages = Math.max(1, Math.ceil(all.length / perPage));
-    let page = 0;
+    let page = (opts && opts.page) || 0;
     const draw = () => {
       page = Math.min(Math.max(0, page), pages - 1);
+      if (opts && typeof opts.onPage === "function") opts.onPage(page);
       const nav = pages > 1 ? `<div class="jv-pager">
-          <button class="s-btn-ghost" data-pg="prev"${page === 0 ? " disabled" : ""}>← Trước</button>
-          <span class="jv-pager-n">Trang ${page + 1}/${pages} · ${all.length} mục</span>
-          <button class="s-btn-ghost" data-pg="next"${page >= pages - 1 ? " disabled" : ""}>Sau →</button>
+          <button class="s-btn-ghost" data-pg="prev"${page === 0 ? " disabled" : ""}>← ${window.t("cs.pager_prev")}</button>
+          <span class="jv-pager-n">${window.t("cs.pager_info", { trang: page + 1, tong: pages, so: all.length })}</span>
+          <button class="s-btn-ghost" data-pg="next"${page >= pages - 1 ? " disabled" : ""}>${window.t("cs.pager_next")} →</button>
         </div>` : "";
-      box.innerHTML = renderPage(all.slice(page * perPage, page * perPage + perPage)) + nav;
+      const ruot = renderPage(all.slice(page * perPage, page * perPage + perPage));
+      if (ruot && ruot.nodeType) {
+        box.innerHTML = "";
+        box.appendChild(ruot);
+        if (nav) box.insertAdjacentHTML("beforeend", nav);
+      } else {
+        box.innerHTML = (ruot || "") + nav;
+      }
       const p = box.querySelector('[data-pg="prev"]'), n = box.querySelector('[data-pg="next"]');
       if (p) p.onclick = () => { page--; draw(); };
       if (n) n.onclick = () => { page++; draw(); };
     };
     draw();
   }
-
-  // Pause SỚM (chạy ngay khi parse, không chờ Alpine tải): màn hẹp → graph app.js vừa dựng
-  // dừng luôn, khỏi ngốn pin/GPU trong lúc Alpine đang tải. _animate có guard _paused nên
-  // dù load() chạy xong gọi lại cũng không bật lại.
-  if (isNarrow() && window.__javisGraph) { try { window.__javisGraph.pause(); } catch (e) {} }
-  if (isNarrow() && window.JavisStarfield) { try { window.JavisStarfield.setLite(true); window.JavisStarfield.pause(); } catch (e) {} }
-  if (isNarrow() && window.JavisBrainWaves) { try { window.JavisBrainWaves.setLite(true); window.JavisBrainWaves.pause(); } catch (e) {} }
+  // Cho các module khác (studio.js - trang Kỹ năng) dùng chung, thay vì đẻ bản phân trang
+  // thứ hai rồi hai bản trôi lệch nhau ngay lần sửa đầu.
+  window.JavisPager = pager;
 
   // ---- Điều khiển graph: chỉ chạy khi đang ở cockpit + không lite + không mở Studio ----
   function recomputeGraph() {
-    const g = window.__javisGraph;
-    const sf = window.JavisStarfield;
-    const studioOpen = !!document.getElementById("studio")?.classList.contains("open");
+    // Về tới màn chính = lúc trả nợ những việc app.js đã HOÃN khi đổi brain (đồ thị, số ký ức,
+    // số cộng sự, cờ vault). Gọi TRƯỚC khi hỏi `g` vì nợ vẫn phải trả kể cả khi không có đồ
+    // thị nào để đánh thức (máy yếu / chế độ lite), và nó tự kiểm "đang ở màn chính chưa".
     const active = window.Alpine ? Alpine.store("nav").active : "home";
+    if (active === "home") { try { if (window.JavisCockpit) window.JavisCockpit.veManChinh(); } catch (e) {} }
+    const g = window.__javisGraph;
+    if (!g) return;
+    const studioOpen = !!document.getElementById("studio")?.classList.contains("open");
     const shouldRun = !liteMode() && active === "home" && !studioOpen;
-    if (g) {
-      try { if (g.setLite) g.setLite(liteMode()); } catch (e) {}
-      if (shouldRun) g.wake(); else g.pause();
-    }
-    if (sf) {
-      try { sf.setLite(liteMode()); } catch (e) {}
-      try { if (window.JavisBrainWaves) window.JavisBrainWaves.setLite(liteMode()); } catch (e) {}
-      if (shouldRun) sf.wake(); else sf.pause();
-    }
+    if (shouldRun) g.wake(); else g.pause();
   }
+  window.JavisRecomputeGraph = recomputeGraph;
 
   // ---- Chuyển trang (có View Transition cho mượt) ----
   // Hook "rời trang": trang nào mượn DOM dùng chung (vd tab Trò chuyện mượn khung chat của
   // cockpit) đặt _pageLeave để TRẢ node về chỗ cũ TRƯỚC khi cviewBody bị ghi đè / cview bị ẩn.
   let _pageLeave = null;
+  // Unsaved-changes guard (mascot menu, pet-menu.js): a function returning the question to ask, or "" when nothing
+  // is pending. One at a time; the card that set it clears it. Checked on every page or settings tab change, and by
+  // the browser before a reload or close.
+  let _leaveGuard = null;
+  function _leaveOk() {
+    let msg = "";
+    try { msg = _leaveGuard ? _leaveGuard() : ""; } catch (e) { msg = ""; }
+    if (!msg) return true;
+    if (!confirm(msg)) return false;
+    _leaveGuard = null;
+    return true;
+  }
+  if (typeof window !== "undefined") {
+    window.JavisLeaveGuard = {
+      set(fn) { _leaveGuard = typeof fn === "function" ? fn : null; },
+      clear(fn) { if (!fn || _leaveGuard === fn) _leaveGuard = null; },
+      ok: _leaveOk,
+    };
+    window.addEventListener("beforeunload", (e) => {
+      let msg = "";
+      try { msg = _leaveGuard ? _leaveGuard() : ""; } catch (er) { msg = ""; }
+      if (msg) { e.preventDefault(); e.returnValue = msg; }
+    });
+  }
   // Trang cũ đã gộp đi đâu. Giữ bảng này thay vì xoá trắng: người dùng có bookmark, có nút
   // trong chat, và có thói quen. Bấm vào một id đã biến mất mà không có chỗ đáp là màn hình
   // trắng không giải thích gì.
-  const TRANG_GOP = { runtime: "usage", agents: "workspace", workflows: "workspace", chatbots: "conversations" };
+  // Trang Trợ lý và Quy trình gộp thành Cộng sự ở 0.59.0; ai bấm nút cũ trong chat hay
+  // bookmark vẫn tới nơi.
+  // 0.422.0: Kanban and Scheduled became the Tasks page; the old Scheduled link opens its Recurring list.
+  const TRANG_GOP = { runtime: "usage", agents: "workspace", workflows: "workspace", kanban: "tasks", selfimprove: "tasks" };
+  // The page a `#p=<page id>` deep link opens (issue 1346), or "" when the hash is not one. Known ids are the rail's
+  // (RAIL_ITEMS, hidden pages included) and the old ids above, which navigateTo sends on (kanban -> tasks). An
+  // unknown id gives "" and the link is ignored quietly. Own keys only: "constructor" is not a page.
+  function deepLinkPage(hash) {
+    const m = /^#p=([A-Za-z0-9_-]+)$/.exec(String(hash == null ? "" : hash));
+    if (!m) return "";
+    const id = m[1].toLowerCase();
+    const has = (o) => Object.prototype.hasOwnProperty.call(o, id);
+    return has(RAIL_BY_ID) || has(TRANG_GOP) ? id : "";
+  }
+  // `#task=<id>` names one item of the Tasks page: k:<Kanban job>, r:<reminder> or m:<one of the owner's own tasks>,
+  // the same ids tasks.js gives its rows. Anything else is not a task link.
+  function deepLinkTask(hash) {
+    const m = /^#task=([kmr]:[\w.-]{1,80})$/.exec(String(hash == null ? "" : hash));
+    return m ? m[1] : "";
+  }
+  // `#ht=<id>` names one conversation of the Inbox (Hộp thư), so a report about a customer can carry a button that opens
+  // that chat. Only a plain positive number counts.
+  function deepLinkConv(hash) {
+    const m = /^#ht=([1-9][0-9]{0,11})$/.exec(String(hash == null ? "" : hash));
+    return m ? parseInt(m[1], 10) : 0;
+  }
+  // conversations.js loads lazily: go to its page, wait (up to ~15 s) until it is there, then open the chat.
+  async function openConvLink(id) {
+    Alpine.store("nav").go("conversations");
+    for (let i = 0; i < 150; i++) {
+      const C = window.JavisConversations;
+      if (C && typeof C.mo === "function") { C.mo({ tab: "inbox", conv: id }); return true; }
+      await new Promise(r => setTimeout(r, 100));
+    }
+    return false;
+  }
+  // Open the Tasks page, then that item. tasks.js loads lazily, so wait (up to ~15 s: a slow VPS or a phone on a weak line) until it has its data. An id
+  // this brain does not have leaves the reader on the Tasks page with a line saying so, never on a blank screen.
+  async function openTaskLink(id) {
+    Alpine.store("nav").go("tasks");
+    for (let i = 0; i < 150; i++) {
+      const nv = window.JavisTasks;
+      if (nv && typeof nv.ready === "function" && nv.ready() && typeof nv.openItem === "function") {
+        let shown = false;
+        try { shown = await nv.openItem(id); } catch (e) {}
+        if (!shown) toast(t("nv.link_missing"), true);
+        return shown;
+      }
+      await new Promise(r => setTimeout(r, 100));
+    }
+    return false;
+  }
+  const TRANG_CUOI_KEY = "javis_last_page";
+  function khoiPhucTrang() {
+    let id = "home";
+    try {
+      const saved = localStorage.getItem(TRANG_CUOI_KEY);
+      const resolved = TRANG_GOP[saved] || saved;
+      if (resolved === "chat" || resolved === "workspace") id = resolved;
+    } catch (e) {}
+    const store = Alpine.store("nav");
+    // The menu shows where the owner lands. Chat stands alone, so it keeps the group that was open last.
+    const landGroup = groupLabelOf(id); if (landGroup) store.openGroup = landGroup;
+    navigateTo(id);
+  }
   function navigateTo(id) {
+    // Trang Chatbot là TAB của trang Hội thoại từ 0.61.0: nhớ tab rồi đi tới trang đó.
+    if (id === "chatbots") {
+      if (window.JavisConversations && window.JavisConversations.chonTab) window.JavisConversations.chonTab("bot", true);
+      else _tabHoiThoaiCho = "bot";
+      id = "conversations";
+    }
+    if (id === "selfimprove") { try { localStorage.setItem("javis.nv.view", "rep"); } catch (e) {} }
     id = TRANG_GOP[id] || id;
     const store = Alpine.store("nav");
-    if (store.active === id) return;   // đang ở trang này → khỏi đổi (tránh nháy + mượn/trả node thừa)
+    const oldTab = { pet: "pet", usage: "usage", logs: "updates" }[id];
+    let tab = oldTab || (id === "settings" ? arguments[2] || "general" : null);
+    if (tab && !["general", "voice", "pet", "usage", "updates"].includes(tab)) tab = "general";
+    if (oldTab) id = "settings";
+    if (store.active === id && (!tab || store.settingsTab === tab)) return;
+    // A page holding unsaved edits (the mascot menu card) asks first: OK drops them, Cancel stays on the page.
+    if (window.JavisLeaveGuard && !window.JavisLeaveGuard.ok()) return;
     const swap = () => {
       const leave = _pageLeave; _pageLeave = null;
       if (leave) { try { leave(); } catch (e) {} }   // dọn trang cũ trước khi thay nội dung
       // (Trước 0.12.4 ở đây còn một nhát thu lớp chat phóng to. Lớp nổi đó đã bỏ - phóng to
       // giờ là chuyển hẳn sang trang Trò chuyện, và _pageLeave ở trên đã trả node về HUD.)
       store.active = id;
+      if (tab) store.settingsTab = tab;
+      // Chỉ nhớ hai khung hội thoại. Ghé Cài đặt, Cập nhật hay Đồ thị không làm mất
+      // nơi đang nói chuyện; chưa từng mở hội thoại thì lần đầu vẫn vào Đồ thị.
+      if (id === "chat" || id === "workspace") {
+        try { localStorage.setItem(TRANG_CUOI_KEY, id); } catch (e) {}
+      }
       // Về nơi có hiển thị model thì làm mới, phòng khi model bị đổi bằng đường khác
       // (trang Models, Cài đặt nhanh, hoặc chỉnh tay settings).
       if (id === "home" || id === "chat") refreshModelUi();
-      // Nút điều khiển cockpit (cài đặt, giọng nói, làm mới) chỉ hiện ở trang VMOS, không hiện navbar trang quản lý
+      // Nút điều khiển cockpit (cài đặt, giọng nói, làm mới) chỉ hiện ở trang Javis, không hiện navbar trang quản lý
       document.body.classList.toggle("in-console", id !== "home");
-      document.body.classList.toggle("on-mcp", id === "mcp");
       // Rời trang Cài đặt → cất #quickSet về holder TRƯỚC khi cviewBody bị ghi đè (giữ node + handler).
-      if (id !== "settings") parkQuickSet();
+      if (id !== "settings") parkQuickSet(true);
       if (id !== "home") renderPage(id);
       recomputeGraph();
     };
-    // Dính tab Trò chuyện thì bỏ View Transition: nó chụp snapshot đồ thị của home rồi
-    // cross-fade → loé orb ~1s (bitmap chụp trước cả khi ẩn graph). Swap thẳng cho sạch, tức thì.
-    const skipVT = (id === "chat" || store.active === "chat");
-    if (document.startViewTransition && !skipVT) document.startViewTransition(swap);
-    else swap();
+    // The page changes at once, with no cross-fade (2026-12-13). A View Transition on the document made the browser
+    // restyle every element of the app twice and hold the new page back until its snapshots were taken. Measured on a
+    // simulated phone (CPU slowed 4 times, 16 page changes): 490 ms until the new page was settled with the
+    // transition, 76 ms without, and three times fewer long tasks. Making the fade shorter changed nothing (505 ms at
+    // 0.1 s): the cost is the snapshot, not the fade. tests/js/test_page_switch_instant.js keeps it out.
+    swap();
   }
-  if (typeof window !== "undefined") window.JavisNavigate = navigateTo;
+
+  // `#L66`, `#L66-L75`, `#L66-75`, `#L66C3-L70C1` at the end of a file link (issue 1390). Not a heading anchor.
+  const LINE_SUFFIX_RE = /#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?$/i;
 
   // Mở trang Tệp tin ĐÚNG vị trí một file/thư mục (gọi từ link trong chat qua window.JavisOpenFiles,
   // hoặc từ deep-link #open=<đường-dẫn> khi mở ở tab trình duyệt mới). fullPath tương đối GỐC BRAIN
@@ -374,6 +639,19 @@
     else navigateTo("files");
   }
   if (typeof window !== "undefined") window.JavisOpenFiles = openFilesAt;
+  // Can the docked editor (#noteEditor) be seen from the page open now? It shows in its own place on the main screen, in
+  // the file list of the Files page (#fmEdit), and in the [data-ne-host] frame of a page that hosts it (Chat, Partners,
+  // Coding, Teams). Any other page covers the main screen, so opening the docked editor there happened out of sight:
+  // a click on a file link in a team chat did nothing anyone could see (owner, 2026-11-15). Those pages get the popup
+  // editor (file-editor.js) instead, so a page added later without a frame still opens the file.
+  function _neCanDock() {
+    let active = "home";
+    try { active = (window.Alpine && Alpine.store("nav").active) || "home"; } catch (e) {}
+    if (active === "home") return true;
+    const cls = document.body.classList;
+    if (cls.contains("on-files")) return !!document.getElementById("fmEdit");
+    return (cls.contains("on-chat") || cls.contains("on-teams")) && !!document.querySelector("[data-ne-host]");
+  }
   // Bấm một đường dẫn vault: file SỬA ĐƯỢC thì mở thẳng TRÌNH SỬA, còn lại mới về trang Tệp tin.
   //
   // Vì sao gom vào một hàm: cùng một link trong chat có HAI đường đi tới đây - cú bấm thường
@@ -383,25 +661,11 @@
   // thư mục - đúng cái "thi thoảng nó vẫn bị gửi về folder" chủ repo báo (2026-08-13). Một
   // quyết định, mọi người gọi chung.
   function openVaultPath(fullPath) {
-    let raw = String(fullPath == null ? "" : fullPath).trim();
-    // Phong thu: deep-link / lich su chat con sot file:///brains/... (Antigravity).
-    // Khong chuan hoa thi ghep tran + "file://..." -> 404 "Khong tim thay file".
-    if (/^file:/i.test(raw)) {
-      try {
-        const norm = raw.replace(/\\/g, "/");
-        const mBrains = /^file:\/+?(?:localhost\/)?brains\/[^/]+\/(.+)$/i.exec(norm);
-        if (mBrains) {
-          try { raw = decodeURIComponent(mBrains[1]); } catch (e) { raw = mBrains[1]; }
-        } else {
-          const mBare = /^file:\/+?(?:localhost\/)?(.+)$/i.exec(norm);
-          if (mBare && !/^[a-zA-Z]:/.test(mBare[1])) {
-            let p = mBare[1].replace(/^\/+/, "");
-            if (/^brains\/[^/]+\//i.test(p)) p = p.replace(/^brains\/[^/]+\//i, "");
-            try { raw = decodeURIComponent(p); } catch (e) { raw = p; }
-          }
-        }
-      } catch (e) { /* giu raw */ }
-    }
+    fullPath = _goFileUri(fullPath);
+    // `agents/x.md#L66-L75` (issue 1390): an IDE line suffix, same rule as chat-render.js splitLineSuffix. Kept on,
+    // the extension read ".md#l66-l75" and the click fell through to the Files page looking for that literal name.
+    if (fullPath != null) fullPath = String(fullPath).replace(LINE_SUFFIX_RE, "");
+    const raw = String(fullPath == null ? "" : fullPath);
     const clean = raw.replace(/^\.?\//, "").replace(/\/+$/, "");
     const base = clean.split("/").pop();
     // Không có dấu chấm trong tên = thư mục, cùng luật với openFilesAt và chat-render.js.
@@ -410,26 +674,65 @@
     if (!laThuMuc && VT_TEXT_EXTS.includes(duoi)) {
       // Màn rộng: trình sửa đính bên cây. Màn hẹp: modal của file-editor.js - ở đây người dùng
       // bấm ĐÚNG một file nên đừng chặn như nhánh node đồ thị.
-      if (!isNarrow() && typeof window.JavisOpenNote === "function") {
+      // A page with no place for the docked editor (see _neCanDock) also gets the popup.
+      if (!isNarrow() && _neCanDock() && typeof window.JavisOpenNote === "function") {
         window.JavisOpenNote(clean); return;
       }
       if (typeof window.JavisEditFile === "function") { window.JavisEditFile(clean); return; }
     }
+    // ẢNH: mở LIGHTBOX ngay tại chỗ. Trước 0.59.2 ảnh rơi xuống openFilesAt, tức là ĐỔI TRANG
+    // sang Tệp tin - ở trang Cộng sự thì cú bấm đó ném người dùng ra khỏi cuộc trò chuyện đang
+    // mở với trợ lý, chỉ để xem một tấm ảnh. Lightbox đã có sẵn nút Tải về và Mở tab mới nên
+    // không mất đường nào cả. (Ảnh chèn thẳng trong chat đã đi lightbox từ trước, chat-render.js
+    // bắt ở pha capture; nhánh này lo LINK trỏ tới ảnh và deep-link #open=.)
+    if (!laThuMuc && VT_IMG_EXTS.includes(duoi) && window.JavisLightbox) {
+      window.JavisLightbox.open(_vtRaw(clean), base); return;
+    }
     openFilesAt(fullPath);
   }
   if (typeof window !== "undefined") window.JavisOpenVaultPath = openVaultPath;
+  // Mở một CỘNG SỰ từ link trong chat: "agent|workflow:<slug>[:<mã phiên>]".
+  // Có mã phiên thì mở đúng cuộc hội thoại đã chạy việc đó, không thì mở cuộc gần nhất.
+  // Hai đường vào giống hệt link file: cú bấm thường (chat-render.js) và deep-link "#cs=".
+  function moCongSu(spec) {
+    const m = /^(agent|workflow):([^:]+)(?::(.+))?$/.exec(String(spec == null ? "" : spec).trim());
+    // 2026-11-23: workspace.js is a lazy file, so "not loaded yet" is no longer "no such page": load, then open.
+    if (!m || !(window.JavisWorkspace || window.JavisNapCham)) return false;
+    _goiNhom("congviec", () => {
+      if (!window.JavisWorkspace) return;
+      window.JavisWorkspace.openCommand(m[1], m[2]).then((ok) => {
+        if (ok && m[3] && window.JavisSessions) window.JavisSessions.open(m[3]);
+      });
+    });
+    return true;
+  }
+  if (typeof window !== "undefined") window.JavisOpenCongSu = moCongSu;
+  if (typeof window !== "undefined") window.JavisOpenConv = openConvLink;
+  if (typeof window !== "undefined") window.JavisOpenTask = openTaskLink;
   // Mở note trong editor cây từ đường dẫn TƯƠNG ĐỐI GỐC BRAIN (như openNodePopup). Người gọi: click node
   // đồ thị (app.js onGraphNodeClick) VÀ wikilink [[..]] trong chat-render.js - đều truyền MỘT chuỗi path.
   // ĐỪNG gán đè hàm này bằng openNote thô: mất bước suy tên/đuôi file → note .md rơi nhánh "hãy tải về"
   // (đã dính ở 0.9.152).
+  // Đường dẫn còn khoác giao thức file:// (link do Antigravity viết, 2026-09-09) thì gỡ về dạng
+  // tương đối gốc brain trước, không thì tiền tố trần bị ghép thành "brains/x/file:///brains/x/..."
+  // và server trả 404. Luật gỡ nằm ở chat-render.js (JavisFileRef); ở đây chỉ gọi lại.
+  function _goFileUri(p) {
+    const s = String(p == null ? "" : p);
+    if (!/^file:/i.test(s)) return p;
+    if (typeof window.JavisFileRef === "function") {
+      const r = window.JavisFileRef(s);
+      if (r && r.path) return r.path;
+    }
+    return s.replace(/^file:(?:\/\/[^/\\]*)?/i, "").replace(/^\/+/, "");
+  }
   if (typeof window !== "undefined") window.JavisOpenNote = function (brainRel) {
+    brainRel = _goFileUri(brainRel);
     if (!brainRel) return;
     // Trên điện thoại KHÔNG mở trình sửa: node trên đồ thị quá nhỏ nên chạm gần như luôn
     // trúng nhầm note, và trình sửa mở ra rồi thì thanh nút tràn khỏi màn hẹp nên khó thoát.
     // Mở nhầm một note rồi mắc kẹt trong đó tệ hơn hẳn là không mở.
     if (isNarrow()) {
-      if (window.JavisToast) window.JavisToast("Sửa note trên điện thoại đã tắt - mở trên máy tính để chỉnh sửa.");
-      else alert("Sửa note trên điện thoại đã tắt. Mở trên máy tính để chỉnh sửa.");
+      toast(window.t("cs.note_mobile_off"));
       return;
     }
     const ceilingRel = _vtHome ? _vtHome + "/" + brainRel : brainRel;   // ghép tiền tố trần như cây
@@ -476,215 +779,266 @@
   // ============================================
   // Render từng trang vào #cviewBody
   // ============================================
-  // Trang ít mở (Công việc / Tổ chức / Drive): nạp JS lần đầu vào trang.
-  // Không đụng Alpine.store lúc parse - chỉ gắn window.render* / Javis* sau Alpine đã chạy.
-  // Dùng /asset/{ver}/… (cùng cơ chế HTML stamp) để CDN không nuốt bản cũ.
-  const PAGE_LAZY = {
-    meetings:  { file: "meetings.js",        ready: () => !!(window.JavisMeetings && window.JavisMeetings.render) },
-    baigiang:  { file: "baigiang.js",        ready: () => typeof window.renderBaiGiang === "function" },
-    video:     { file: "video.js",           ready: () => typeof window.renderTaoVideo === "function" },
-    marketing: { file: "marketing.js",       ready: () => typeof window.renderMarketing === "function" },
-    org:       { file: "org.js",             ready: () => !!window.JavisOrg },
-    drive:     { file: "drive-projects.js",  ready: () => !!window.JavisDriveProjects },
-    guides:    { file: "guides.js",          ready: () => !!window.JavisGuides },
-    tool_apis: { file: "tool-apis.js",       ready: () => !!window.JavisToolApis },
-    usage:     { file: "usage.js",           ready: () => !!(window.JavisUsage && window.JavisUsage.render) },
-    workspace: { file: "workspace.js",       ready: () => !!window.JavisWorkspace },
-    chatbots:  { file: "chatbots.js",        ready: () => !!(window.JavisChatbots && window.JavisChatbots.render) },
-    nhac_truong: { file: "nhac-truong.js",   ready: () => !!(window.JavisNhacTruong && window.JavisNhacTruong.render) },
+  // Trang nào cần nhóm code nạp chậm nào (nap-cham.js, khối javis-lazy trong index.html).
+  const NHOM_TRANG = {
+    workspace: ["congviec"], teams: ["congviec", "teams"], packs: ["packs"], plugins: ["packs"], mcp: ["packs", "apps"],
+    conversations: ["hoithoai"], chatbots: ["hoithoai"], usage: ["usage", "settings"], webhooks: ["webhooks"],
+    tasks: ["nhiemvu"],
+    // 2026-11-23: studio.js and workspace.js load with "congviec", so every page in STUDIO_PAGES waits for it too.
+    skills: ["congviec"],
+    browser: ["browser"],
+    // 2026-12-13: three more files that only their own page draws left the start-up code: login-vault.js (Cookies),
+    // code-term.js (Terminal) and backup-link.js (the sync box of the Self-learning page). mcp-form-parse.js joined
+    // "packs", which the Apps page already waits for.
+    logins: ["logins"], terminal: ["terminal"], learn: ["learn"],
+    // 2026-12-13: the Settings page, the Mascot page and the Usage and Updates pages are drawn by console-settings.js.
+    settings: ["settings"], pet: ["settings"], logs: ["settings"],
+    // 2026-12-14: the Models page is drawn by console-models.js, which joined the group its two helper files (the
+    // provider presets and the CLI updates) were already in; the Apps page (mcp, above) by console-apps.js.
+    models: ["models"],
+    resources: ["resources"],
+    org: ["orgpage"],
+    nhac_truong: ["nhactruong"],
   };
-  const _pageLazyProm = Object.create(null);
+  // Performance (2026-11-05): pointing at (or touching) a page in the side rail starts loading that page's code, so by the
+  // time the click lands it is usually there. Costs nothing on a group that is already loaded.
+  document.addEventListener("pointerover", (e) => {
+    const b = e.target && e.target.closest ? e.target.closest(".rail-item[data-page]") : null;
+    const nhom = b && NHOM_TRANG[b.dataset.page];
+    if (nhom && window.JavisNapCham && !window.JavisNapCham.daXong(nhom)) window.JavisNapCham.cho(nhom);
+  }, { passive: true });
+  // Tab Hội thoại cần chọn khi conversations.js còn chưa nạp (navigateTo("chatbots") lúc đầu): renderPage chọn hộ sau khi nạp.
+  let _tabHoiThoaiCho = "";
+  // Gọi một hàm của module nạp chậm từ chỗ khác trang: chờ nhóm của nó rồi mới gọi.
+  const _goiNhom = (nhom, fn) => (window.JavisNapCham ? window.JavisNapCham.goi(nhom, fn) : Promise.resolve(fn()));
 
-  function _dashAssetVer() {
+  // 2026-11-08: pages drawn from the copy of the last visit (fetch-gop.js) are drawn again once the server's answer
+  // differs, unless the owner has already clicked or typed on the page (a redraw would undo that). Only pages that are
+  // plain lists and cards; chat pages, the file editor and the live Tasks board keep their own refresh.
+  const REDRAW_PAGES = new Set(["learn", "skills", "plugins", "mcp", "packs", "channels", "logins", "models", "resources", "settings",
+    "usage", "share", "account", "webhooks"]);
+  let _pageTouched = false, _redrawTimer = 0;
+  ["click", "keydown", "input", "change"].forEach((ev) => document.addEventListener(ev, (e) => {
+    const cv = document.getElementById("cview");
+    if (cv && e.target && cv.contains(e.target)) _pageTouched = true;
+  }, true));
+  window.addEventListener("javis:page-data", (e) => {
+    const id = e && e.detail && e.detail.page;
+    if (!id || !REDRAW_PAGES.has(id) || !window.Alpine || Alpine.store("nav").active !== id) return;
+    clearTimeout(_redrawTimer);
+    _redrawTimer = setTimeout(() => {
+      const cv = document.getElementById("cview"), focused = document.activeElement;
+      if (Alpine.store("nav").active !== id || _pageTouched) return;
+      if (cv && focused && cv.contains(focused) && /^(INPUT|TEXTAREA|SELECT)$/.test(focused.tagName)) return;
+      const top = body() ? body().scrollTop : 0;
+      const leave = _pageLeave; _pageLeave = null;
+      if (leave) { try { leave(); } catch (err) {} }
+      Promise.resolve(renderPage(id)).then(() => { const b = body(); if (b && top) b.scrollTop = top; }).catch(() => {});
+    }, 120);
+  });
+
+  // ---- Naming a new file or folder, renaming one (2026-12-13) ----
+  // "New file" used to send an empty save: a name already taken lost its whole content. Creating now goes through
+  // create=1, which the server refuses for a taken name, and the refusal shows under the box with the typed name kept.
+  // POST one file operation: "" when the server did it, else the sentence to show.
+  async function _fileOpError(url, fd) {
     try {
-      const el = document.getElementById("javis-fresh");
-      if (el) {
-        const j = JSON.parse(el.textContent || "{}");
-        // asset_ver = VERSION + vân tay nội dung (CDN miss khi file đổi). Fallback version.
-        if (j && j.asset_ver) return String(j.asset_ver);
-        if (j && j.version) return String(j.version);
-      }
-    } catch (e) {}
-    return "0";
+      const r = await fetch(url, { method: "POST", body: fd });
+      const d = await r.json().catch(() => ({}));
+      return (r.ok && !d.error) ? "" : (d.error || window.t("app.err_net"));
+    } catch (e) { return window.t("app.err_net"); }
   }
-
-  function _pageScriptUrl(file) {
-    // Luôn /asset/{ver}/… — CDN/nginx hay nuốt ?v= trên /static/ (cùng cơ chế HTML stamp).
-    return "/asset/" + encodeURIComponent(_dashAssetVer()) + "/" + file;
-  }
-
-  function ensurePageScript(pageId) {
-    const spec = PAGE_LAZY[pageId];
-    if (!spec) return Promise.resolve();
-    if (spec.ready()) return Promise.resolve();
-    if (_pageLazyProm[pageId]) return _pageLazyProm[pageId];
-    _pageLazyProm[pageId] = new Promise((ok, loi) => {
-      const s = document.createElement("script");
-      s.src = _pageScriptUrl(spec.file);
-      s.async = true;
-      s.onload = () => {
-        if (!spec.ready()) {
-          delete _pageLazyProm[pageId];
-          loi(new Error(spec.file + " đã tải nhưng chưa đăng ký renderer"));
-          return;
-        }
-        ok();
-      };
-      s.onerror = () => {
-        delete _pageLazyProm[pageId];
-        loi(new Error("Không tải được " + spec.file));
-      };
-      document.head.appendChild(s);
-    });
-    return _pageLazyProm[pageId];
-  }
-
-  async function withLazyPage(pageId, el, renderFn) {
-    const gen = _renderGen;
-    const spec = PAGE_LAZY[pageId];
-    if (spec && !spec.ready()) {
-      el.innerHTML = placeholder(pageId, "Đang tải…");
+  // One box for the name (text-edit-dialog.js). `send(name)` resolves to "" or to the error; resolves true once done.
+  // Without that box (it failed to load) the browser prompt stands in, and an error is still said out loud.
+  async function _askFileName(o, send) {
+    const TE = window.JavisTextEdit;
+    if (TE && TE.open) {
+      return TE.open({ title: o.title, value: o.value || "", placeholder: o.placeholder || "", saveLabel: o.saveLabel,
+                       singleLine: true, max: 200, save: (name) => send(name) });
     }
-    try {
-      await ensurePageScript(pageId);
-    } catch (e) {
-      if (gen !== _renderGen) return;
-      el.innerHTML = placeholder(pageId, String((e && e.message) || e));
-      return;
-    }
-    if (gen !== _renderGen) return;
-    return renderFn(el);
+    const typed = (prompt(o.title, o.value || "") || "").trim();
+    if (!typed || typed === (o.value || "")) return false;
+    const error = await send(typed);
+    if (error) { alert(error); return false; }
+    return true;
+  }
+  function _newFileForm(path) {
+    const fd = new FormData();
+    fd.append("brain", fbrain()); fd.append("path", path); fd.append("content", ""); fd.append("create", "1");
+    return fd;
   }
 
   async function renderPage(id) {
     let el = body();
     if (!el) return;
+    // This visit's first read of each page key may come from the last visit's copy (fetch-gop.js, 2026-11-08).
+    try { if (window.JavisFetchGop && window.JavisFetchGop.pageStart) window.JavisFetchGop.pageStart(id); } catch (e) {}
+    _pageTouched = false;
+    // Cả đổi TAB trong Cài đặt cũng thay cviewBody. Trả node tĩnh về trước khi tháo nó.
+    parkQuickSet();
     // Thay #cviewBody bằng node MỚI mỗi lần đổi trang: renderer async của trang CŨ (đang await
     // fetch) nếu ghi trễ (el.innerHTML=...) sẽ ghi vào node cũ ĐÃ THÁO RỜI → vô hại, không phá
     // nội dung/nút của trang mới. Đặc biệt bảo vệ các node chat mà tab Trò chuyện mượn vào
     // cviewBody (trước đây bị 1 render async trễ xoá mất → chat vỡ). Cũng hết nháy nội dung cũ.
     const fresh = el.cloneNode(false); el.parentNode.replaceChild(fresh, el); el = fresh;
+    // #936: the clone keeps every attribute. The Teams page marks this node data-localdrop (its own drop zone), so after a
+    // visit there the Chat page, which borrows the chat into this same node, ignored every dropped file. A new page starts
+    // without the mark; a page with its own drop zone sets it again while it renders.
+    el.removeAttribute("data-localdrop");
+    // Trang Chatbot (0.65.10) tự vẽ tiêu đề cùng hàng với tab và chiếm trọn khung, nên đầu trang chung phải ẩn. Lớp nằm trên
+    // #cview (KHÔNG bị clone như cviewBody) nên phải bật/tắt ở MỌI lần đổi trang, không thì trang sau mất đầu trang.
+    const cv = document.getElementById("cview");
+    if (cv) cv.classList.toggle("cview-hoi-thoai", id === "conversations" || id === "chatbots");
+    // 0.422.0: the Tasks page carries its own title at the top of its left column (owner's design), no page header.
+    if (cv) cv.classList.toggle("cview-nv", id === "tasks");
+    // 2026-11-20: the Plugins page took the Tasks page's shape, its own title at the top of its left column.
+    if (cv) cv.classList.toggle("cview-pl", id === "plugins");
+    // 2026-11-09 (owner): the Account page's own Account | Security tabs sit at the very top, no page header above them.
+    // The Webhook page does the same with its Webhook | Token API tabs.
+    if (cv) cv.classList.toggle("cview-tk", id === "account" || id === "webhooks");
+    // 2026-12-05 (owner): the Browser page gives the page header's height to the web page; the rail already says
+    // Trình duyệt, and a blank tab shows its own address box in the middle.
+    if (cv) cv.classList.toggle("cview-brw", id === "browser");
     _renderGen++;   // đổi trang → vô hiệu mọi render async đang dở (guard bổ sung cho renderer đã có)
-    if (id === "chat")     return renderChat(el);
-    if (id === "workspace") return withLazyPage("workspace", el, (node) => renderWorkspace(node));
-    if (id === "conversations") {
-      return withLazyPage("chatbots", el, (node) => renderConversations(node));
+    // 0.417.0: code của trang này có thể chưa nạp (nap-cham.js). Chờ ĐỦ nhóm rồi mới vẽ; trong lúc chờ mà người dùng đã
+    // sang trang khác thì dừng hẳn, đừng vẽ (renderWorkspace mượn khung chat: vẽ vào trang đã tháo là mất khung chat).
+    const nhomCan = NHOM_TRANG[id];
+    if (nhomCan && window.JavisNapCham) {
+      const gen = _renderGen;
+      // 2026-11-09: the page's code is still on its way: the shared "Loading..." look, not the placeholder that read
+      // "<page> - in development".
+      el.innerHTML = `<div class="pg-loading pg-page">${esc(window.t("common.loading"))}</div>`;
+      await window.JavisNapCham.cho(nhomCan);
+      if (gen !== _renderGen) return;
+      el.innerHTML = "";
+      if (id === "conversations" && _tabHoiThoaiCho) {
+        try { if (window.JavisConversations && window.JavisConversations.chonTab) window.JavisConversations.chonTab(_tabHoiThoaiCho, true); } catch (e) {}
+      }
+      _tabHoiThoaiCho = "";
     }
-    if (id === "share") return renderSharePage(el);
-    if (STUDIO_PAGES.includes(id)) return renderStudioPage(el, id);
-    if (id === "settings") return renderSettings(el);
-    if (id === "models")   return renderModels(el);
-    if (id === "tool_apis") {
-      return withLazyPage("tool_apis", el, (node) => {
-        if (window.JavisToolApis) return window.JavisToolApis.render(node);
-        node.innerHTML = placeholder("tool_apis", "tool-apis.js chưa sẵn sàng.");
-      });
-    }
-    if (id === "mcp")      return renderConnect(el);
-    if (id === "plugins")  return renderPlugins(el);
-    if (id === "nhac_truong") {
-      return withLazyPage("nhac_truong", el, (node) => {
-        const prev = _pageLeave;
-        _pageLeave = () => {
-          try { if (window.JavisNhacTruong && window.JavisNhacTruong.stop) window.JavisNhacTruong.stop(); } catch (e) {}
-          if (prev) try { prev(); } catch (e) {}
-        };
-        if (window.JavisNhacTruong) return window.JavisNhacTruong.render(node);
-        node.innerHTML = placeholder("nhac_truong", "nhac-truong.js chưa sẵn sàng.");
-      });
-    }
-    // Trang Gói do packs.js dựng, uỷ quyền y như renderStudioPage uỷ cho studio.js. Để riêng
-    // file vì console.js đã ~7k dòng. packs.js vẫn eager: trang Kết nối gọi moKho/goApp.
-    if (id === "packs") {
-      if (window.JavisPacks) return window.JavisPacks.render(el);
-      el.innerHTML = placeholder("packs", "packs.js chưa sẵn sàng.");
+    if (id === "org") {
+      if (window.JAVIS_ORG_MANAGER !== true) {
+        el.innerHTML = placeholder("org", "Chỉ Javis gốc (manager) mới mở Tổ chức.");
+        return;
+      }
+      if (window.JavisOrg) {
+        _pageLeave = () => { try { if (window.JavisOrg.stopRamPoll) window.JavisOrg.stopRamPoll(); } catch (e) {} };
+        return window.JavisOrg.render(el);
+      }
+      el.innerHTML = placeholder("org", "org.js chưa sẵn sàng.");
       return;
     }
-    if (id === "guide_what" || id === "guide_connect" || id === "guide_studio" || id === "guide_work") {
-      return withLazyPage("guides", el, (node) => {
-        if (window.JavisGuides) return window.JavisGuides.render(node, id);
-        node.innerHTML = placeholder(id, "guides.js chưa sẵn sàng.");
-      });
+    if (id === "nhac_truong") {
+      if (window.JavisNhacTruong && window.JavisNhacTruong.render) return window.JavisNhacTruong.render(el);
+      el.innerHTML = placeholder("nhac_truong", "nhac-truong.js chưa sẵn sàng.");
+      return;
+    }
+    if (id === "chat")     return renderChat(el);
+    if (String(id).indexOf("ext:") === 0) return renderPluginPage(el, id);
+    if (id === "resources") {
+      if (!window.JavisResources) {
+        el.innerHTML = placeholder(id, window.t("res.error"));
+        return;
+      }
+      _pageLeave = window.JavisResources.mount(el);
+      return;
+    }
+    if (id === "workspace") return renderWorkspace(el);
+    if (STUDIO_PAGES.includes(id)) return renderStudioPage(el, id);
+    // 2026-12-13: these four pages are drawn by console-settings.js (lazy group "settings", awaited above).
+    const CS = window.JavisConsoleSettings;
+    if (id === "settings" || id === "pet" || id === "logs" || id === "usage") {
+      if (!CS) { el.innerHTML = placeholder(id, window.t("cs.mod_not_ready", { ten: "console-settings.js" })); return; }
+      if (id === "settings") return CS.renderSettingsPage(el);
+      if (id === "pet") return CS.renderPetPage(el);
+      if (id === "logs") return CS.renderLogs(el);
+      return CS.renderUsage(el);
+    }
+    if (id === "share") return renderSharePage(el);
+    // 2026-12-14: the Models page is drawn by console-models.js and the Apps page by console-apps.js (lazy groups
+    // "models" and "apps", awaited above).
+    if (id === "models" || id === "mcp") {
+      const P = id === "models" ? window.JavisConsoleModels : window.JavisConsoleApps;
+      if (!P) { el.innerHTML = placeholder(id, window.t("cs.mod_not_ready", { ten: id === "models" ? "console-models.js" : "console-apps.js" })); return; }
+      return id === "models" ? P.renderModels(el) : P.renderConnect(el);
+    }
+    if (id === "plugins")  return renderPlugins(el);
+    // Trang Gói do packs.js dựng, uỷ quyền y như renderStudioPage uỷ cho studio.js. Để riêng
+    // file vì console.js đã ~7k dòng.
+    if (id === "packs") {
+      if (window.JavisPacks) return window.JavisPacks.render(el);
+      el.innerHTML = placeholder("packs", window.t("cs.mod_not_ready", { ten: "packs.js" }));
+      return;
     }
     if (id === "channels") return renderChannels(el);
     if (id === "account")  return renderAccount(el);
     if (id === "files")    return renderFiles(el);
-    if (id === "drive") {
-      return withLazyPage("drive", el, (node) => {
-        if (window.JavisDriveProjects) return window.JavisDriveProjects.render(node);
-        node.innerHTML = placeholder("drive", "drive-projects.js chưa sẵn sàng.");
-      });
-    }
+    if (id === "coding")   return renderCoding(el);
     if (CODE_PAGES.includes(id)) return renderCode(el, id);
-    if (id === "selfimprove") return renderSelfImprove(el);
+    if (id === "tasks") {
+      // 0.422.0: the Tasks page lives in tasks.js (lazy group "nhiemvu").
+      if (!window.JavisTasks) {
+        el.innerHTML = placeholder("tasks", window.t("cs.mod_not_ready", { ten: "tasks.js" }));
+        return;
+      }
+      _pageLeave = () => { try { window.JavisTasks.unmount(); } catch (e) {} };
+      return window.JavisTasks.mount(el);
+    }
+    if (id === "webhooks") return renderWebhooks(el);
+    if (id === "logins") {
+      // 0.251.0: the Login vault page lives in login-vault.js, delegated like the Packs page.
+      if (window.JavisLoginVault) return window.JavisLoginVault.mount(el);
+      el.innerHTML = placeholder("logins", window.t("cs.mod_not_ready", { ten: "login-vault.js" }));
+      return;
+    }
     if (id === "chatbots") return renderChatbots(el);
+    if (id === "teams") {
+      // Trang Nhóm do teams.js dựng, uỷ quyền như trang Gói. Trang chat chiếm trọn khung và tự cuộn bên trong (khung soạn
+      // luôn ở đáy) nên dùng .cview-flush như trang Code; body.on-teams để CSS bỏ đầu trang và linh vật trên điện thoại.
+      // _pageLeave gỡ cả hai (renderPage clone cviewBody GIỮ class) và báo teams.js dọn.
+      if (!window.JavisTeams) {
+        el.innerHTML = placeholder("teams", window.t("cs.mod_not_ready", { ten: "teams.js" }));
+        return;
+      }
+      el.classList.add("cview-flush");
+      document.body.classList.add("on-teams");
+      // A file opened from the team chat sits in that chat's frame (.tm-edit, see openNote). Leaving the page, or drawing
+      // it again (a brain switch calls renderPage straight), gives the editor back to the main screen first: the frame is
+      // about to be thrown away, and the editor inside it would go with it.
+      _returnNoteEditor();
+      _pageLeave = () => {
+        el.classList.remove("cview-flush");
+        document.body.classList.remove("on-teams");
+        _returnNoteEditor();
+        try { if (window.JavisTeams.leave) window.JavisTeams.leave(); } catch (e) {}
+      };
+      return window.JavisTeams.render(el);
+    }
+    if (id === "conversations") return renderConversations(el);
+    if (id === "browser") {
+      // The Browser page (browser-panel.js, lazy group "browser") fills the frame like the Code page: the page picture
+      // needs the real height, so .cview-flush; leaving closes its WebSocket and observers.
+      if (!window.JavisBrowser) {
+        el.innerHTML = placeholder("browser", window.t("cs.mod_not_ready", { ten: "browser-panel.js" }));
+        return;
+      }
+      el.classList.add("cview-flush");
+      _pageLeave = () => {
+        el.classList.remove("cview-flush");
+        try { window.JavisBrowser.leave(); } catch (e) {}
+      };
+      return window.JavisBrowser.render(el);
+    }
     if (id === "learn")    return renderLearn(el);
-    if (id === "meetings") return withLazyPage("meetings", el, (node) => renderMeetings(node));
-    if (id === "baigiang") {
-      return withLazyPage("baigiang", el, (node) => {
-        node.classList.add("cview-flush");
-        if (typeof window.renderBaiGiang === "function") window.renderBaiGiang(node);
-        else node.innerHTML = '<div class="dim">Thiếu baigiang.js</div>';
-        const prevBg = _pageLeave;
-        _pageLeave = () => {
-          node.classList.remove("cview-flush");
-          try { if (typeof window._bgLeave === "function") window._bgLeave(); } catch (e) {}
-          if (typeof prevBg === "function") try { prevBg(); } catch (e) {}
-        };
-      });
-    }
-    if (id === "video") {
-      return withLazyPage("video", el, (node) => {
-        node.classList.add("cview-flush");
-        if (typeof window.renderTaoVideo === "function") window.renderTaoVideo(node);
-        else node.innerHTML = '<div class="dim">Thiếu video.js</div>';
-        const prevVid = _pageLeave;
-        _pageLeave = () => {
-          node.classList.remove("cview-flush");
-          try { if (typeof window._vidLeave === "function") window._vidLeave(); } catch (e) {}
-          if (typeof prevVid === "function") try { prevVid(); } catch (e) {}
-        };
-      });
-    }
-    if (id === "marketing") {
-      return withLazyPage("marketing", el, (node) => {
-        node.classList.add("cview-flush");
-        if (typeof window.renderMarketing === "function") window.renderMarketing(node);
-        else node.innerHTML = '<div class="dim">Thiếu marketing.js</div>';
-        const prevMk = _pageLeave;
-        _pageLeave = () => {
-          node.classList.remove("cview-flush");
-          try { if (typeof window._mktLeave === "function") window._mktLeave(); } catch (e) {}
-          if (typeof prevMk === "function") try { prevMk(); } catch (e) {}
-        };
-      });
-    }
-    if (id === "kanban")   return renderKanban(el);
-    if (id === "logs")     return renderLogs(el);
-    if (id === "usage") {
-      return withLazyPage("usage", el, (node) => renderUsage(node));
-    }
-    if (id === "org") {
-      return withLazyPage("org", el, (node) => {
-        const prev = _pageLeave;
-        _pageLeave = () => {
-          try { if (window.JavisOrg && window.JavisOrg.stopRamPoll) window.JavisOrg.stopRamPoll(); } catch (e) {}
-          if (prev) try { prev(); } catch (e) {}
-        };
-        if (window.JavisOrg) return window.JavisOrg.render(node);
-        node.innerHTML = placeholder("org", "org.js chưa sẵn sàng.");
-      });
-    }
     el.innerHTML = placeholder(id);
   }
 
   // Loại trong kho tương ứng với từng trang năng lực. Trang nào có mặt ở đây thì được một
   // hàng tab dẫn sang kho, đã lọc sẵn đúng loại của nó.
-  const LOAI_KHO = { agents: "agent", skills: "skill", workflows: "workflow",
-                     plugins: "tool", mcp: "connector" };
-  const TEN_CUA_BAN = { agents: "Trợ lý của bạn", skills: "Kỹ năng của bạn",
-                        workflows: "Quy trình của bạn", plugins: "Công cụ của bạn",
-                        mcp: "Kết nối của bạn" };
+  const LOAI_KHO = { skills: "skill", plugins: "tool", mcp: "connector" };
+  const TEN_CUA_BAN = { get skills() { return window.t("store.tab_skills"); },
+                        get plugins() { return window.t("store.tab_plugins"); },
+                        get mcp() { return window.t("store.tab_mcp"); } };
 
   // Hàng tab "của bạn | Kho cài đặt" đặt trên đầu bốn trang năng lực.
   //
@@ -701,17 +1055,17 @@
     row.className = "cat-filter";
     row.style.margin = "0 0 14px";
     const ds = (cucBo && cucBo.length) ? cucBo
-      : [{ nhan: TEN_CUA_BAN[id] || "Của bạn", chon: true }];
+      : [{ nhan: TEN_CUA_BAN[id] || window.t("store.tab_mine"), chon: true }];
     // Lớp RIÊNG `tab-kho`, KHÔNG dùng lại `.cat-chip`.
     //
-    // Trang Kết nối gán lại `onclick` cho MỌI `.cat-chip` trong trang để lọc danh mục dịch vụ
+    // Trang Ứng dụng gán lại `onclick` cho MỌI `.cat-chip` trong trang để lọc danh mục dịch vụ
     // (`el.querySelectorAll(".cat-chip")`). Hàng tab này nằm cùng trong `el`, nên dùng chung
     // lớp là handler của tab bị đè mất sạch: bấm tab chỉ thấy viên thuốc sáng lên rồi lưới
     // danh mục lọc lại, còn khối hiển thị thì không đổi. Mất nửa tiếng mới lần ra, vì trông
     // hệt như "tab hỏng" chứ không giống "ai đó cướp handler".
     row.innerHTML = ds.map((x, i) =>
         `<button class="tab-kho${x.chon ? " on" : ""}" data-tab-cb="${i}">${esc(x.nhan)}</button>`).join("")
-      + `<button class="tab-kho" data-mo-kho="${kind}">${ic("package")} VMOS Store</button>`;
+      + `<button class="tab-kho" data-mo-kho="${kind}">${ic("package")} Javis Store</button>`;
     row.querySelectorAll("[data-tab-cb]").forEach(b => b.onclick = () => {
       const f = ds[Number(b.dataset.tabCb)];
       if (f && f.bam) f.bam();
@@ -720,11 +1074,11 @@
     // Truyền cả TRANG GỐC để kho vẽ được nút quay lại. Không truyền thì người dùng sang kho
     // rồi phải tự tìm đường về bằng thanh bên - mà kho không nằm trên thanh bên nữa, nên họ
     // dễ thấy mình bị lạc.
-    nut.onclick = () => {
+    nut.onclick = () => _goiNhom("packs", () => {
       if (window.JavisPacks && window.JavisPacks.moKho) {
         window.JavisPacks.moKho(kind, id, VIEW_META[id] ? VIEW_META[id].label : id);
       } else { const s = window.Alpine && Alpine.store("nav"); if (s && s.go) s.go("packs"); }
-    };
+    });
     return row;
   }
 
@@ -734,8 +1088,8 @@
     const tab = hangTabKho(id);
     if (tab) el.insertBefore(tab, el.firstChild);
     const fn = window.JavisStudio && window.JavisStudio[id];
-    if (fn) { try { fn(); } catch (e) { el.innerHTML = placeholder(id, "Lỗi nạp: " + e.message); } }
-    else el.innerHTML = placeholder(id, "studio.js chưa sẵn sàng.");
+    if (fn) { try { fn(); } catch (e) { el.innerHTML = placeholder(id, window.t("cs.err_load") + e.message); } }
+    else el.innerHTML = placeholder(id, window.t("cs.mod_not_ready", { ten: "studio.js" }));
   }
 
   // Các trang thuộc nhóm Code, đều do code-term.js dựng. Thêm chức năng Code mới thì thêm id
@@ -752,665 +1106,75 @@
   // bằng cloneNode(false), mà clone đó GIỮ NGUYÊN class - để lại thì trang sau mất padding.)
   function renderCode(el, id) {
     const fn = window.JavisCode && window.JavisCode.render;
-    if (!fn) { el.innerHTML = placeholder(id, "code-term.js chưa sẵn sàng."); return; }
-    el.classList.add("cview-flush");
-    try { fn(el, id); } catch (e) { el.innerHTML = placeholder(id, "Lỗi nạp: " + e.message); }
-    const prev = _pageLeave;
+    if (!fn) { el.innerHTML = placeholder(id, window.t("cs.mod_not_ready", { ten: "code-term.js" })); return; }
     _pageLeave = () => {
       el.classList.remove("cview-flush");
-      try { window.JavisCode && window.JavisCode.roi && window.JavisCode.roi(); } catch (e) {}
-      if (typeof prev === "function") try { prev(); } catch (e) {}
+      try { window.JavisCode.roi(); } catch (e) {}
     };
-  }
-
-  function renderMeetings(el) {
-    const fn = window.JavisMeetings && window.JavisMeetings.render;
-    if (!fn) { el.innerHTML = placeholder("meetings", "meetings.js chưa sẵn sàng."); return; }
-    try { fn(el); } catch (e) { el.innerHTML = placeholder("meetings", "Lỗi nạp: " + e.message); }
-    const prev = _pageLeave;
-    _pageLeave = () => {
-      try { window.JavisMeetings && window.JavisMeetings.roi && window.JavisMeetings.roi(); } catch (e) {}
-      if (typeof prev === "function") try { prev(); } catch (e) {}
-    };
+    try { fn(el, id); } catch (e) { el.innerHTML = placeholder(id, window.t("cs.err_load") + e.message); }
   }
 
   // Trang Chatbot do chatbots.js dựng - uỷ quyền y như renderStudioPage uỷ cho studio.js,
   // để console.js không phình thêm một màn hình nữa.
   function renderChatbots(el) {
-    // Chatbot đã gộp vào tab Hội thoại; giữ hàm này phòng deep-link cũ.
-    return renderConversations(el);
+    const fn = window.JavisChatbots && window.JavisChatbots.render;
+    if (fn) { try { fn(el); } catch (e) { el.innerHTML = placeholder("chatbots", window.t("cs.err_load") + e.message); } }
+    else el.innerHTML = placeholder("chatbots", window.t("cs.mod_not_ready", { ten: "chatbots.js" }));
   }
 
+  // Trang Hội thoại (hộp thư khách của Chatbot V2) do conversations.js dựng - cùng kiểu uỷ quyền.
   function renderConversations(el) {
     const fn = window.JavisConversations && window.JavisConversations.render;
-    if (fn) {
-      try { fn(el); } catch (e) {
-        el.innerHTML = placeholder("conversations", (window.t && t("cs.err_load")) || ("Lỗi: " + e.message));
-      }
-      return;
-    }
-    el.innerHTML = placeholder("conversations", "conversations.js chưa sẵn sàng.");
+    if (fn) { try { fn(el); } catch (e) { el.innerHTML = placeholder("conversations", window.t("cs.err_load") + e.message); } }
+    else el.innerHTML = placeholder("conversations", window.t("cs.mod_not_ready", { ten: "conversations.js" }));
   }
 
-  function renderWorkspace(el) {
-    if (!window.JavisWorkspace) {
-      el.innerHTML = placeholder("workspace", "workspace.js chưa sẵn sàng.");
-      return;
-    }
-    window.JavisWorkspace.render(el, { borrow: (typeof _borrowChatNodes === "function") ? _borrowChatNodes : undefined });
+  // Trang Coding: nằm trong NHÓM Code trên rail, nhưng KHÔNG do code-term.js dựng.
+  //
+  // Nhóm trên rail là chuyện xếp chỗ; CODE_PAGES là "trang nào do code-term.js vẽ". Coding
+  // cần MƯỢN khung chat (nguyên #chatArea/#modelBar/#hudVoice kèm WebSocket và streaming),
+  // mà renderCode không truyền hàm mượn xuống - nên nó đi đúng lối của trang Cộng sự. Nhét nó
+  // vào code-term.js chỉ để "cùng nhóm" là phải chép cơ chế mượn sang file thứ hai.
+  function renderCoding(el) {
+    if (!window.JavisCoding) { el.innerHTML = placeholder("coding", window.t("cs.mod_not_ready", { ten: "coding.js" })); return; }
+    _injectChatCss();
+    if (_chatSlots.length) _returnChatNodes();
+    document.body.classList.add("on-chat");
+    window.JavisCoding.render(el, { borrow: _borrowChatNodes });
+    // Dải chip mà trang này nhét vào #modelBar phải được gỡ TRƯỚC khi node được trả về HUD,
+    // không thì trang Trò chuyện mọc thêm một hàng nói về một repo không còn liên quan.
     _pageLeave = () => {
-      try { if (window.JavisWorkspace && window.JavisWorkspace.roi) window.JavisWorkspace.roi(); } catch (e) {}
+      try { if (window.JavisCoding.roi) window.JavisCoding.roi(); } catch (e) {}
+      _returnChatNodes();
     };
   }
 
-  const SHARE_MOI_TRANG = 20;
-  const SHARE_NGUONG_TIM = 1;
-
-  async function renderSharePage(el) {
-    function shareKhongDau(s) {
-      return String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d").replace(/Đ/g, "D").toLowerCase();
-    }
-    var allItems = [];
-    var shellHtml = function (total, extra) {
-      var tim = total > SHARE_NGUONG_TIM
-        ? '<input type="search" id="shareSearch" placeholder="' + esc(t("share.search_ph")) + '">'
-        : "";
-      var dem = total > SHARE_NGUONG_TIM ? '<div id="shareCount" class="dim"></div>' : "";
-      return '<div class="share-page">' +
-        '<h3>' + esc(t("share.heading")) + '</h3>' +
-        '<p class="dim">' + esc(t("share.warn")) + '</p>' +
-        (total ? '<p class="share-total">' + total + '</p>' : "") +
-        tim + dem + (extra || "") +
-        '<div class="share-list" id="shareList"></div></div>';
+  // Trang Cộng sự: dựng bởi workspace.js, mượn khung chat như trang Trò chuyện.
+  function renderWorkspace(el) {
+    if (!window.JavisWorkspace) { el.innerHTML = placeholder("workspace", window.t("cs.mod_not_ready", { ten: "workspace.js" })); return; }
+    _injectChatCss();
+    if (_chatSlots.length) _returnChatNodes();
+    document.body.classList.add("on-chat");
+    window.JavisWorkspace.render(el, { borrow: _borrowChatNodes });
+    // Trang này đổi placeholder của ô nhập (node MƯỢN của app) thành "Nhắn cho <trợ lý>", nên
+    // rời trang phải cho nó dọn trước khi node được trả về HUD - không thì trang Trò chuyện
+    // vẫn mời người dùng nhắn cho một cộng sự không còn hiện ở đâu cả.
+    _pageLeave = () => {
+      try { if (window.JavisWorkspace.roi) window.JavisWorkspace.roi(); } catch (e) {}
+      _returnChatNodes();
     };
-    el.innerHTML = shellHtml(0, '<p class="dim">' + ic("loader", { cls: "ic-spin" }) + '</p>');
-    try {
-      var d = await (await fetch("/share/list", { cache: "no-store" })).json();
-      allItems = d.items || d.shares || d.links || [];
-    } catch (e) {
-      el.innerHTML = shellHtml(0, '<p class="dim">' + esc(t("app.err_net")) + '</p>');
-      return;
-    }
-    if (!allItems.length) {
-      el.innerHTML = shellHtml(0, '<p class="dim">' + esc(t("share.empty")) + '</p>');
-      return;
-    }
-    el.innerHTML = shellHtml(allItems.length, "");
-    var list = el.querySelector("#shareList");
-    var oTim = el.querySelector("#shareSearch");
-    var oDem = el.querySelector("#shareCount");
-
-    function veHang(r) {
-      var tok = r.token || r.id || "";
-      var path = r.path || r.file || r.name || "";
-      var url = r.url || (tok ? "/s/" + tok : "");
-      var full = (location.origin || "") + url;
-      return '<div class="share-row" data-token="' + esc(tok) + '">' +
-        '<div class="share-name"><strong>' + esc(path.split("/").pop() || path) + '</strong>' +
-        '<small>' + esc(path) + '</small></div>' +
-        '<div class="share-url">' + esc(full) + '</div>' +
-        '<button type="button" data-share-copy="' + esc(tok) + '">' + esc(t("common.copy")) + '</button>' +
-        '<button type="button" data-share-revoke="' + esc(tok) + '">' + esc(t("share.revoke")) + '</button></div>';
-    }
-
-    function locItems() {
-      var q = oTim ? String(oTim.value || "") : "";
-      if (!q.trim()) return allItems.slice();
-      var parts = shareKhongDau(q).split(/\s+/).filter(Boolean);
-      return allItems.filter(function (r) {
-        var hay = shareKhongDau((r.path || r.file || r.name || "") + " " + (r.url || ""));
-        return parts.every(function (p) { return hay.indexOf(p) >= 0; });
-      });
-    }
-
-    function ganNut(box) {
-      box.querySelectorAll("[data-share-revoke]").forEach(function (b) {
-        b.onclick = async function () {
-          var tok = b.dataset.shareRevoke || b.getAttribute("data-share-revoke");
-          if (!tok) return;
-          if (typeof confirm === "function" && !confirm(t("share.revoke") + "?")) return;
-          await fetch("/share/revoke", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ token: tok }),
-          });
-          allItems = allItems.filter(function (x) { return (x.token || x.id) !== tok; });
-          veDanhSach();
-        };
-      });
-      box.querySelectorAll("[data-share-copy]").forEach(function (b) {
-        b.onclick = function () {
-          var tok = b.dataset.shareCopy || b.getAttribute("data-share-copy");
-          var row = allItems.find(function (x) { return (x.token || x.id) === tok; });
-          var url = row && (row.url || (tok ? "/s/" + tok : ""));
-          if (url && navigator.clipboard) navigator.clipboard.writeText((location.origin || "") + url);
-        };
-      });
-    }
-
-    function veDanhSach() {
-      var filtered = locItems();
-      if (oDem) {
-        oDem.textContent = (oTim && oTim.value.trim())
-          ? t("share.count", { so: filtered.length, tong: allItems.length }) : "";
-      }
-      if (!filtered.length && oTim && oTim.value.trim()) {
-        list.innerHTML = '<p class="dim">' + esc(t("share.no_match")) + '</p>';
-        return;
-      }
-      var drawPage = function (page) {
-        var html = page.map(veHang).join("");
-        ganNut(list);
-        return html;
-      };
-      var pagerFn = window.JavisPager || pager;
-      pagerFn(list, filtered, SHARE_MOI_TRANG, function (page) {
-        var html = page.map(veHang).join("");
-        setTimeout(function () { ganNut(list); }, 0);
-        return html;
-      }, '<p class="dim">' + esc(t("share.no_match")) + '</p>');
-      ganNut(list);
-    }
-
-    if (oTim) oTim.oninput = veDanhSach;
-    veDanhSach();
   }
 
   function placeholder(id, note) {
     const m = VIEW_META[id] || {};
     return `<div class="cview-placeholder">
       <div class="ph-ico">${ic(m.icon || "sparkles", { cls: "ic-xl" })}</div>
-      <div><b>${esc(m.label || id)}</b> - đang phát triển</div>
-      <div style="max-width:380px;font-size:14px;opacity:.7">${esc(note || "Trang này là chỗ cắm chức năng mở rộng sau. Khung điều hướng đã sẵn sàng.")}</div>
+      <div><b>${esc(m.label || id)}</b> - ${window.t("cs.ph_dev")}</div>
+      <div style="max-width:380px;font-size:14px;opacity:.7">${esc(note || window.t("cs.ph_note"))}</div>
     </div>`;
   }
 
-  // ============================================
-  // Trang Mức dùng (token & chi phí VMOS tự đo, có đồ thị 14 ngày)
-  // ============================================
-  let _uzCss = false;
-  function _injectUsageCss() {
-    if (_uzCss) return; _uzCss = true;
-    const css = `
-    .uz-wrap{max-width:1180px;margin:0 auto;width:100%}
-    .uz-cards{display:flex;gap:14px;flex-wrap:wrap;margin-bottom:24px}
-    .uz-card{flex:1 1 150px;background:var(--glass);border:1px solid var(--glass-brd);border-radius:12px;padding:14px 16px}
-    .uz-card .uz-k{font-size:12px;color:var(--text3);letter-spacing:.3px}
-    .uz-card .uz-v{font-size:23px;font-weight:700;color:var(--text);margin-top:4px;font-variant-numeric:tabular-nums}
-    .uz-card .uz-sub{font-size:12px;color:var(--text2);margin-top:4px}
-    .uz-card.accent .uz-v{color:var(--accent)}
-    .uz-sec-h{font-size:12px;color:var(--text3);text-transform:uppercase;letter-spacing:1px;margin:0 0 12px;font-weight:600}
-    .uz-chart{display:flex;align-items:flex-end;gap:5px;height:150px;padding:6px 2px 0}
-    .uz-bar-col{flex:1 1 0;display:flex;align-items:flex-end;justify-content:center;height:100%;min-width:0;cursor:default}
-    .uz-bar{width:64%;max-width:24px;background:linear-gradient(180deg,var(--accent),var(--accent-ink));border-radius:4px 4px 0 0;transition:opacity .15s;min-height:3px}
-    .uz-bar.empty{background:rgba(255,255,255,.07)}
-    .uz-bar-col:hover .uz-bar{opacity:.75}
-    .uz-xlabels{display:flex;gap:5px;border-top:1px solid var(--glass-brd);padding-top:5px;margin-bottom:26px}
-    .uz-xl{flex:1 1 0;text-align:center;font-size:9.5px;color:var(--text3);white-space:nowrap;overflow:hidden}
-    .uz-tbl{width:100%;border-collapse:collapse;font-size:13.5px}
-    .uz-tbl th{text-align:left;color:var(--text3);font-weight:600;font-size:12px;padding:6px 10px;border-bottom:1px solid var(--glass-brd)}
-    .uz-tbl td{padding:8px 10px;border-bottom:1px solid var(--surface-2);font-variant-numeric:tabular-nums}
-    .uz-tbl td.num{text-align:right;color:var(--link-ink)}
-    .uz-tbl .uz-prov{color:var(--text)}
-    .uz-tbl .uz-mdl{color:var(--text3);font-size:12px}
-    .uz-note{margin-top:20px;font-size:12px;color:var(--text3);line-height:1.55;max-width:640px}`;
-    const s = document.createElement("style"); s.textContent = css; document.head.appendChild(s);
-  }
-  const _uzTok = (n) => { n = +n || 0; if (n >= 1e6) return (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + "M"; if (n >= 1e3) return (n / 1e3).toFixed(n >= 1e4 ? 0 : 1) + "k"; return "" + n; };
-  const _uzCost = (c) => (+c > 0 ? "$" + (+c).toFixed(+c < 0.01 ? 4 : 2) : "-");
-  const _UZ_PROV = { cli: "Claude Code", codex: "ChatGPT", openrouter: "OpenRouter", openai: "OpenAI", "anthropic-api": "Anthropic" };
-  const _uzModel = (m) => (m || "").split("/").pop().replace(/^(claude-|gpt-)/, "").slice(0, 26);
-
-  async function renderUsage(el) {
-    // Trang Token nâng cấp (usage.js): index log thô Claude+Codex + lọc kỳ/provider + insight.
-    // Ủy quyền sang module mới nếu đã nạp; nếu chưa thì rơi về bảng cũ (usage_store 30 ngày).
-    if (window.JavisUsage && window.JavisUsage.render) { try { return window.JavisUsage.render(el); } catch (e) {} }
-    _injectUsageCss();
-    el.innerHTML = `<div class="uz-wrap"><div class="cview-placeholder" style="min-height:200px"><div class="ph-ico">${ic("loader", { cls: "ic-xl ic-spin" })}</div><div class="dim">Đang tải mức dùng...</div></div></div>`;
-    let d;
-    try { d = await (await fetch("/usage")).json(); }
-    catch (e) { el.innerHTML = `<div class="uz-wrap"><div class="cview-placeholder"><div class="ph-ico">${ic("chart-column", { cls: "ic-xl ic-dim" })}</div><div>Không tải được dữ liệu mức dùng.</div></div></div>`; return; }
-    const daily = d.daily || [];
-    const today = d.today || { items: [], total: { in: 0, out: 0, cost: 0, turns: 0 } };
-    const all = d.all_time || { items: [], total: { in: 0, out: 0, cost: 0, turns: 0 } };
-    const tt = today.total, at = all.total;
-
-    const orCard = (d.openrouter && d.openrouter.remaining != null)
-      ? `<div class="uz-card"><div class="uz-k">OpenRouter còn</div><div class="uz-v" style="color:var(--green)">$${(+d.openrouter.remaining).toFixed(2)}</div><div class="uz-sub">đã dùng $${(+(d.openrouter.used || 0)).toFixed(2)}</div></div>` : "";
-    const cards = `<div class="uz-cards">
-      <div class="uz-card accent"><div class="uz-k">Hôm nay</div><div class="uz-v">${_uzTok(tt.in + tt.out)}</div><div class="uz-sub">${_uzTok(tt.in)}↑ ${_uzTok(tt.out)}↓ · ${tt.turns || 0} lượt${tt.cost > 0 ? " · $" + tt.cost.toFixed(2) : ""}</div></div>
-      <div class="uz-card"><div class="uz-k">Tổng tích luỹ</div><div class="uz-v">${_uzTok(at.in + at.out)}</div><div class="uz-sub">${_uzTok(at.in)}↑ ${_uzTok(at.out)}↓${at.cost > 0 ? " · $" + at.cost.toFixed(2) : ""}</div></div>
-      ${orCard}
-    </div>`;
-
-    const maxv = Math.max(1, ...daily.map(x => x.in + x.out));
-    const bars = daily.map(x => {
-      const v = x.in + x.out, h = v > 0 ? Math.max(3, Math.round(v / maxv * 100)) : 0;
-      const tip = `${x.day}: ${_uzTok(v)} token${x.cost > 0 ? " · $" + x.cost.toFixed(2) : ""} · ${x.turns || 0} lượt`;
-      return `<div class="uz-bar-col" title="${esc(tip)}"><div class="uz-bar ${v > 0 ? "" : "empty"}" style="height:${h}%"></div></div>`;
-    }).join("");
-    const xlabels = daily.map(x => `<div class="uz-xl">${esc(x.day.slice(8))}</div>`).join("");
-    const chart = daily.length ? `<div class="uz-sec-h">${daily.length} ngày gần nhất · token/ngày</div>
-      <div class="uz-chart">${bars}</div><div class="uz-xlabels">${xlabels}</div>` : "";
-
-    const scope = today.items.length ? "hôm nay" : "tổng tích luỹ";
-    const items = today.items.length ? today.items : all.items;
-    const rows = items.length ? items.map(i => `<tr>
-        <td><span class="uz-prov">${esc(_UZ_PROV[i.provider] || i.provider)}</span> <span class="uz-mdl">${esc(_uzModel(i.model))}</span></td>
-        <td class="num">${_uzTok(i.in)}</td><td class="num">${_uzTok(i.out)}</td>
-        <td class="num">${i.turns || 0}</td><td class="num">${_uzCost(i.cost)}</td></tr>`).join("")
-      : `<tr><td colspan="5" style="padding:16px;color:var(--text3)">Chưa có lượt nào.</td></tr>`;
-    const table = `<div class="uz-sec-h">Theo nhà cung cấp · ${scope}</div>
-      <table class="uz-tbl"><thead><tr><th>Nhà cung cấp / model</th><th style="text-align:right">Token vào</th><th style="text-align:right">Token ra</th><th style="text-align:right">Lượt</th><th style="text-align:right">Chi phí</th></tr></thead><tbody>${rows}</tbody></table>`;
-
-    el.innerHTML = `<div class="uz-wrap">${cards}${chart}${table}
-      <div class="uz-note">Số liệu do VMOS tự đo từ token vào/ra của mọi engine (Claude Code, ChatGPT/Codex, OpenRouter...), không phụ thuộc nhà cung cấp có lộ hạn mức hay không. Chi phí chỉ hiện khi nhà cung cấp trả về giá thật (vd Claude Code CLI); còn lại chỉ đếm token. Lưu 30 ngày gần nhất.</div>
-    </div>`;
-  }
-
-  // ============================================
-  // Trang Cập nhật (Nhật ký phiên bản / changelog)
-  // ============================================
-  let _clCss = false;
-  function _injectChangelogCss() {
-    if (_clCss) return; _clCss = true;
-    const css = `
-    .cl-wrap{max-width:1180px;margin:0 auto;width:100%}
-    .upd-card{margin-bottom:24px;padding:18px;border:1px solid rgba(62,224,214,.28);border-radius:16px;background:linear-gradient(135deg,rgba(62,224,214,.08),rgba(107,140,255,.05))}
-    .upd-card .gcard-btn{width:auto}
-    .upd-title{display:flex;align-items:center;justify-content:space-between;gap:12px}
-    .upd-name{font-family:var(--font);font-size:17px;font-weight:700;color:var(--text)}
-    .upd-changes{display:none;margin:10px 0;padding:10px 12px;border-left:3px solid var(--accent);background:rgba(120,140,160,.08);border-radius:7px;font-size:13px;line-height:1.55}
-    /* Lý do máy này không có nút cập nhật. Có lệnh để copy nên phải cho ngắt dòng và cho bôi
-       đen cả cụm - dòng lệnh mà đứt mất một chữ là chạy ra lỗi khó hiểu hơn cả lúc chưa có. */
-    .upd-why{margin-top:8px;line-height:1.6;font-size:13.5px}
-    /* Cách gỡ khi lệnh trên báo lỗi: cần có mặt, nhưng phải nhạt hơn lệnh chính để mắt đi đúng
-       thứ tự - làm trước, chỉ đọc phần này khi vấp. */
-    .upd-why-sub{margin-top:8px;padding-top:8px;border-top:1px solid var(--surface-3);
-      font-size:12.5px;color:var(--text2)}
-    .upd-why code{display:inline-block;margin:3px 0;padding:2px 7px;border-radius:6px;
-      background:var(--surface-2);border:1px solid var(--glass-brd);user-select:all;
-      overflow-wrap:anywhere;word-break:break-word}
-    .upd-progress{display:none;margin-top:10px}
-    .upd-rollback{display:none;margin-top:10px;padding:10px;border:1px solid var(--red);border-radius:8px;background:rgba(200,80,80,.08);font-size:13px;line-height:1.6}
-    .cl-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:6px}
-    .cl-cur{font-size:15px;color:var(--text)}
-    .cl-badge{padding:3px 11px;border-radius:20px;font-size:13px;font-weight:600;border:1px solid rgba(255,255,255,.14)}
-    .cl-badge.up{background:rgba(120,180,255,.14);border-color:rgba(120,180,255,.5);color:var(--link-ink)}
-    .cl-badge.ok{background:rgba(44,122,75,.15);border-color:var(--green);color:var(--green)}
-    .cl-note{font-size:14px;color:var(--text3);margin:2px 0 18px}
-    .cl-note code{background:var(--surface-2);padding:1px 6px;border-radius:5px}
-    .cl-rel{position:relative;padding:0 0 6px 22px;border-left:2px solid rgba(120,180,255,.22);margin-left:6px}
-    .cl-rel:last-child{border-left-color:transparent}
-    .cl-rel:before{content:"";position:absolute;left:-8px;top:5px;width:12px;height:12px;border-radius:50%;background:var(--panel-solid);border:2px solid rgba(120,180,255,.5)}
-    .cl-rel.cur:before{background:var(--green);border-color:var(--green);box-shadow:0 0 0 4px rgba(63,220,134,.14)}
-    .cl-rel.new:before{background:var(--link-ink);border-color:var(--link-ink)}
-    .cl-rtop{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px}
-    .cl-ver{font-size:18px;font-weight:700;color:var(--text)}
-    .cl-date{font-size:13px;color:var(--text3)}
-    .cl-tag{font-size:12px;padding:2px 9px;border-radius:12px;font-weight:600}
-    .cl-tag.cur{background:rgba(63,220,134,.16);color:var(--green)}
-    .cl-tag.new{background:rgba(120,180,255,.16);color:var(--link-ink)}
-    .cl-sec{margin:0 0 12px}
-    .cl-sec h4{margin:8px 0 5px;font-size:14px;color:var(--text3);font-weight:600}
-    .cl-sec ul{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:5px}
-    .cl-sec li{font-size:14.5px;color:var(--text);line-height:1.5;padding-left:24px;position:relative}
-    /* Đoạn mã trong dòng nhật ký thường là đường dẫn dài (07%20-%20Wiki/...). Không cho ngắt
-       thì trên điện thoại nó đẩy ngang cả trang, mà trang đọc chữ thì tuyệt đối không được
-       cuộn ngang. */
-    .cl-sec li code,.upd-changes code{background:var(--surface-2);padding:1px 5px;border-radius:5px;
-      font-size:.9em;overflow-wrap:anywhere;word-break:break-word}
-    .cl-sec li strong{font-weight:650}
-    .cl-sec li:before{position:absolute;left:0;top:0}
-    .cl-sec li:before{content:"";display:inline-block;width:1em;height:1em;vertical-align:-.14em;background-color:currentColor;mask-position:center;mask-size:contain;mask-repeat:no-repeat;-webkit-mask-position:center;-webkit-mask-size:contain;-webkit-mask-repeat:no-repeat}
-    .cl-sec.feat li:before{mask-image:var(--ic-sparkles);-webkit-mask-image:var(--ic-sparkles)}
-    .cl-sec.fix li:before{mask-image:var(--ic-wrench);-webkit-mask-image:var(--ic-wrench)}
-    .cl-sec.imp li:before{mask-image:var(--ic-zap);-webkit-mask-image:var(--ic-zap)}
-    .cl-sec.sec li:before{mask-image:var(--ic-lock);-webkit-mask-image:var(--ic-lock)}
-    .cl-sec.doc li:before{mask-image:var(--ic-book-open);-webkit-mask-image:var(--ic-book-open)}
-    .cl-sec.other li:before{mask-image:none;content:"•";width:auto;height:auto;background:none}
-    .cl-empty{color:var(--text3);font-size:15px}
-    .cl-pager{display:flex;align-items:center;justify-content:center;gap:14px;margin:24px 0 6px;padding-top:16px;border-top:1px solid rgba(255,255,255,.07)}
-    .cl-pg{background:var(--surface-2);border:1px solid var(--hairline);color:var(--text);font-size:13.5px;font-weight:600;padding:7px 15px;border-radius:9px;cursor:pointer;transition:background .15s,border-color .15s,color .15s}
-    .cl-pg:hover:not(:disabled){background:rgba(120,180,255,.14);border-color:rgba(120,180,255,.45);color:var(--text)}
-    .cl-pg:disabled{opacity:.32;cursor:default}
-    .cl-pg-info{font-size:13px;color:var(--text3);min-width:130px;text-align:center}`;
-    const s = document.createElement("style"); s.textContent = css; document.head.appendChild(s);
-  }
-  function _clSecClass(title) {
-    const t = (title || "").toLowerCase();
-    if (t.includes("thêm") || t.includes("mới")) return "feat";
-    if (t.includes("sửa") || t.includes("lỗi") || t.includes("fix")) return "fix";
-    if (t.includes("cải thiện") || t.includes("improve")) return "imp";
-    if (t.includes("bảo mật") || t.includes("security")) return "sec";
-    if (t.includes("tài liệu") || t.includes("doc")) return "doc";
-    return "other";
-  }
-  // Phân trang nhật ký: server trả ĐÚNG một trang, trang đã xem thì giữ lại trong bộ nhớ.
-  //
-  // Vì sao không tải một lần cả danh sách như bản cũ (sửa 2026-09-21, chủ repo báo trang
-  // "load khá chậm và có vẻ bị lỗi"): CHANGELOG.md đã lên 680 phiên bản, tức 923 KB JSON cho
-  // một trang chỉ vẽ 20 dòng. Tệ hơn, trang gọi /changelog HAI lần nối đuôi - khung trên gọi
-  // một lần để khoe "có gì mới", danh sách gọi một lần nữa - nên phải đợi 1,8 MB về mới thấy
-  // gì, và trong lúc đó ô danh sách chỉ nằm im ở chữ "Đang tải nhật ký cập nhật...".
-  let _clData = null;              // {current, latest, update_available, total}
-  const _clPages = new Map();      // offset -> releases[] đã tải
-  const _clInflight = new Map();   // offset -> Promise đang bay (gộp hai người gọi cùng lúc)
-  const CL_PAGE_SIZE = 20;         // số phiên bản hiển thị mỗi trang
-
-  function _clReset() {
-    _clData = null; _clPages.clear(); _clInflight.clear();
-  }
-
-  // Một trang nhật ký. Hai chỗ cùng cần trang 0 (khung trên + danh sách) thì chia nhau ĐÚNG
-  // một lời gọi mạng, nhờ sổ _clInflight.
-  function _clFetchPage(offset, refresh) {
-    if (!refresh && _clPages.has(offset)) return Promise.resolve(_clPages.get(offset));
-    if (_clInflight.has(offset)) return _clInflight.get(offset);
-    const p = (async () => {
-      const q = `/changelog?offset=${offset}&limit=${CL_PAGE_SIZE}` + (refresh ? "&refresh=1" : "");
-      const r = await fetch(q, { cache: "no-store" });
-      const d = await r.json();
-      _clData = {
-        current: d.current, latest: d.latest, update_available: d.update_available,
-        // Server cũ chưa có `total` thì rơi về số bản nó trả (trang này vẫn vẽ được).
-        total: (d.total == null ? (d.releases || []).length : d.total),
-      };
-      const rels = d.releases || [];
-      _clPages.set(offset, rels);
-      return rels;
-    })();
-    _clInflight.set(offset, p);
-    p.catch(() => {}).then(() => _clInflight.delete(offset));
-    return p;
-  }
-
-  // CHANGELOG.md là markdown, nhưng trang này in bằng esc() nên người dùng đọc thấy nguyên
-  // `**Bấm vào link...**` kèm dấu sao và dấu huyền quanh mỗi tên file. Trên điện thoại thì
-  // nặng hẳn: dòng ngắn, dấu nhiều, mắt phải tự lọc (chủ repo báo 2026-08-12).
-  //
-  // KHÔNG dùng mdToHtml: hàm đó là bộ dựng khối, nó bọc <p>, và tệ hơn là biến mọi đường dẫn
-  // trông giống file trong vault thành link bấm mở - ở đây `dashboard/console.js` chỉ là tên
-  // file được nhắc tới, bấm vào chỉ tổ 404.
-  //
-  // esc() chạy TRƯỚC rồi mới dựng thẻ, nên dù CHANGELOG.md có chứa HTML cũng không có đường
-  // nào chèn vào trang. Một lượt quét với hai luật thay vì hai lượt: dấu sao nằm TRONG một
-  // đoạn mã bị nhánh code nuốt trước nên còn nguyên là dấu sao, khỏi cần chỗ giữ tạm.
-  function _clInline(s) {
-    return esc(String(s == null ? "" : s)).replace(
-      /`([^`]+)`|\*\*([^*]+)\*\*/g,
-      (_m, ma, dam) => ma != null ? "<code>" + ma + "</code>" : "<strong>" + dam + "</strong>");
-  }
-  function _clRelHtml(rel) {
-    const cls = rel.is_current ? "cur" : (rel.installed ? "" : "new");
-    const tag = rel.is_current ? `<span class="cl-tag cur">đang dùng</span>`
-      : (!rel.installed ? `<span class="cl-tag new">bản mới</span>` : "");
-    const secs = (rel.sections || []).map(s => {
-      const items = (s.items || []).map(it => `<li>${_clInline(it)}</li>`).join("");
-      return `<div class="cl-sec ${_clSecClass(s.title)}"><h4>${esc(s.title)}</h4><ul>${items}</ul></div>`;
-    }).join("");
-    return `<div class="cl-rel ${cls}">
-      <div class="cl-rtop"><span class="cl-ver">v${esc(rel.version)}</span>${rel.date ? `<span class="cl-date">${esc(rel.date)}</span>` : ""}${tag}</div>
-      ${secs || '<div class="cl-empty">(không có chi tiết)</div>'}
-    </div>`;
-  }
-
-  async function _clRenderPage(el, page) {
-    const total0 = _clData ? _clData.total : 0;
-    const pages0 = Math.max(1, Math.ceil((total0 || 1) / CL_PAGE_SIZE));
-    const want = Math.min(Math.max(0, page | 0), pages0 - 1);
-    const offset = want * CL_PAGE_SIZE;
-    if (!_clPages.has(offset)) {
-      // Trang chưa tải: hiện chữ chờ rồi mới đi lấy, đừng để ô trống không nói gì.
-      el.innerHTML = `<div class="cl-note">Đang tải nhật ký cập nhật...</div>`;
-      try { await _clFetchPage(offset); }
-      catch (e) { el.innerHTML = `<div class="cl-empty">Không tải được nhật ký cập nhật. Hãy tải lại trang.</div>`; return; }
-    }
-    _clDrawPage(el, want);
-  }
-
-  function _clDrawPage(el, page) {
-    const d = _clData; if (!d) return;
-    const cur = d.current || "?";
-    const upBadge = d.update_available
-      ? `<span class="cl-badge up">Có bản mới: v${esc(d.latest)}</span>`
-      : `<span class="cl-badge ok">Đang ở bản mới nhất</span>`;
-    const upNote = d.update_available
-      ? `<div class="cl-note">Có thể cập nhật ngay ở khung phía trên; nếu bản Docker không hỗ trợ tự cập nhật, hãy <b>Redeploy</b> trên Hostinger hoặc chạy <code>docker compose up -d --pull always</code>.</div>`
-      : "";
-    const total = d.total || 0;
-    const pages = Math.max(1, Math.ceil(total / CL_PAGE_SIZE));
-    page = Math.min(Math.max(0, page | 0), pages - 1);
-    const slice = _clPages.get(page * CL_PAGE_SIZE) || [];
-    const timeline = slice.length
-      ? slice.map(_clRelHtml).join("")
-      : `<div class="cl-empty">Chưa có nhật ký. Thêm file <code>CHANGELOG.md</code> ở gốc dự án.</div>`;
-    const pager = pages > 1 ? `<div class="cl-pager">
-      <button class="cl-pg" data-clpage="${page - 1}"${page === 0 ? " disabled" : ""}>‹ Mới hơn</button>
-      <span class="cl-pg-info">Trang ${page + 1}/${pages} · ${total} bản</span>
-      <button class="cl-pg" data-clpage="${page + 1}"${page >= pages - 1 ? " disabled" : ""}>Cũ hơn ›</button>
-    </div>` : "";
-    el.innerHTML = `<div class="cl-wrap">
-      <div class="cl-head"><span class="cl-cur">Đang cài: <b>v${esc(cur)}</b></span>${upBadge}</div>
-      ${upNote}
-      ${timeline}
-      ${pager}
-    </div>`;
-    el.querySelectorAll(".cl-pg[data-clpage]").forEach(b => {
-      if (b.disabled) return;
-      b.onclick = async () => {
-        await _clRenderPage(el, parseInt(b.dataset.clpage, 10) || 0);
-        let n = el; while (n && n.scrollHeight <= n.clientHeight + 1) n = n.parentElement;
-        if (n) n.scrollTop = 0;   // đổi trang → cuộn lên đầu cho dễ đọc
-      };
-    });
-  }
-
-  async function renderLogs(el) {
-    if (window.JAVIS_UPDATES_UI === false) {
-      el.innerHTML = `<div class="cview-section"><h3>Cập nhật đã tắt</h3>
-        <p class="dim">Máy chủ đặt <code>JAVIS_UPDATES_UI=0</code> - chuông tin cập nhật/cộng đồng và nhật ký phiên bản bị ẩn.
-          Bỏ biến hoặc đặt <code>JAVIS_UPDATES_UI=1</code> rồi khởi động lại để bật.</p>
-        Bỏ biến hoặc đặt khác <code>0</code> rồi khởi động lại VMOS nếu muốn bật lại.</p></div>`;
-      return;
-    }
-    _injectChangelogCss();
-    // Mở lại trang là nạp lại: tab để mở qua đêm mà vẫn thấy danh sách của hôm qua thì vô
-    // duyên. Rẻ, vì server đã cache sẵn và mỗi trang chỉ còn ~30 KB.
-    _clReset();
-    const myGen = _renderGen;
-    el.innerHTML = `<div class="cl-wrap">
-      <section class="upd-card" aria-label="Cập nhật VMOS">
-        <div class="upd-title"><span class="upd-name">VMOS</span><span class="gcard-tag" id="updVerTag">…</span></div>
-        <div class="gcard-meta" id="updVerMeta">Đang kiểm tra bản mới…</div>
-        <div class="upd-changes" id="updVerChangelog"></div>
-        <div class="js-actions">
-          <button class="gcard-btn ghost" id="updVerCheck">Kiểm tra lại</button>
-          <button class="gcard-btn" id="updVerUpdate" style="display:none">${ic("upload-cloud")} Cập nhật ngay</button>
-        </div>
-        <div class="upd-progress" id="updVerProgress"></div>
-        <div class="gcard-meta" id="updVerStatus"></div>
-        <div class="upd-rollback" id="updVerRollback"></div>
-      </section>
-      <div id="clTimeline"><div class="cl-note">Đang tải nhật ký cập nhật...</div></div>
-    </div>`;
-    // Nút "Kiểm tra lại" PHẢI làm mới cả danh sách bên dưới, không chỉ khung trên.
-    wireUpdateManager(el, napTimeline);
-    await napTimeline();
-
-    async function napTimeline() {
-    try {
-      // cache: "no-store" nằm trong _clFetchPage - KHÔNG phải đề phòng suông. Mọi lời gọi khác
-      // ở trang này đều đã no-store; riêng dòng nạp danh sách phiên bản thì quên, nên nó là chỗ
-      // duy nhất có thể ăn bản cũ trong bộ nhớ đệm trình duyệt. Triệu chứng đúng như chủ repo
-      // báo (2026-08-12): khung trên báo có bản mới, mà danh sách bên dưới không thấy bản đó đâu.
-      await _clFetchPage(0);
-    } catch (e) {
-      if (myGen !== _renderGen) return;
-      const timeline = el.querySelector("#clTimeline");
-      if (timeline) timeline.innerHTML = `<div class="cl-empty">Không tải được nhật ký cập nhật. Hãy tải lại trang.</div>`;
-      return;
-    }
-    if (myGen !== _renderGen) return;   // đã đổi trang trong lúc chờ
-    const timeline = el.querySelector("#clTimeline");
-    if (timeline) await _clRenderPage(timeline, 0);
-    }
-  }
-
-  const UPDATE_STEPS = [
-    ["preparing", "Chuẩn bị"], ["pulling", "Tải code"], ["installing", "Cài thư viện"],
-    ["restarting", "Khởi động lại"], ["health_check", "Kiểm tra sức khoẻ"], ["done", "Xong"],
-  ];
-  // mode "native" chạy trên cả Linux lẫn Mac - nhãn lấy theo platform server báo về
-  const updateModeLabel = (j) => j.mode === "docker" ? "Docker / VPS"
-    : j.mode === "windows" ? "Windows"
-    : (j.platform === "mac" ? "macOS" : "Linux");
-
-  // Vì sao máy này không có nút "Cập nhật ngay". Chủ repo báo (2026-08-12): "một số máy VPS
-  // không có nút update, anh không hiểu vì sao". Cả hai lý do đều ĐÚNG THIẾT KẾ, nhưng app gộp
-  // chúng vào một câu chung chung nên nhìn hệt như máy hỏng.
-  //
-  // Khác nhau ở chỗ QUAN TRỌNG NHẤT: một cái bật được bằng đúng một lệnh, một cái thì không.
-  // Gộp lại là cướp mất của người dùng thông tin duy nhất họ cần.
-  function _updVimSaoKhongCoNut(maLyDo) {
-    if (maLyDo === "watchtower_off") {
-      return "Máy này <b>chưa bật Watchtower</b> - đó là thứ nhận lệnh cập nhật từ nút bấm, và nó "
-        + "nằm ngoài luồng <code>docker compose up -d</code> thường lệ. Bật một lần, ở thư mục chứa "
-        + "file compose:<br><code>docker compose --profile update up -d</code><br>"
-        + "Xong tải lại trang là nút hiện ra. Không muốn bật thì vẫn cập nhật tay được: "
-        + "<code>docker compose up -d --pull always</code>."
-        // Chủ repo gõ lệnh trên rồi lãnh "no configuration file provided: not found" - đứng sai
-        // thư mục, vì tên thư mục tuỳ lúc clone (javis hay javis-os). Câu "ở thư mục chứa file
-        // compose" đúng nhưng vô dụng khi người ta KHÔNG BIẾT nó nằm đâu. Docker biết, nên hỏi nó.
-        + "<div class=\"upd-why-sub\">Báo <code>no configuration file provided: not found</code> "
-        + "là đang đứng sai thư mục. Hỏi Docker xem nó nằm đâu:<br>"
-        + "<code>docker ps --format '{{.Names}}\\t{{.Label \"com.docker.compose.project.working_dir\"}}'</code>"
-        + "</div>";
-    }
-    if (maLyDo === "no_token") {
-      return "Bản cài này <b>không kèm Watchtower</b> (stack Hostinger cố tình bỏ - trên đó nó không "
-        + "đụng được Docker socket nên chạy là lỗi vòng lặp). Cập nhật bằng <b>Redeploy</b> trong "
-        + "Hostinger Docker Manager.";
-    }
-    // Rơi vào đây là mode lạ hoặc server cũ chưa trả mã lý do - giữ nguyên câu cũ, đừng đoán bừa.
-    return "↻ Cập nhật bằng <b>Redeploy</b>: Hostinger dùng Docker Manager; VPS chạy "
-      + "<code>docker compose up -d --pull always</code>.";
-  }
-
-  function wireUpdateManager(root, napLai) {
-    const q = (id) => root.querySelector("#" + id);
-    const progress = (phase, extra) => {
-      const box = q("updVerProgress"); if (!box) return;
-      box.style.display = "";
-      const normalized = phase === "rolling_back" ? "health_check" : phase;
-      let at = UPDATE_STEPS.findIndex(x => x[0] === normalized); if (at < 0) at = 0;
-      box.innerHTML = `<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:13px">${
-        UPDATE_STEPS.map((s, i) => `<span style="${i === at ? "font-weight:600" : "opacity:.7"}">${i < at ? OK_ICON : (i === at ? ic("loader", { cls: "ic-spin" }) : ic("circle", { cls: "ic-dim" }))} ${esc(s[1])}</span>`).join('<span style="opacity:.4"> → </span>')
-      }</div>${phase === "rolling_back" ? '<div style="margin-top:6px;color:var(--red)">↩ Bản mới lỗi, đang tự quay về bản cũ…</div>' : ""}${extra ? `<div style="margin-top:6px;opacity:.85">${esc(extra)}</div>` : ""}`;
-    };
-    const loadChanges = async () => {
-      const box = q("updVerChangelog"); if (!box) return;
-      // Dùng CHUNG trang 0 với danh sách bên dưới: hai chỗ cùng cần đúng những bản mới nhất,
-      // nên gọi mạng hai lần là trả tiền hai lần cho một câu trả lời.
-      let rels = []; try { rels = await _clFetchPage(0); } catch (e) { return; }
-      const fresh = rels.filter(r => !r.installed).slice(0, 2);
-      if (!fresh.length) { box.style.display = "none"; return; }
-      box.style.display = "";
-      box.innerHTML = "<b>Bản mới có gì:</b>" + fresh.map(r => {
-        const items = (r.sections || []).flatMap(s => s.items || []).slice(0, 3);
-        return `<div style="margin-top:5px">v${esc(r.version)}${r.date ? " · " + esc(r.date) : ""}</div><ul style="margin:2px 0 0 16px;padding:0">${items.map(it => `<li>${_clInline(it)}</li>`).join("")}</ul>`;
-      }).join("");
-    };
-    const loadVersion = async () => {
-      const tag = q("updVerTag"), meta = q("updVerMeta"), update = q("updVerUpdate"), changes = q("updVerChangelog");
-      if (!tag || !meta || !update) return;
-      meta.textContent = "Đang kiểm tra bản mới…";
-      let j = {}; try { j = await (await fetch("/version", { cache: "no-store" })).json(); }
-      catch (e) { meta.innerHTML = WARN_ICON + " Không kiểm tra được phiên bản."; return; }
-      tag.textContent = "v" + (j.current || "?");
-      root.dataset.currentVersion = j.current || "";
-      root.dataset.previousVersion = j.previous_version || "";
-      root.dataset.updateMode = j.mode || "";
-      if (changes) { changes.style.display = "none"; changes.innerHTML = ""; }
-      const mode = updateModeLabel(j) || j.mode || "";
-      if (j.update_available) {
-        const base = `🆕 Có bản mới <b>v${esc(j.latest)}</b> (đang chạy v${esc(j.current)}) · ${esc(mode)}`;
-        if (j.can_self_update) { meta.innerHTML = base; update.style.display = ""; }
-        else {
-          meta.innerHTML = base + '<div class="upd-why">' + _updVimSaoKhongCoNut(j.self_update_off) + "</div>";
-          update.style.display = "none";
-        }
-        loadChanges();
-      } else {
-        meta.innerHTML = j.latest ? `${OK_ICON} Đang dùng bản mới nhất (v${esc(j.current)}) · ${esc(mode)}` : `v${esc(j.current)} · ${esc(mode)}${j.error ? " · chưa so được với GitHub" : ""}`;
-        update.style.display = "none";
-      }
-    };
-    // Trước bản này nút chỉ gọi loadVersion, tức chỉ vẽ lại KHUNG TRÊN. Danh sách phiên bản
-    // bên dưới chỉ được nạp ĐÚNG MỘT LẦN lúc mở trang, nên bấm "Kiểm tra lại" bao nhiêu lần
-    // cũng không thấy bản mới hiện ra - phải rời trang rồi quay lại, hoặc F5. Chủ repo báo
-    // đúng triệu chứng đó (2026-08-12): "trên bản update anh chưa thấy bản 28".
-    const check = q("updVerCheck");
-    if (check) check.onclick = async () => {
-      // Dọn cache trang RỒI mới lấy lại trang 0 kèm refresh=1 (ép server bỏ cả bản GitHub nó
-      // đang giữ 10 phút). Phải đi TRƯỚC loadVersion, không thì loadChanges kịp nạp lại bản cũ
-      // vào cache và nút bấm bao nhiêu lần cũng ra y như cũ.
-      _clReset();
-      try { await _clFetchPage(0, true); } catch (e) {}
-      await loadVersion();
-      if (typeof napLai === "function") await napLai();
-    };
-    const update = q("updVerUpdate");
-    if (update) update.onclick = async () => {
-      if (!confirm("Cập nhật VMOS lên bản mới nhất?\nApp sẽ tự khởi động lại; nếu lỗi hệ thống sẽ thử quay về bản cũ.")) return;
-      const status = q("updVerStatus"), rollback = q("updVerRollback");
-      const oldCur = root.dataset.currentVersion || "";
-      update.disabled = true; if (rollback) { rollback.style.display = "none"; rollback.innerHTML = ""; }
-      progress("preparing", "Đang chuẩn bị cập nhật…"); status.textContent = "";
-      let resp; try { resp = await (await fetch("/update", { method: "POST" })).json(); }
-      catch (e) { resp = { ok: true }; }
-      if (resp && resp.ok === false) {
-        update.disabled = false; q("updVerProgress").style.display = "none";
-        status.innerHTML = WARN_ICON + " " + esc(resp.error || "Không cập nhật được.") + (resp.manual ? " Chạy: <code>" + esc(resp.manual) + "</code>" : "");
-        return;
-      }
-      status.innerHTML = ic("loader", { cls: "ic-spin" }) + " Đang cập nhật… đừng tắt trang.";
-      let tries = 0;
-      const poll = setInterval(async () => {
-        tries++;
-        let state = null; try { state = await (await fetch("/update/status", { cache: "no-store" })).json(); } catch (e) {}
-        if (state && state.state && state.state.phase) {
-          const phase = state.state.phase, result = state.state.result;
-          const stash = state.state.stashed ? ic("package") + " Sửa đổi cục bộ đã được cất vào git stash." : "";
-          progress(phase, stash);
-          if (result === "success") { clearInterval(poll); status.innerHTML = OK_ICON + " Đã cập nhật xong. Đang tải lại trang…"; setTimeout(() => location.reload(), 1500); return; }
-          if (result === "rolled_back") { clearInterval(poll); status.innerHTML = "↩ Bản mới lỗi, đã <b>tự quay về bản cũ</b>."; update.disabled = false; return; }
-          if (["pull_failed", "rollback_failed", "error"].includes(result)) {
-            clearInterval(poll); q("updVerProgress").style.display = "none";
-            status.innerHTML = WARN_ICON + " " + esc(state.state.error || "Cập nhật lỗi.") + " Xem <code>update.log</code>."; update.disabled = false; return;
-          }
-        }
-        try {
-          const v = await (await fetch("/version", { cache: "no-store" })).json();
-          const docker = root.dataset.updateMode === "docker";
-          if ((docker || !(state && state.state && state.state.phase)) && v.update_available === false && v.current && v.current !== oldCur) {
-            clearInterval(poll); status.innerHTML = OK_ICON + " Đã cập nhật xong. Đang tải lại trang…"; setTimeout(() => location.reload(), 1500); return;
-          }
-          if (docker && tries >= 12 && v.current === oldCur) {
-            clearInterval(poll); status.innerHTML = WARN_ICON + " Bản mới chưa lên sau một lúc - có thể lỗi.";
-            if (rollback) {
-              const prev = root.dataset.previousVersion || v.previous_version || "";
-              rollback.style.display = "";
-              rollback.innerHTML = "<b>Cách lùi bản Docker:</b><br><code>docker compose pull && docker compose up -d</code>" + (prev ? `<br>Hoặc pin image <code>ghcr.io/duongcanhquan/javisos:${esc(prev)}</code> rồi Redeploy.` : "");
-            }
-            update.disabled = false; return;
-          }
-        } catch (e) {}
-        if (tries > 60) { clearInterval(poll); status.textContent = "Server chưa lên lại sau khoảng 3 phút - thử tải lại trang."; update.disabled = false; }
-      }, 3000);
-    };
-    loadVersion();
-  }
+  // The Usage and Updates pages live in console-settings.js (lazy group "settings", 2026-12-13).
 
   const fbrain = () => (window.currentBrainPath ? currentBrainPath() : "brain");
 
@@ -1428,20 +1192,9 @@
   const _dlFileUrl = (rel) => `/files/raw?brain=${encodeURIComponent(fbrain())}&path=${encodeURIComponent(rel)}&dl=1`;
   const _dlZipUrl = (rel) => `/files/zip?brain=${encodeURIComponent(fbrain())}&path=${encodeURIComponent(rel)}`;
   const _dlFile = (rel) => _dlGo(_dlFileUrl(rel));
-  // Tải CẢ thư mục: hỏi /files/zip?probe=1 để ĐO trước (số file + dung lượng) rồi mới nén.
-  // Nhờ vậy thư mục quá lớn báo được bằng lời, và thư mục nặng thì xin xác nhận trước khi chờ.
-  async function _dlFolder(rel, name) {
-    let d = {};
-    try {
-      const r = await fetch(_dlZipUrl(rel) + "&probe=1");
-      d = await r.json().catch(() => ({}));
-    } catch (e) { alert("Không đọc được thư mục: " + e.message); return; }
-    if (d.error) { alert(d.error); return; }
-    if (!d.files) { alert(`Thư mục "${name}" không có file nào để tải.`); return; }
-    const mb = (d.bytes || 0) / 1048576;
-    if (mb > 200 && !confirm(`"${name}" có ${d.files} file, khoảng ${mb.toFixed(0)} MB.\nNén thành .zip và tải về?`)) return;
-    _dlGo(_dlZipUrl(rel));
-  }
+  // Download a WHOLE folder as a .zip. The measuring first (/files/zip?probe=1), the note while the server zips and the
+  // wait for the download to start live in folder-download.js (lazy group "folderdl", 2026-12-14).
+  const _dlFolder = (rel, name) => _goiNhom("folderdl", () => window.JavisFolderDownload.start({ url: _dlZipUrl(rel), name, go: _dlGo }));
 
   // ============================================
   // Trang Tệp tin (File Manager)
@@ -1463,23 +1216,6 @@
   function _injectExtraCss() {
     if (_fmCss) return; _fmCss = true;
     const css = `
-    .fm-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}
-    .fm-crumb{flex:1;min-width:160px;font-size:15px;color:var(--text3)}
-    .fm-crumb a{color:var(--link-ink);cursor:pointer;text-decoration:none} .fm-crumb a:hover{text-decoration:underline}
-    .fm-actions{display:flex;gap:6px;flex-wrap:wrap}
-    .fm-search-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:14px}
-    .fm-search{flex:1 1 360px;max-width:700px;margin:0;padding:8px 11px;border-radius:10px}
-    .fm-search input{font-size:14px}
-    .fm-search-modes{margin:0;flex:none}
-    .fm-search-meta{min-width:130px;color:var(--text3);font-size:12px}
-    .fm-search-row{cursor:pointer}
-    .fm-search-main{flex:1;min-width:0}
-    .fm-search-name{display:flex;align-items:center;gap:8px;color:var(--text);font-size:15px}
-    .fm-search-path,.fm-search-snip{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    .fm-search-path{margin-top:2px;color:var(--text3);font-size:12px}
-    .fm-search-snip{margin-top:3px;color:var(--text3);font-size:12px}
-    .fm-search-kind{flex:none;color:var(--text3);font-size:11px;border:1px solid var(--hairline);border-radius:99px;padding:2px 7px}
-    .fm-search-row .fm-row-act{opacity:1}
     .fm-uplabel{cursor:pointer}
     .fm-list{display:flex;flex-direction:column;border:1px solid var(--hairline);border-radius:10px;overflow:hidden}
     .fm-row{display:flex;align-items:center;gap:10px;padding:9px 12px;border-bottom:1px solid var(--surface-2);cursor:default}
@@ -1489,10 +1225,6 @@
     .fm-row.fm-target{box-shadow:inset 3px 0 0 var(--link-ink);background:rgba(120,180,255,.10);animation:fmFlash 1.7s ease}
     @keyframes fmFlash{0%,45%{background:rgba(120,180,255,.42)}100%{background:rgba(120,180,255,.10)}}
     .fm-size{color:var(--text3);font-size:13px;min-width:60px;text-align:right}
-    .fm-row-act{display:flex;gap:5px;opacity:.6;transition:.15s} .fm-row:hover .fm-row-act,.fm-row:focus-within .fm-row-act{opacity:1}
-    @media(hover:none){.fm-row-act{opacity:1}}
-    .fm-row-act button{background:var(--surface-2);border:1px solid var(--hairline);color:var(--text3);cursor:pointer;font-size:13px;padding:3px 9px;border-radius:6px;white-space:nowrap} .fm-row-act button:hover{color:var(--text-hi);border-color:rgba(120,180,255,.5)}
-    .fm-row-act button.danger:hover{color:var(--red);border-color:rgba(255,120,120,.5)}
     /* Mở file trong trang Tệp tin: trình sửa DÍNH vào đúng khung của trang, không popup nữa.
        Cùng một node #noteEditor mà trang Trò chuyện vẫn mượn - một trình sửa, một trải nghiệm. */
     .fm-edit{display:none;position:relative;min-height:0}
@@ -1516,14 +1248,16 @@
     .fm-fix-row em{flex:none;font-style:normal;font-size:11.5px;opacity:.8}
     .fm-fix-act{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
     @media(max-width:700px){.fm-fix-row em{display:none}}
-    .si-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;max-width:none}
-    .si-span,.si-grid>#lpLoopFields,.si-grid>#lpRemFields{grid-column:1/-1}
+    .si-grid{display:flex;flex-direction:column;gap:14px;max-width:640px}
     .si-field label{display:block;font-size:14px;color:var(--text3);margin-bottom:5px}
     .si-field select,.si-field input,.si-field textarea{width:100%;padding:8px 10px;border-radius:8px;border:1px solid var(--hairline);background:var(--field-bg);color:var(--text);font-size:15px;outline:none}
     .si-field textarea{min-height:80px;resize:vertical;font-family:inherit}
     .si-row{display:flex;gap:10px;flex-wrap:wrap}
-    .si-chip{padding:7px 14px;border-radius:20px;border:1px solid rgba(255,255,255,.14);background:rgba(15,22,40,.6);color:var(--text);cursor:pointer;font-size:14px}
-    .si-chip.sel{border-color:var(--accent);background:rgba(62,224,214,.15);color:var(--accent-ink)}
+    .si-chip{padding:7px 14px;border-radius:20px;border:1px solid var(--hairline);background:var(--surface-2);color:var(--text);cursor:pointer;font-size:14px}
+    .si-chip.sel{border-color:var(--accent);background:rgba(255,138,60,.15);color:var(--accent-ink)}
+    .si-level-note{flex-basis:100%;margin-top:6px;font-size:14px;line-height:1.45;color:var(--text2)}
+    .si-level-note.is-full{color:var(--warn-ink, var(--text))}
+    @media (pointer:coarse){.si-level-note{font-size:16px}}
     .si-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:4px}
     .si-status{margin-top:16px;padding:12px 14px;border-radius:10px;background:var(--surface-1);border:1px solid rgba(255,255,255,.07);font-size:15px;color:var(--text)}
     .si-log{margin-top:16px} .si-log .le{padding:10px 12px;border-left:2px solid rgba(120,180,255,.4);background:rgba(255,255,255,.02);margin-bottom:8px;border-radius:0 8px 8px 0;font-size:14px;white-space:pre-wrap;color:var(--text2)}
@@ -1548,6 +1282,19 @@
     .kn-task-top{display:flex;gap:9px;align-items:flex-start}.kn-task-title{flex:1;color:var(--text);font-size:14px;font-weight:600;line-height:1.35}
     .kn-pill{flex:none;border-radius:99px;padding:2px 7px;font-size:10px;border:1px solid var(--hairline);color:var(--text3)}
     .kn-task-meta{display:flex;gap:7px;flex-wrap:wrap;margin-top:5px;color:var(--text3);font-size:11px}
+    .kn-ask{margin-top:8px;padding:9px 10px;border:1px solid rgba(127,176,255,.35);border-radius:10px;background:rgba(127,176,255,.06);cursor:default}
+    .kn-ask-q{color:var(--text);font-size:14px;line-height:1.45;white-space:pre-wrap}
+    .kn-ask-row{display:flex;gap:6px;align-items:flex-end;margin-top:8px}
+    .kn-ask-input{flex:1;min-width:0;resize:vertical;min-height:40px;padding:8px 10px;border-radius:8px;border:1px solid var(--hairline);background:var(--surface-1);color:var(--text);font:inherit;font-size:16px;line-height:1.4}
+    .kn-ask-send{flex:none;padding:9px 12px;border-radius:8px;border:1px solid var(--link-ink);background:rgba(127,176,255,.14);color:var(--text-hi);font-size:14px;cursor:pointer}
+    .kn-ask-send[disabled]{opacity:.5;cursor:default}
+    .kn-qa{padding:8px 0;border-bottom:1px solid var(--surface-2)}.kn-qa b{color:var(--text)}
+    .kn-badge{border-radius:99px;padding:1px 7px;border:1px solid var(--hairline);color:var(--text2)}
+    .kn-badge.ok{border-color:rgba(63,220,134,.45);color:var(--green)}.kn-badge.warn{border-color:rgba(224,160,74,.5);color:var(--warn-ink)}
+    .kn-hint{margin:0 0 12px;padding:11px 13px;border:1px solid rgba(127,176,255,.35);border-radius:10px;background:rgba(127,176,255,.06);color:var(--text);font-size:14px;line-height:1.5}
+    .kn-more{display:block;margin:6px auto 10px;background:none;border:none;padding:4px 8px;font:inherit;font-size:13px;color:var(--link-ink);cursor:pointer;text-decoration:underline;text-underline-offset:2px}.kn-more[hidden]{display:none}
+    .kn-follow-note{margin-top:6px;font-size:13px}
+    .kn-task-calm{color:var(--text2);font-size:13px}.kn-tech{margin-top:8px;font-size:12px}.kn-tech summary{cursor:pointer;color:var(--text3)}
     .kn-task-result{margin-top:6px;color:var(--text3);font-size:12px;line-height:1.4;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
     .kn-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}.kn-actions button{padding:3px 8px;border-radius:6px;border:1px solid var(--hairline);background:var(--surface-1);color:var(--text2);font-size:11px;cursor:pointer}.kn-actions button:hover{border-color:var(--link-ink);color:var(--text-hi)}.kn-actions button.danger{color:var(--red)}.kn-actions button.danger:hover{border-color:var(--red);color:var(--red)}
     .kn-dot{width:8px;height:8px;border-radius:50%;display:inline-block;margin-right:6px}.kn-dot.live{background:var(--green);box-shadow:0 0 0 4px rgba(63,220,134,.12)}.kn-dot.off{background:var(--text3)}
@@ -1555,13 +1302,14 @@
     .kn-drawer{position:fixed;z-index:10001;top:0;right:0;width:min(520px,94vw);height:100vh;height:100dvh;background:var(--bg2);border-left:1px solid rgba(127,176,255,.25);box-shadow:-20px 0 60px rgba(0,0,0,.45);transform:translateX(105%);transition:transform .2s;display:flex;flex-direction:column}
     .kn-drawer.open{transform:translateX(0)}.kn-drawer-head{position:sticky;top:0;z-index:2;padding:12px 12px 12px 17px;border-bottom:1px solid var(--hairline);background:var(--bg2);display:flex;align-items:center;gap:10px}.kn-drawer-head b{flex:1;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.kn-drawer-head button{width:36px;height:36px;display:grid;place-items:center;background:rgba(255,255,255,.035);border:1px solid var(--hairline);border-radius:8px;color:var(--text2);font-size:22px;line-height:1;cursor:pointer}.kn-drawer-head button:hover{border-color:var(--link-ink);color:var(--text-hi)}
     .kn-drawer-body{padding:16px 17px;overflow:auto;color:var(--text2);font-size:13px;line-height:1.5}.kn-detail-block{margin-top:16px}.kn-detail-block h4{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--text3);margin:0 0 7px}.kn-event{padding:8px 0;border-bottom:1px solid var(--surface-2)}
-    @media(max-width:850px){.fm-search-tools{align-items:stretch}.fm-search{flex-basis:100%;max-width:none}.fm-search-meta{width:100%;min-width:0}.fm-search-kind{display:none}.kn-health{grid-template-columns:repeat(2,1fr)}.kn-list{max-height:none}.si-grid{grid-template-columns:1fr}}`;
+    @media(max-width:850px){.fm-search-tools{align-items:stretch}.fm-search{flex-basis:100%;max-width:none}.fm-search-meta{width:100%;min-width:0}.fm-search-kind{display:none}.kn-health{grid-template-columns:repeat(2,1fr)}.kn-list{max-height:none}}`;
     const st = document.createElement("style"); st.textContent = css; document.head.appendChild(st);
   }
 
   // Rời trang Tệp tin: TRẢ trình sửa về khoang não trước khi #cviewBody bị ghi đè, y như trang
   // Trò chuyện vẫn làm. Không trả là mất luôn node #noteEditor, và lần sau mở file ra trắng trơn.
   function _fmRoiTrang() {
+    _neHideLocationSide();
     document.body.classList.remove("on-files");
     _fmSauKhiDong = null;
     _returnNoteEditor();
@@ -1576,39 +1324,54 @@
     if (document.getElementById("fmEdit")) _fmRoiTrang();
     document.body.classList.add("on-files");
     _pageLeave = _fmRoiTrang;
+    const more = `<button class="s-btn-ghost fm-more" aria-label="${window.t("cs.vt_more")}">⋯</button>`;
     el.innerHTML = `<div class="fm-page">
       <div class="cview-section fm-browse">
       <div class="fm-search-tools">
         <div class="vault-search fm-search">
           <span class="vs-ico">${ic("search")}</span>
-          <input id="fmSearch" type="search" placeholder="Tìm file trong toàn brain..." spellcheck="false" autocomplete="off">
-          <button class="vs-clear" id="fmSearchClear" title="Xoá tìm kiếm" hidden>${X_ICON}</button>
+          <input id="fmSearch" type="search" placeholder="${window.t("cs.fm_search_ph")}" spellcheck="false" autocomplete="off">
+          <button class="vs-clear" id="fmSearchClear" title="${window.t("cs.fm_search_clear")}" hidden>${X_ICON}</button>
         </div>
-        <div class="vault-modes fm-search-modes" aria-label="Phạm vi tìm kiếm">
-          <button class="vs-chip active" id="fmSearchName" data-mode="name" title="Tìm theo tên file">Tên</button>
-          <button class="vs-chip" id="fmSearchContent" data-mode="content" title="Tìm trong nội dung file text">Nội dung</button>
+        <div class="vault-modes fm-search-modes" aria-label="${window.t("cs.fm_search_scope")}">
+          <button class="vs-chip active" id="fmSearchName" data-mode="name" title="${window.t("cs.fm_search_by_name")}">${window.t("vault.mode_name")}</button>
+          <button class="vs-chip" id="fmSearchContent" data-mode="content" title="${window.t("cs.fm_search_in_content")}">${window.t("vault.mode_content")}</button>
         </div>
-        <div class="fm-search-meta" id="fmSearchMeta">Tìm trong toàn brain</div>
+        <div class="fm-search-meta" id="fmSearchMeta">${window.t("cs.fm_meta_all")}</div>
       </div>
       <div class="fm-bar">
         <div class="fm-crumb" id="fmCrumb"></div>
         <div class="fm-actions">
-          <button class="s-btn-ghost" id="fmUp">↑ Lên</button>
-          <button class="s-btn-ghost" id="fmHome" title="Về thư mục brain">${ic("house")} Brain</button>
-          <button class="s-btn-ghost" id="fmNewDir">+ Thư mục</button>
+          <button class="s-btn-ghost" id="fmUp">↑ ${window.t("cs.fm_up")}</button>
+          <span class="fm-grp">
+          <button class="s-btn-ghost" id="fmNewDir">+ ${window.t("cs.fm_new_dir")}</button>
           <button class="s-btn-ghost" id="fmNewFile">+ File</button>
-          <label class="s-btn-ghost fm-uplabel">⤒ Tải lên<input type="file" id="fmUpload" hidden multiple></label>
-          <button class="s-btn-ghost" id="fmZipCur" title="Nén cả thư mục đang mở thành .zip rồi tải về">⤓ Tải thư mục</button>
-          <button class="s-btn-ghost" id="fmRefresh">↻</button>
+          <label class="s-btn-ghost fm-uplabel">⤒ ${window.t("cs.fm_upload")}<input type="file" id="fmUpload" hidden multiple></label>
+          </span><button class="s-btn-ghost fm-more" aria-label="${window.t("ws.new_item")}">+</button>
+          <span class="fm-grp">
+          <button class="s-btn-ghost" id="fmHome" title="${window.t("cs.fm_home_title")}">${ic("house")} Brain</button>
+          <button class="s-btn-ghost" id="fmZipCur" title="${window.t("cs.fm_zip_title")}">⤓ ${window.t("cs.fm_zip_btn")}</button>
+          <button class="s-btn-ghost" id="fmRefresh">↻<i> ${window.t("store.refresh")}</i></button>
+          </span>${more}
         </div>
       </div>
       <div id="fmFix"></div>
       <div id="fmMiss"></div>
-      <div id="fmList" class="fm-list">Đang tải...</div>
+      <div id="fmList" class="fm-list"><div class="pg-loading">${esc(window.t("common.loading"))}</div></div>
       </div>
       <div class="fm-edit" id="fmEdit"></div>
     </div>`;
     const listEl = el.querySelector("#fmList"), crumbEl = el.querySelector("#fmCrumb");
+    // 2026-12-14, phone: a row's buttons, and each toolbar group, are hidden (console.css) and open as one menu from
+    // the "more" button right after them, so a file's name has the row and the toolbar is one line.
+    const FM_ICON = { fmNewDir: "folder-plus", fmNewFile: "file-text", fmHome: "house", fmZipCur: "download", fmRefresh: "refresh-cw",
+      edit: "square-pen", view: "eye", open: "external-link", ren: "pencil", dl: "download", zip: "download", del: "trash-2", loc: "folder-open" };
+    el.firstChild.onclick = (e) => {
+      const b = e.target.closest(".fm-more");
+      if (b) _vtMenu(b, [...b.previousElementSibling.querySelectorAll("button,label")].map(x => ({
+        icon: FM_ICON[x.id || x.dataset.act] || "file-up", label: x.textContent.replace(/^[^\p{L}]+/u, "").trim(),
+        danger: x.classList.contains("danger"), run: () => x.click() })));
+    };
     const searchInput = el.querySelector("#fmSearch"), searchClear = el.querySelector("#fmSearchClear");
     const searchMeta = el.querySelector("#fmSearchMeta"), missEl = el.querySelector("#fmMiss");
     const fixEl = el.querySelector("#fmFix");
@@ -1624,7 +1387,7 @@
       searchTimer = null; searchSeq++;
       searchInput.value = "";
       searchClear.hidden = true;
-      searchMeta.textContent = searchMode === "content" ? "Quét nội dung file text" : "Tìm trong toàn brain";
+      searchMeta.textContent = searchMode === "content" ? window.t("cs.fm_meta_scan") : window.t("cs.fm_meta_all");
     }
 
     // upTarget: đường dẫn nút "Lên" sẽ tới (null = đã ở trần → ẩn nút). Do server tính (parent).
@@ -1633,16 +1396,16 @@
       // path === undefined → điểm vào mặc định (brain); "" = trần (ổ đĩa); chuỗi = tương đối trần
       resetSearchUi();
       missEl.innerHTML = "";
-      listEl.innerHTML = "Đang tải...";
+      listEl.innerHTML = `<div class="pg-loading">${esc(window.t("common.loading"))}</div>`;
       const qp = (path === undefined || path === null) ? "" : `&path=${encodeURIComponent(path)}`;
       let resp, d;
       try { resp = await fetch(`/files/list?brain=${encodeURIComponent(fbrain())}${qp}`); d = await resp.json().catch(() => ({})); }
-      catch (e) { listEl.innerHTML = `<div class="empty" style="padding:20px;color:var(--red)">Lỗi kết nối: ${esc(e.message)}</div>`; return null; }
+      catch (e) { listEl.innerHTML = `<div class="empty" style="padding:20px;color:var(--red)">${window.t("cs.fm_conn_err")} ${esc(e.message)}</div>`; return null; }
       if (!resp.ok || d.error) {
         const msg = d.error || (resp.status === 404
-          ? "Máy chủ VMOS chưa có chức năng Tệp tin - hãy KHỞI ĐỘNG LẠI server (stop-javis.bat → start-javis.vbs) rồi tải lại trang."
-          : resp.status === 401 ? "Phiên đăng nhập hết hạn - tải lại trang & đăng nhập."
-          : "Lỗi máy chủ (" + resp.status + ").");
+          ? window.t("cs.fm_err_404")
+          : resp.status === 401 ? window.t("cs.fm_err_401")
+          : window.t("cs.fm_err_server", { ma: resp.status }));
         listEl.innerHTML = `<div class="empty" style="padding:20px;color:var(--red)">${WARN_ICON} ${esc(msg)}</div>`;
         // Server cũ trả 400 "Không phải thư mục" khi path trỏ vào FILE. Đừng để người dùng đứng
         // trước một trang trống: lùi về thư mục cha rồi soi sáng đúng file đó.
@@ -1659,7 +1422,7 @@
       const upBtn = el.querySelector("#fmUp"); if (upBtn) upBtn.style.display = (upTarget === null || upTarget === undefined) ? "none" : "";
       crumb(d.root);
       const items = d.items || [];
-      if (!items.length) listEl.innerHTML = `<div class="empty" style="padding:20px;text-align:center;color:var(--text3)">Thư mục trống.</div>`;
+      if (!items.length) listEl.innerHTML = `<div class="empty" style="padding:20px;text-align:center;color:var(--text3)">${window.t("cs.fm_empty_dir")}</div>`;
       else { listEl.innerHTML = ""; items.forEach(it => listEl.appendChild(row(it))); }
       // Link trỏ vào chỗ không có gì: nói rõ đã tìm cái gì, đang đứng ở đâu, rồi tự đi tìm theo
       // TÊN (server khớp cả khi lệch dấu tiếng Việt) - tên trong chat hay khác tên trên đĩa.
@@ -1676,8 +1439,8 @@
     };
     async function khongThayFile(missing, home) {
       const ten = String(missing).split("/").pop() || missing;
-      missEl.innerHTML = `<div class="fm-miss">${WARN_ICON} Không có <b>${esc(trongBrain(missing, home))}</b> trong brain này.
-        Đang mở thư mục gần nhất còn tồn tại. <span id="fmMissWait">Đang tìm file tên giống…</span>
+      missEl.innerHTML = `<div class="fm-miss">${WARN_ICON} ${window.t("cs.fm_miss_a")} <b>${esc(trongBrain(missing, home))}</b> ${window.t("cs.fm_miss_b")}
+        <span id="fmMissWait">${window.t("cs.fm_miss_wait")}</span>
         <div class="fm-miss-hits" id="fmMissHits"></div></div>`;
       let items = [];
       try {
@@ -1686,8 +1449,8 @@
       } catch (e) {}
       const wait = missEl.querySelector("#fmMissWait"), hits = missEl.querySelector("#fmMissHits");
       if (!wait || !hits) return;
-      if (!items.length) { wait.textContent = "Không tìm thấy file nào tên gần giống."; return; }
-      wait.textContent = items.length === 1 ? "Có lẽ là file này:" : "Có lẽ là một trong các file này:";
+      if (!items.length) { wait.textContent = window.t("cs.fm_miss_none"); return; }
+      wait.textContent = items.length === 1 ? window.t("cs.fm_miss_one") : window.t("cs.fm_miss_many");
       items.forEach(it => {
         const b = document.createElement("button");
         b.innerHTML = `${_fileIcon(it.ext || "")} ${esc(trongBrain(it.path, home) || it.name)}`;
@@ -1713,14 +1476,13 @@
     function veBangSua(items) {
       const n = items.length;
       fixEl.innerHTML = `<div class="fm-fix">${WARN_ICON}
-        <b>${n} file .md còn dấu vết hỏng từ bản cũ.</b>
-        Bản VMOS trước 0.33.4 lưu note qua trình sửa trực quan là làm hỏng khối thuộc tính
-        (<code>---</code> đầu note thành <code>* * *</code>) và dồn dấu gạch chéo vào chữ.
-        Bản này đã bịt đường đó; mấy file lỡ hỏng thì chữa lại một lần là xong.
+        <b>${window.t("cs.fm_fix_head", { so: n })}</b>${infoBtn()}
+        ${infoBody(`${window.t("cs.fm_fix_why_a")} <code>---</code> ${window.t("cs.fm_fix_why_b")}
+        <code>* * *</code> ${window.t("cs.fm_fix_why_c")}`)}
         <div class="fm-fix-list" id="fmFixList"></div>
         <div class="fm-fix-act">
-          <button class="s-btn" id="fmFixGo">Chữa hết ${n} file</button>
-          <button class="s-btn-ghost" id="fmFixNo">Để sau</button>
+          <button class="s-btn" id="fmFixGo">${window.t("cs.fm_fix_go", { so: n })}</button>
+          <button class="s-btn-ghost" id="fmFixNo">${window.t("cs.fm_fix_later")}</button>
         </div></div>`;
       const ds = fixEl.querySelector("#fmFixList");
       items.slice(0, 12).forEach(it => {
@@ -1731,12 +1493,12 @@
       });
       if (n > 12) {
         const d = document.createElement("div");
-        d.className = "fm-fix-row"; d.textContent = `… và ${n - 12} file nữa`;
+        d.className = "fm-fix-row"; d.textContent = window.t("cs.fm_fix_more", { so: n - 12 });
         ds.appendChild(d);
       }
       fixEl.querySelector("#fmFixNo").onclick = () => { fixEl.innerHTML = ""; };
       fixEl.querySelector("#fmFixGo").onclick = async (ev) => {
-        const b = ev.currentTarget; b.disabled = true; b.textContent = "Đang chữa…";
+        const b = ev.currentTarget; b.disabled = true; b.textContent = window.t("cs.fm_fixing");
         let d = {};
         try {
           const fd = new FormData();
@@ -1748,8 +1510,8 @@
         // Nói đúng số thật, kể cả khi có file chữa không xong - im lặng nuốt phần hỏng là
         // để người dùng tưởng đã sạch trong khi chưa.
         fixEl.innerHTML = `<div class="fm-fix${hong || d.error ? "" : " xong"}">${hong || d.error ? WARN_ICON : CHECK_ICON}
-          ${d.error ? `Không chữa được: ${esc(d.error)}`
-            : `Đã chữa <b>${xong} file</b>.${hong ? ` Còn <b>${hong} file</b> không ghi được - xem quyền ghi của thư mục brain.` : " Mở lại note là thấy khối thuộc tính về đúng chỗ."}`}
+          ${d.error ? `${window.t("cs.fm_fix_err")} ${esc(d.error)}`
+            : `${window.t("cs.fm_fix_done_a")} <b>${xong} file</b>.${hong ? ` ${window.t("cs.fm_fix_done_b")} <b>${hong} file</b> ${window.t("cs.fm_fix_done_c")}` : " " + window.t("cs.fm_fix_done_d")}`}
         </div>`;
         if (xong) load(cur);
       };
@@ -1760,6 +1522,8 @@
       parts.forEach(p => { acc = acc ? acc + "/" + p : p; html += ` / <a data-p="${esc(acc)}">${esc(p)}</a>`; });
       crumbEl.innerHTML = html;
       crumbEl.querySelectorAll("a").forEach(a => a.onclick = () => load(a.dataset.p));
+      crumbEl.scrollLeft = 9e9;   // phone: one line, the folder you are in stays in view
+      crumbEl.classList.toggle("cut", crumbEl.scrollLeft > 0);
     }
     function setSearchMode(mode) {
       if (searchTimer) clearTimeout(searchTimer);
@@ -1768,10 +1532,10 @@
       el.querySelector("#fmSearchName").classList.toggle("active", searchMode === "name");
       el.querySelector("#fmSearchContent").classList.toggle("active", searchMode === "content");
       searchInput.placeholder = searchMode === "content"
-        ? "Tìm trong nội dung file text..."
-        : "Tìm theo tên file trong toàn brain...";
+        ? window.t("cs.fm_ph_content")
+        : window.t("cs.fm_ph_name");
       if (searchInput.value.trim()) runSearch();
-      else searchMeta.textContent = searchMode === "content" ? "Quét nội dung file text" : "Tìm trong toàn brain";
+      else searchMeta.textContent = searchMode === "content" ? window.t("cs.fm_meta_scan") : window.t("cs.fm_meta_all");
       searchInput.focus();
     }
     async function runSearch() {
@@ -1781,33 +1545,33 @@
       if (!q) { await load(cur); return; }
       if (searchMode === "content" && q.length < 2) {
         searchSeq++;
-        listEl.innerHTML = `<div class="empty" style="padding:20px;text-align:center;color:var(--text3)">Nhập ít nhất 2 ký tự để tìm trong nội dung.</div>`;
-        searchMeta.textContent = "Cần ít nhất 2 ký tự";
+        listEl.innerHTML = `<div class="empty" style="padding:20px;text-align:center;color:var(--text3)">${window.t("cs.fm_min2")}</div>`;
+        searchMeta.textContent = window.t("cs.fm_min2_meta");
         return;
       }
       const seq = ++searchSeq;
-      listEl.innerHTML = `<div class="empty" style="padding:20px;text-align:center;color:var(--text3)">Đang tìm trong toàn brain...</div>`;
-      searchMeta.textContent = searchMode === "content" ? "Đang quét nội dung..." : "Đang tìm theo tên...";
+      listEl.innerHTML = `<div class="empty" style="padding:20px;text-align:center;color:var(--text3)">${window.t("cs.fm_searching")}</div>`;
+      searchMeta.textContent = searchMode === "content" ? window.t("cs.fm_scanning") : window.t("cs.fm_by_name");
       let resp, d;
       try {
         resp = await fetch(`/files/search?brain=${encodeURIComponent(fbrain())}&q=${encodeURIComponent(q)}&mode=${searchMode}&limit=100`);
         d = await resp.json().catch(() => ({}));
       } catch (e) {
         if (seq !== searchSeq) return;
-        listEl.innerHTML = `<div class="empty" style="padding:20px;color:var(--red)">Lỗi tìm kiếm: ${esc(e.message)}</div>`;
-        searchMeta.textContent = "Tìm kiếm thất bại";
+        listEl.innerHTML = `<div class="empty" style="padding:20px;color:var(--red)">${window.t("cs.fm_search_err")} ${esc(e.message)}</div>`;
+        searchMeta.textContent = window.t("cs.fm_search_failed");
         return;
       }
       if (seq !== searchSeq) return;
       if (!resp.ok || d.error) {
-        listEl.innerHTML = `<div class="empty" style="padding:20px;color:var(--red)">${WARN_ICON} ${esc(d.error || "Không tìm kiếm được.")}</div>`;
-        searchMeta.textContent = "Tìm kiếm thất bại";
+        listEl.innerHTML = `<div class="empty" style="padding:20px;color:var(--red)">${WARN_ICON} ${esc(d.error || window.t("cs.fm_search_cant"))}</div>`;
+        searchMeta.textContent = window.t("cs.fm_search_failed");
         return;
       }
       const items = d.items || [];
-      searchMeta.textContent = `${items.length} kết quả · ${searchMode === "content" ? "nội dung" : "tên file"}`;
+      searchMeta.textContent = window.t("cs.fm_results", { so: items.length, kieu: searchMode === "content" ? window.t("cs.fm_kind_content") : window.t("cs.fm_kind_name") });
       if (!items.length) {
-        listEl.innerHTML = `<div class="empty" style="padding:24px;text-align:center;color:var(--text3)">Không tìm thấy file phù hợp với “${esc(q)}”.</div>`;
+        listEl.innerHTML = `<div class="empty" style="padding:24px;text-align:center;color:var(--text3)">${window.t("cs.fm_no_match", { q: esc(q) })}</div>`;
         return;
       }
       listEl.innerHTML = "";
@@ -1817,10 +1581,10 @@
       const div = document.createElement("div"); div.className = "fm-row fm-search-row";
       const target = { name: it.name, ext: it.ext || "", type: "file", size: 0 };
       const editable = TEXT_EDIT_EXTS.includes(target.ext);
-      const viewable = IMG_EXTS.includes(target.ext) || target.ext === ".pdf";
+      const viewable = IMG_EXTS.includes(target.ext) || target.ext === ".pdf" || VT_DOC_EXTS.includes(target.ext);
       const match = it.match === "content"
-        ? `Trong nội dung${it.line ? " · dòng " + it.line : ""}`
-        : "Tên file";
+        ? `${window.t("cs.fm_in_content")}${it.line ? " · " + window.t("cs.fm_line", { so: it.line }) : ""}`
+        : window.t("cs.fm_match_name");
       div.innerHTML = `<span class="fm-ico">${_fileIcon(target.ext)}</span>
         <span class="fm-search-main">
           <span class="fm-search-name">${esc(it.name)}</span>
@@ -1828,7 +1592,7 @@
           ${it.snippet ? `<span class="fm-search-snip">${esc(it.snippet)}</span>` : ""}
         </span>
         <span class="fm-search-kind">${esc(match)}</span>
-        <span class="fm-row-act"><button data-act="open">Mở</button><button data-act="dl" title="Tải file về máy">⤓ Tải</button><button data-act="copy-path" title="Copy đường dẫn tương đối (dán vào Bài giảng…)">Copy đường dẫn</button><button data-act="loc">Vị trí</button></span>`;
+        <span class="fm-row-act"><button data-act="open">${window.t("cs.fm_open")}</button><button data-act="dl" title="${window.t("cs.fm_dl_title")}">⤓ ${window.t("cs.fm_dl")}</button><button data-act="loc">${window.t("cs.fm_loc")}</button></span>${more}`;
       const openHit = () => {
         if (editable || viewable) moTrongTrang(it.path, target);
         else window.open(rawUrl(it.path), "_blank");
@@ -1837,10 +1601,6 @@
       div.querySelector(".fm-ico").onclick = openHit;
       div.querySelector('[data-act="open"]').onclick = (e) => { e.stopPropagation(); openHit(); };
       div.querySelector('[data-act="dl"]').onclick = (e) => { e.stopPropagation(); _dlFile(it.path); };
-      div.querySelector('[data-act="copy-path"]').onclick = async (e) => {
-        e.stopPropagation();
-        await _copyRelPath(it.path || "", e.currentTarget);
-      };
       div.querySelector('[data-act="loc"]').onclick = async (e) => {
         e.stopPropagation();
         const parts = String(it.path || "").split("/");
@@ -1854,22 +1614,21 @@
       const div = document.createElement("div"); div.className = "fm-row" + (it.type === "dir" ? " is-dir" : "");
       const rel = cur ? cur + "/" + it.name : it.name;
       const editable = it.type === "file" && TEXT_EDIT_EXTS.includes(it.ext);
-      const viewable = it.type === "file" && (IMG_EXTS.includes(it.ext) || it.ext === ".pdf");
+      const viewable = it.type === "file" && (IMG_EXTS.includes(it.ext) || it.ext === ".pdf" || VT_DOC_EXTS.includes(it.ext));
       let acts = "";
-      if (editable) acts += '<button data-act="edit" title="Sửa nội dung">Sửa</button>';
-      else if (viewable) acts += '<button data-act="view" title="Xem trước">Xem</button>';
-      else if (it.type === "file") acts += '<button data-act="open" title="Mở trong tab mới">Mở</button>';
-      acts += '<button data-act="ren" title="Đổi tên">Đổi tên</button>';
+      if (editable) acts += `<button data-act="edit" title="${window.t("cs.fm_edit_title")}">${window.t("common.edit")}</button>`;
+      else if (viewable) acts += `<button data-act="view" title="${window.t("cs.fm_view_title")}">${window.t("cs.fm_view")}</button>`;
+      else if (it.type === "file") acts += `<button data-act="open" title="${window.t("cs.fm_open_tab_title")}">${window.t("cs.fm_open")}</button>`;
+      acts += `<button data-act="ren" title="${window.t("cs.fm_rename_title")}">${window.t("cs.fm_rename")}</button>`;
       // Tải: MỌI loại file (không riêng .md); thư mục thì nén .zip rồi mới tải.
       acts += it.type === "dir"
-        ? '<button data-act="zip" title="Tải cả thư mục về máy (nén .zip)">⤓ Zip</button>'
-        : '<button data-act="dl" title="Tải file về máy">⤓ Tải</button>';
-      acts += '<button data-act="copy-path" title="Copy đường dẫn tương đối (dán vào Bài giảng…)">Copy đường dẫn</button>';
-      acts += '<button data-act="del" class="danger" title="Xoá">Xoá</button>';
+        ? `<button data-act="zip" title="${window.t("cs.fm_zipfolder_title")}">⤓ Zip</button>`
+        : `<button data-act="dl" title="${window.t("cs.fm_dl_title")}">⤓ ${window.t("cs.fm_dl")}</button>`;
+      acts += `<button data-act="del" class="danger" title="${window.t("common.delete")}">${window.t("common.delete")}</button>`;
       div.innerHTML = `<span class="fm-ico">${it.type === "dir" ? ic("folder") : _fileIcon(it.ext)}</span>
         <span class="fm-name">${esc(it.name)}</span>
         <span class="fm-size">${it.type === "dir" ? "" : _humanSize(it.size)}</span>
-        <span class="fm-row-act">${acts}</span>`;
+        <span class="fm-row-act">${acts}</span>${more}`;
       // Click TÊN: thư mục → mở vào; ảnh/pdf/text → xem trước; file khác → mở tab mới.
       const nameGo = it.type === "dir" ? () => load(rel)
         : (editable || viewable) ? () => moTrongTrang(rel, it)
@@ -1881,40 +1640,10 @@
         else if (a === "open") window.open(rawUrl(rel), "_blank");
         else if (a === "dl") _dlFile(rel);
         else if (a === "zip") _dlFolder(rel, it.name);
-        else if (a === "copy-path") _copyRelPath(rel, b);
         else if (a === "ren") doRename(rel, it.name);
         else if (a === "del") doDelete(rel, it.name);
       });
       return div;
-    }
-    async function _copyRelPath(rel, btn) {
-      const path = String(rel || "").replace(/^\/+/, "");
-      if (!path) return;
-      let ok = false;
-      try {
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          await navigator.clipboard.writeText(path);
-          ok = true;
-        }
-      } catch (e) { /* fallback dưới */ }
-      if (!ok) {
-        try {
-          const ta = document.createElement("textarea");
-          ta.value = path; ta.setAttribute("readonly", "");
-          ta.style.position = "fixed"; ta.style.left = "-9999px";
-          document.body.appendChild(ta); ta.select();
-          ok = document.execCommand("copy");
-          document.body.removeChild(ta);
-        } catch (e2) { ok = false; }
-      }
-      if (btn) {
-        const old = btn.textContent;
-        btn.textContent = ok ? "Đã copy" : "Copy tay";
-        setTimeout(() => { try { btn.textContent = old; } catch (e) {} }, 1200);
-      }
-      if (!ok) {
-        try { window.prompt("Copy đường dẫn:", path); } catch (e) {}
-      }
     }
     // Mở file NGAY TRONG TRANG, bằng ĐÚNG trình sửa của khung chat (#noteEditor) - không popup nữa.
     //
@@ -1934,12 +1663,14 @@
       openNote(rel, { name: ten, ext: duoi, type: "file" });
     }
     async function doRename(rel, oldname) {
-      const nn = prompt("Tên mới:", oldname); if (!nn || nn === oldname) return;
-      const fd = new FormData(); fd.append("brain", fbrain()); fd.append("path", rel); fd.append("newname", nn);
-      await fetch("/files/rename", { method: "POST", body: fd }); load(cur);
+      const done = await _askFileName({ title: window.t("cs.fm_rename_title"), value: oldname, saveLabel: window.t("cs.fm_rename_do") }, (nn) => {
+        const fd = new FormData(); fd.append("brain", fbrain()); fd.append("path", rel); fd.append("newname", nn);
+        return _fileOpError("/files/rename", fd);
+      });
+      if (done) load(cur);
     }
     async function doDelete(rel, name) {
-      if (!confirm(`Xoá "${name}"? Không thể hoàn tác.`)) return;
+      if (!confirm(window.t("cs.fm_del_confirm", { ten: name }))) return;
       const fd = new FormData(); fd.append("brain", fbrain()); fd.append("path", rel);
       await fetch("/files/delete", { method: "POST", body: fd }); load(cur);
     }
@@ -1958,21 +1689,19 @@
     el.querySelector("#fmUp").onclick = () => { if (upTarget !== null && upTarget !== undefined) load(upTarget); };
     el.querySelector("#fmHome").onclick = () => load(undefined);   // undefined = về brain (điểm vào mặc định)
     el.querySelector("#fmRefresh").onclick = () => load(cur);
-    el.querySelector("#fmZipCur").onclick = async (e) => {
-      const b = e.currentTarget, old = b.textContent;
-      b.textContent = "Đang nén..."; b.disabled = true;
-      try { await _dlFolder(cur, cur.split("/").pop() || "brain"); }
-      finally { b.textContent = old; b.disabled = false; }
-    };
+    el.querySelector("#fmZipCur").onclick = () => _dlFolder(cur, cur.split("/").pop() || "brain");
     el.querySelector("#fmNewDir").onclick = async () => {
-      const n = prompt("Tên thư mục mới:"); if (!n) return;
-      const fd = new FormData(); fd.append("brain", fbrain()); fd.append("path", cur); fd.append("name", n);
-      await fetch("/files/mkdir", { method: "POST", body: fd }); load(cur);
+      const done = await _askFileName({ title: window.t("cs.fm_new_dir_title"), saveLabel: window.t("cs.fm_create_do") }, (n) => {
+        const fd = new FormData(); fd.append("brain", fbrain()); fd.append("path", cur); fd.append("name", n);
+        return _fileOpError("/files/mkdir", fd);
+      });
+      if (done) load(cur);
     };
     el.querySelector("#fmNewFile").onclick = async () => {
-      const n = prompt("Tên file mới (vd ghi-chu.md):"); if (!n) return;
-      const fd = new FormData(); fd.append("brain", fbrain()); fd.append("path", (cur ? cur + "/" : "") + n); fd.append("content", "");
-      await fetch("/files/write", { method: "POST", body: fd }); load(cur);
+      const done = await _askFileName(
+        { title: window.t("cs.fm_new_file_title"), placeholder: window.t("cs.fm_new_file_ph"), saveLabel: window.t("cs.fm_create_do") },
+        (n) => _fileOpError("/files/write", _newFileForm((cur ? cur + "/" : "") + n)));
+      if (done) load(cur);
     };
     el.querySelector("#fmUpload").onchange = async (e) => {
       for (const f of e.target.files) {
@@ -2020,81 +1749,564 @@
   // Trang Tự cải thiện (Nhiệm vụ tự động chạy nền)
   // ============================================
   // ============================================
-  // Trang PLUGINS - tool/hook native cho mọi engine (bundled / toàn cục / brain)
+  // Plugins page ("Công cụ"). Redesigned 2026-11-20 from an HTML mock-up the owner approved: "thiết kế lại trang plugin
+  // cho nó tối giản, dễ hiểu hơn ... các nút trong cũng không được đẹp kiểu như trang nhiệm vụ". Same shape as the Tasks
+  // page: a left column that filters (status, source, software on this machine), ONE flat list of rows sorted by name
+  // (owner: "phần tất cả không cần chia ra thành 3 phần mà thêm tag vào"), and a drawer for everything else (commands,
+  // slug, version, folder, remove). One "Add a tool" button gathers the three ways in (store, chat, .zip); the .zip
+  // button also stays on its own beside it (owner: "bị thiếu nút cài file zip rồi"). Phone: the left column becomes a
+  // row of chips, "+" floats in the corner and the drawer slides up from the bottom.
   // ============================================
+  // The left-column choice survives leaving the page and coming back. The Apps page sets it to "machine" when it
+  // sends someone here because Playwright has no browser (warnMissingTool in console-apps.js).
+  let _plView = "all";
+  // Polls /tools/optional only while a download runs, so the progress line moves.
+  let _ctTimer = null;
+  function _injectPluginCss() {
+    if (document.getElementById("pl-css")) return;
+    const css = `
+    .pl-root{position:relative;font-size:16px}
+    .pl-root .ic{width:18px;height:18px;flex:none}
+    .pl-desk{display:grid;grid-template-columns:240px minmax(0,1fr);gap:24px;align-items:start}
+    .pl-side{position:sticky;top:0;display:flex;flex-direction:column;gap:2px;padding-bottom:12px}
+    .pl-title{font-size:22px;font-weight:700;margin:4px 10px 10px}
+    .pl-li{display:flex;align-items:center;gap:10px;width:100%;min-height:40px;padding:0 10px;border:0;border-radius:10px;background:none;color:var(--text);font:inherit;font-size:16px;text-align:left;cursor:pointer}
+    .pl-li:hover{background:var(--surface-2)}
+    .pl-li[aria-current="true"]{background:var(--surface-3);font-weight:600}
+    .pl-li .ic{color:var(--text3)}
+    .pl-li[aria-current="true"] .ic{color:var(--accent)}
+    .pl-li.err,.pl-li.err .ic{color:var(--red)}
+    .pl-lbl{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .pl-n{color:var(--text3);font-size:14px;font-variant-numeric:tabular-nums}
+    .pl-sec{margin:16px 10px 6px;font-size:13px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--text3)}
+    .pl-sfoot{margin-top:14px;padding-top:12px;border-top:1px solid var(--hairline)}
+    .pl-main{min-width:0;padding-bottom:calc(96px + env(safe-area-inset-bottom,0px))}
+    .pl-top{position:sticky;top:-24px;z-index:3;margin-top:-24px;padding:24px 0 12px;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+    .pl-head{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+    .pl-head h2{flex:1;min-width:0;margin:0;font-size:21px}
+    .pl-head h2 small{margin-left:8px;color:var(--text3);font-weight:500;font-size:16px;font-variant-numeric:tabular-nums}
+    .pl-search{display:flex;align-items:center;gap:10px;padding:0 8px 0 14px;border:1px solid var(--hairline);border-radius:12px;background:var(--surface-1);color:var(--text3)}
+    .pl-search:focus-within{border-color:var(--accent-line)}
+    .pl-search input{flex:1;min-width:0;min-height:44px;border:0;outline:0;background:none;color:var(--text);font:inherit;font-size:16px}
+    .pl-search input::-webkit-search-cancel-button{display:none}
+    .pl-clear{flex:none;width:32px;height:32px;border:0;border-radius:8px;background:none;color:var(--text3);cursor:pointer;display:grid;place-items:center}
+    .pl-clear:hover{background:var(--surface-2)}
+    .pl-clear[hidden],.pl-search[hidden]{display:none}
+    .pl-chips{display:none}
+    .pl-btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:40px;padding:0 14px;border-radius:10px;border:1px solid var(--hairline);background:var(--surface-2);color:var(--text);font:inherit;font-weight:600;cursor:pointer;white-space:nowrap;text-decoration:none}
+    .pl-btn:hover{background:var(--surface-3)}
+    .pl-btn.sm{min-height:34px;padding:0 12px;font-size:14.5px}
+    .pl-btn.pri{background:var(--accent-solid);border-color:var(--accent-solid);color:var(--on-accent)}
+    .pl-btn.ghost{background:none}
+    .pl-btn.danger{color:var(--red)}
+    .pl-btn:disabled{opacity:.5;cursor:default}
+    .pl-btn .ic{width:17px;height:17px}
+    .pl-gate{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 12px;padding:10px 12px;border:1px solid var(--warn-line);border-radius:12px;background:var(--warn-wash);color:var(--warn-ink);font-size:15px}
+    .pl-list{background:var(--surface-1);border:1px solid var(--hairline);border-radius:16px;overflow:hidden}
+    .pl-row{display:flex;align-items:center;gap:6px;padding-right:6px;border-bottom:1px solid var(--hairline)}
+    .pl-row:last-child{border-bottom:0}
+    .pl-row:hover{background:var(--surface-1)}
+    .pl-rmain{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px;padding:13px 6px 13px 16px;border:0;background:none;color:var(--text);font:inherit;text-align:left;cursor:pointer}
+    .pl-nm{font-weight:600;font-size:16.5px;overflow-wrap:anywhere}
+    .pl-row.off .pl-nm{color:var(--text3)}
+    .pl-ds{color:var(--text2);font-size:14.5px;line-height:1.45;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
+    .pl-ds.two{-webkit-line-clamp:2}
+    .pl-meta{display:flex;flex-wrap:wrap;align-items:center;gap:2px 12px;margin-top:1px;color:var(--text3);font-size:13.5px}
+    .pl-meta > span{display:inline-flex;align-items:center;gap:6px}
+    .pl-dot{width:8px;height:8px;border-radius:50%;display:inline-block;flex:none;background:currentColor}
+    .p-readonly{color:var(--green)} .p-safe{color:var(--link-ink)} .p-full{color:var(--accent-ink)}
+    .pl-tag{padding:1px 8px;border-radius:999px;font-weight:600;font-size:12.5px;background:var(--surface-2);color:var(--text2)}
+    .pl-tag.mine{background:var(--accent-wash-2);color:var(--accent-ink)}
+    .pl-tag.pack{background:var(--info-wash);color:var(--link-ink)}
+    .pl-st{padding:1px 8px;border-radius:999px;font-weight:600;font-size:12.5px}
+    .pl-st.warn{background:var(--warn-wash);color:var(--warn-ink)}
+    .pl-st.bad{background:var(--danger-wash);color:var(--red)}
+    .pl-sw{flex:none;display:flex;align-items:center;justify-content:center;width:56px;height:44px;padding:0;border:0;background:transparent;cursor:pointer}
+    .pl-sw:focus-visible{outline:2px solid var(--accent-solid);outline-offset:2px;border-radius:8px}
+    .pl-tr{position:relative;display:block;width:44px;height:26px;border-radius:999px;background:var(--surface-3);transition:background .15s}
+    .pl-kn{position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(28,26,36,.3);transition:left .15s}
+    .pl-sw[aria-checked="true"] .pl-tr{background:var(--accent-solid)}
+    .pl-sw[aria-checked="true"] .pl-kn{left:21px}
+    .pl-sw:disabled{opacity:.5;cursor:wait}
+    .pl-bypack{flex:none;display:inline-flex;align-items:center;gap:2px;min-height:44px;padding:0 6px 0 10px;border:0;border-radius:10px;background:none;color:var(--text3);font:inherit;font-size:14px;cursor:pointer;white-space:nowrap}
+    .pl-bypack:hover{background:var(--surface-2);color:var(--text)}
+    .pl-bypack .ic{width:15px;height:15px}
+    .pl-empty{padding:28px 16px;text-align:center;color:var(--text3)}
+    .pl-empty .pl-btn{margin-top:10px}
+    .pl-fold{display:flex;align-items:center;gap:8px;min-height:44px;margin:16px 4px 4px;border:0;background:none;color:var(--text3);font:inherit;font-size:15px;cursor:pointer}
+    .pl-fold .ic{transition:transform .15s}
+    .pl-fold[aria-expanded="true"] .ic{transform:rotate(90deg)}
+    .pl-intro{margin:2px 4px 14px;max-width:640px;color:var(--text2);font-size:15px}
+    .pl-mrow{display:flex;align-items:center;gap:14px;padding:14px 14px 14px 16px;border-bottom:1px solid var(--hairline)}
+    .pl-mrow:last-child{border-bottom:0}
+    .pl-mic{width:40px;height:40px;flex:none;border-radius:12px;background:var(--surface-2);color:var(--text2);display:grid;place-items:center}
+    .pl-mic .ic{width:20px;height:20px}
+    .pl-mbody{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+    .pl-mbody .pl-nm{display:flex;align-items:center;gap:6px}
+    .pl-mst{display:inline-flex;align-items:center;gap:6px;font-size:13.5px}
+    .pl-mst.ok{color:var(--green)} .pl-mst.busy{color:var(--info-ink)} .pl-mst.none{color:var(--text3)}
+    .pl-why{color:var(--text3);font-size:13.5px;overflow-wrap:anywhere}
+    .pl-why.busy{color:var(--info-ink)} .pl-why.bad{color:var(--red)}
+    .pl-fab{display:none}
+    .pl-scrim{position:fixed;inset:0;z-index:60;background:var(--scrim)}
+    .pl-drawer{position:fixed;top:0;right:0;bottom:0;z-index:61;width:min(440px,100vw);overflow-y:auto;background:var(--panel-solid);border-left:1px solid var(--hairline);box-shadow:var(--shadow-3);padding:16px 22px calc(28px + env(safe-area-inset-bottom,0px));display:flex;flex-direction:column;gap:16px;font-size:16px;color:var(--text)}
+    .pl-dh{display:flex;align-items:center;justify-content:space-between;gap:10px;color:var(--text3);font-size:14px}
+    .pl-dh > span{display:inline-flex;align-items:center;gap:8px}
+    .pl-x{width:40px;height:40px;flex:none;border:0;border-radius:10px;background:none;color:var(--text2);cursor:pointer;display:grid;place-items:center}
+    .pl-x:hover{background:var(--surface-2)}
+    .pl-dtitle{display:flex;align-items:flex-start;gap:12px}
+    .pl-dtitle h3{flex:1;min-width:0;margin:6px 0 0;font-size:21px;line-height:1.3;overflow-wrap:anywhere}
+    .pl-ddesc{margin:0;color:var(--text2);line-height:1.55;overflow-wrap:anywhere}
+    .pl-note{padding:10px 12px;border-radius:12px;background:var(--surface-2);color:var(--text2);font-size:15px}
+    .pl-note.bad{background:var(--danger-wash);color:var(--red);overflow-wrap:anywhere}
+    .pl-blk{display:flex;flex-direction:column;gap:8px;padding-top:14px;border-top:1px solid var(--hairline)}
+    .pl-cap{font-size:13px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--text3)}
+    .pl-permbox{display:flex;align-items:flex-start;gap:10px}
+    .pl-permbox .ic{margin-top:3px}
+    .pl-permbox b{display:block}
+    .pl-permbox p{margin:2px 0 0;color:var(--text2);font-size:15px}
+    .pl-cmds{display:flex;flex-wrap:wrap;gap:6px}
+    .pl-cmd{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:8px;background:var(--surface-2);color:var(--text2);font-family:var(--mono);font-size:13px;overflow-wrap:anywhere}
+    .pl-cmd .ic{width:13px;height:13px}
+    .pl-kv{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:32px;font-size:15px}
+    .pl-kv > span:first-child{flex:none;color:var(--text3)}
+    .pl-kv > span:last-child{min-width:0;text-align:right;overflow-wrap:anywhere}
+    .pl-kv code{font-family:var(--mono);font-size:13px}
+    .pl-acts{display:flex;flex-wrap:wrap;gap:8px}
+    .pl-sheet{position:fixed;z-index:61;left:50%;top:50%;transform:translate(-50%,-50%);width:min(420px,calc(100vw - 32px));max-height:86vh;overflow-y:auto;background:var(--panel-solid);border:1px solid var(--hairline);border-radius:18px;box-shadow:var(--shadow-3);padding:14px;font-size:16px;color:var(--text)}
+    .pl-sheet-h{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:0 2px 0 6px}
+    .pl-sheet-h b{font-size:18px;overflow-wrap:anywhere}
+    .pl-opt{display:flex;align-items:flex-start;gap:14px;width:100%;padding:12px;border:0;border-radius:12px;background:none;color:var(--text);font:inherit;text-align:left;cursor:pointer}
+    .pl-opt:hover{background:var(--surface-2)}
+    .pl-opt .pl-mic{width:42px;height:42px}
+    .pl-opt.first .pl-mic{background:var(--accent-wash-2);color:var(--accent)}
+    .pl-opt b{display:block;font-size:16px}
+    .pl-opt span span{color:var(--text3);font-size:14.5px}
+    .pl-sheet-foot{display:flex;padding:8px 12px 2px;color:var(--text3);font-size:14px}
+    .pl-confirm p{margin:6px 6px 14px;color:var(--text2)}
+    .pl-confirm .pl-acts{justify-content:flex-end}
+    .pl-toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);z-index:80;max-width:calc(100vw - 32px);padding:12px 16px;border-radius:12px;background:var(--text);color:var(--bg);font-size:15px;box-shadow:var(--shadow-2);display:flex;align-items:center;gap:14px}
+    .pl-toast[hidden]{display:none}
+    .pl-toast button{border:0;background:none;color:var(--accent);font:inherit;font-weight:700;cursor:pointer;padding:4px}
+    @media (max-width: 860px){
+      .pl-desk{display:block}
+      .pl-side{display:none}
+      .pl-top{top:-16px;margin-top:-16px;padding-top:12px}
+      .pl-head h2{font-size:22px}
+      .pl-head .pl-addbtn{display:none}
+      .pl-head .pl-btn{min-height:40px;padding:0 12px;font-size:15px}
+      .pl-chips{display:flex;gap:8px;overflow-x:auto;margin:12px -14px 0;padding:0 14px 2px;scrollbar-width:none}
+      .pl-chips::-webkit-scrollbar{display:none}
+      .pl-chipf{flex:none;display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:0 14px;border:1px solid var(--hairline);border-radius:999px;background:var(--surface-1);color:var(--text2);font:inherit;font-size:15px;font-weight:600;cursor:pointer}
+      .pl-chipf[aria-pressed="true"]{background:var(--text);border-color:var(--text);color:var(--bg)}
+      .pl-chipf[aria-pressed="true"] .pl-n{color:inherit;opacity:.7}
+      .pl-nm{font-size:17px}
+      .pl-ds{font-size:15px;-webkit-line-clamp:2}
+      .pl-rmain{padding:14px 4px 14px 14px}
+      .pl-mrow{flex-wrap:wrap}
+      .pl-mrow > .pl-btn{margin-left:54px}
+      .pl-fab{display:grid;place-items:center;position:fixed;right:max(18px,env(safe-area-inset-right,0px));bottom:calc(18px + env(safe-area-inset-bottom,0px));z-index:20;width:56px;height:56px;border-radius:50%;border:0;background:var(--accent-solid);color:var(--on-accent);cursor:pointer;box-shadow:var(--shadow-2)}
+      .pl-fab .ic{width:26px;height:26px}
+      .pl-drawer{top:auto;left:0;width:100vw;max-height:88vh;border-left:0;border-top:1px solid var(--hairline);border-radius:20px 20px 0 0;padding-top:10px}
+      .pl-toast{bottom:calc(90px + env(safe-area-inset-bottom,0px))}
+    }
+    @media (prefers-reduced-motion: reduce){.pl-tr,.pl-kn,.pl-fold .ic{transition:none}}`;
+    const st = document.createElement("style"); st.id = "pl-css"; st.textContent = css; document.head.appendChild(st);
+  }
+
   async function renderPlugins(el) {
     _injectExtraCss();
-    const myGen = _renderGen;   // chống race: đổi trang → load dở tự bỏ
-    el.innerHTML = `<div class="cview-section"><div class="empty">${esc(t("common.loading"))}</div></div>`;
+    _injectPluginCss();
+    const myGen = _renderGen;   // a page switch bumps _renderGen: a late load must not draw into the next page
+    el.innerHTML = `<div class="empty pg-loading">${esc(t("common.loading"))}</div>`;
+    const tt = (k, o) => window.t(k, o);
 
-    const SRC = { bundled: ["Có sẵn", "var(--green)"], pack: ["Từ gói", "var(--accent, #7c5cff)"], user: ["Toàn cục", "var(--link-ink)"], vault: ["Brain này", "var(--warn-ink)"] };
-    const srcBadge = (s) => {
-      const [t, c] = SRC[s] || [s, "var(--text3)"];
-      return `<span style="font-size:11px;padding:2px 7px;border-radius:99px;border:1px solid ${c}55;color:${c}">${esc(t)}</span>`;
+    const PERM = {
+      readonly: { label: "cs.pl_perm_readonly", long: "cs.pl_perm_readonly_long", icon: "eye" },
+      safe: { label: "cs.pl_perm_safe", long: "cs.pl_perm_safe_long", icon: "pencil" },
+      full: { label: "cs.pl_perm_full", long: "cs.pl_perm_full_long", icon: "send" },
     };
-    // Tham số thứ hai là TÊN icon, không phải HTML: giữ esc() bắt buộc cho phần
-    // chữ nên không thể vô tình nhét HTML thô vào qua đường này.
-    const chip = (t, iconName) => `<span style="font-size:11px;padding:2px 7px;border-radius:6px;background:var(--surface-2);color:var(--text2);margin:0 4px 4px 0;display:inline-block">${iconName ? ic(iconName) + " " : ""}${esc(t)}</span>`;
-    const MM = { readonly: "chỉ đọc", safe: "ghi (safe)", full: "toàn quyền" };
+    const permOf = (p) => (PERM[p.min_mode] ? p.min_mode : "readonly");
+    // User and vault plugins are both "yours"; the vault ones also carry a "this brain" tag.
+    const srcOf = (p) => p.source === "bundled" ? "bundled" : p.source === "pack" ? "pack" : "mine";
+    const stateOf = (p) => p.error ? "err" : p.enabled ? "on" : "off";
+    const VIEWS = [
+      { k: "all", label: "cs.pl_f_all", icon: "layers" },
+      { k: "on", label: "cs.pl_f_on", icon: "circle-check" },
+      { k: "off", label: "cs.pl_f_off", icon: "circle" },
+      { k: "err", label: "cs.pl_f_err", icon: "triangle-alert" },
+      { k: "mine", label: "cs.pl_grp_mine", icon: "user", sec: "cs.pl_sec_source" },
+      { k: "pack", label: "cs.pl_grp_pack", icon: "package" },
+      { k: "bundled", label: "cs.pl_v_bundled", title: "cs.pl_grp_bundled", icon: "sparkle" },
+      { k: "machine", label: "cs.pl_v_machine", chip: "cs.pl_v_machine_short", icon: "cpu", sec: "cs.pl_sec_machine" },
+    ];
+    const SRC_ICON = { mine: "user", pack: "package", bundled: "sparkle" };
+    // Views that mix sources: there a row says where it comes from with a tag. Built-in is the default, so it gets none.
+    const MIXED = new Set(["all", "on", "off", "err"]);
+    const ui = { q: "", data: null, tools: [], refocus: "", rmOpen: false, openSlug: "" };
 
-    function card(p) {
-      const status = p.error ? `<span style="color:var(--red)">${WARN_ICON} lỗi</span>`
-        : p.gated ? `<span style="color:var(--warn-ink)">${WARN_ICON} chờ bật env</span>`
-        : p.loaded ? `<span style="color:var(--green)">● đang chạy</span>`
-        : p.enabled ? `<span style="color:var(--warn-ink)">● bật (chưa nạp)</span>`
-        : `<span style="color:var(--text3)">○ tắt</span>`;
-      const meta = [MM[p.min_mode] ? `quyền tối thiểu: ${MM[p.min_mode]}` : "",
-                    p.version ? `v${esc(p.version)}` : "", p.author ? esc(p.author) : ""].filter(Boolean).join(" · ");
-      const chips = (p.tools || []).map(t => chip(t, "wrench")).join("") + (p.hooks || []).map(h => chip(h, "webhook")).join("");
-      const div = document.createElement("div");
-      div.className = "wf-card" + (p.loaded ? "" : " off");
-      div.innerHTML = `
-        <div class="wf-top">
-          <div class="wf-name">${ic("puzzle")} ${esc(p.name)} <span class="dim" style="font-size:12px">${esc(p.slug)}</span> ${srcBadge(p.source)}</div>
-          <div>${status}</div>
-        </div>
-        <div class="wf-desc">${esc(p.description || "")}</div>
-        <div class="wf-steps">${meta}${chips ? `<div style="margin-top:8px">${chips}</div>` : ""}${p.error ? `<div style="margin-top:6px;color:var(--red)">${esc(p.error)}</div>` : ""}</div>
-        <div class="wf-actions">${p.source === "pack"
-            ? `<button class="s-btn-ghost" data-goto-packs="1">Quản lý ở VMOS Store</button>`
-            : p.removed
-              ? `<button class="s-btn-ghost undel">Cài lại</button>`
-              : `<button class="s-btn-ghost tgl">${p.enabled ? "Tắt" : "Bật"}</button>
-                 <button class="s-btn-ghost del" style="color:var(--red)">Gỡ</button>`}</div>`;
-      // Plugin đến từ gói thì bật/tắt và gỡ đều làm ở Kho cài đặt - nó đi theo cả gói, và có
-      // đúng MỘT chỗ gỡ thì người dùng không phải đoán gỡ ở đâu mới là gỡ thật.
-      const nutGoto = div.querySelector("[data-goto-packs]");
-      if (nutGoto) nutGoto.onclick = () => {
-        const s = window.Alpine && Alpine.store("nav");
-        if (s && s.go) s.go("packs");
-      };
-      // "Gỡ" khác "Tắt" ở Ý ĐỊNH, nên thẻ rời hẳn khỏi danh sách chính chứ không chỉ mờ đi.
-      // Không xoá file trong bản cài: cây code read-only trên Docker, và git pull sẽ mọc lại.
-      const doiGo = async (go) => {
-        const fd = new FormData();
-        fd.append("slug", p.slug); fd.append("removed", go ? "1" : "0"); fd.append("brain", fbrain());
-        let r = {}; try { r = await (await fetch("/plugins/remove", { method: "POST", body: fd })).json(); } catch (e) { r = { error: e.message }; }
-        if (r && r.error) alert(r.error);
-        load();
-      };
-      const nutDel = div.querySelector(".del");
-      if (nutDel) nutDel.onclick = () => {
-        if (confirm(`Gỡ plugin "${p.name}"?
+    // Accent-insensitive, every word must match somewhere: "lich dang" finds "Lịch đăng bài".
+    const haystack = (p) => _vtNoAccent([p.name, p.slug, p.description, p.author,
+      (p.tools || []).join(" "), (p.hooks || []).join(" ")].join(" "));
+    const matches = (p, words) => { const h = haystack(p); return words.every(w => h.includes(w)); };
+    const typed = () => _vtNoAccent(ui.q).split(/\s+/).filter(Boolean);
+    const plugins = () => (ui.data && ui.data.plugins) || [];
+    const findP = (slug) => plugins().find(p => p.slug === slug);
+    const inView = (p, k) => (MIXED.has(k) ? (k === "all" || stateOf(p) === k) : srcOf(p) === k);
+    const count = (k) => k === "machine" ? ui.tools.length : plugins().filter(p => !p.removed && inView(p, k)).length;
 
-Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. Công cụ của nó sẽ biến khỏi mọi bộ não.`)) doiGo(true);
-      };
-      const nutUn = div.querySelector(".undel");
-      if (nutUn) nutUn.onclick = () => doiGo(false);
-      const nutTgl = div.querySelector(".tgl");
-      if (nutTgl) nutTgl.onclick = async () => {
-        const fd = new FormData();
-        fd.append("slug", p.slug); fd.append("enabled", p.enabled ? "0" : "1"); fd.append("brain", fbrain());
-        let r = {}; try { r = await (await fetch("/plugins/toggle", { method: "POST", body: fd })).json(); } catch (e) { r = { error: e.message }; }
-        if (r && r.error) alert(r.error);
-        else if (r && r.note) alert(r.note);
-        load();
-      };
-      return div;
+    // ---------- toast and layers (drawer, sheets) hang off <body>, so leaving the page removes them ----------
+    let layer = null, lastFocus = null, toastEl = null, toastTimer = 0;
+    function closeLayer(quiet) {
+      if (!layer) return;
+      layer.remove(); layer = null; ui.openSlug = "";
+      if (!quiet && lastFocus && lastFocus.isConnected) { try { lastFocus.focus({ preventScroll: true }); } catch (e) {} }
+    }
+    function openLayer(html) {
+      const keep = layer ? lastFocus : document.activeElement;
+      closeLayer(true);
+      lastFocus = keep;
+      layer = document.createElement("div");
+      layer.className = "pl-layer";
+      layer.innerHTML = `<div class="pl-scrim" data-close></div>${html}`;
+      layer.addEventListener("click", onClick);
+      document.body.appendChild(layer);
+      const f = layer.querySelector("[data-autofocus]") || layer.querySelector(".pl-x") || layer.querySelector("button");
+      if (f) { try { f.focus({ preventScroll: true }); } catch (e) {} }
+    }
+    function toast(msg, undo) {
+      if (!toastEl || !toastEl.isConnected) {
+        toastEl = document.createElement("div");
+        toastEl.className = "pl-toast"; toastEl.setAttribute("role", "status");
+        document.body.appendChild(toastEl);
+      }
+      toastEl.innerHTML = `<span>${esc(msg)}</span>` + (undo ? `<button type="button">${esc(tt("cs.pl_undo"))}</button>` : "");
+      toastEl.hidden = false;
+      const b = toastEl.querySelector("button");
+      if (b) b.onclick = () => { toastEl.hidden = true; undo(); };
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { if (toastEl) toastEl.hidden = true; }, 5000);
+    }
+    const onKey = (e) => {
+      if (e.key !== "Escape") return;
+      if (layer) { e.preventDefault(); closeLayer(); }
+    };
+    document.addEventListener("keydown", onKey);
+    _pageLeave = () => {
+      closeLayer(true);
+      document.removeEventListener("keydown", onKey);
+      clearTimeout(_ctTimer); _ctTimer = null;
+      if (toastEl) toastEl.remove();
+    };
+
+    // ---------- rows ----------
+    const swHtml = (p) => `<button type="button" class="pl-sw" role="switch" aria-checked="${p.enabled ? "true" : "false"}" data-sw="${esc(p.slug)}" title="${esc(tt(p.enabled ? "studio.tog_on" : "studio.tog_off"))}" aria-label="${esc(tt("cs.pl_sw_aria", { ten: p.name }))}"><span class="pl-tr"><span class="pl-kn"></span></span></button>`;
+    function tagHtml(p) {
+      if (p.source === "vault") return `<span class="pl-tag mine">${esc(tt("cs.pl_src_vault"))}</span>`;
+      if (!MIXED.has(_plView)) return "";
+      if (srcOf(p) === "mine") return `<span class="pl-tag mine">${esc(tt("cs.pl_tag_mine"))}</span>`;
+      if (srcOf(p) === "pack") return `<span class="pl-tag pack">${esc(tt("cs.pl_tag_pack"))}</span>`;
+      return "";
+    }
+    function rowHtml(p) {
+      const pk = permOf(p);
+      const state = stateOf(p);
+      const st = p.error ? `<span class="pl-st bad">${esc(tt("cs.pl_st_err"))}</span>`
+        : p.gated ? `<span class="pl-st warn">${esc(tt("cs.pl_st_gated"))}</span>`
+        : (p.enabled && !p.loaded) ? `<span class="pl-st warn">${esc(tt("cs.pl_st_idle"))}</span>` : "";
+      const n = (p.tools || []).length;
+      // A store plugin follows its whole pack, so it is switched and removed in the store: no switch here, a small
+      // "By pack >" that opens the drawer with the way there.
+      const right = p.removed
+        ? `<button type="button" class="pl-btn sm ghost" data-restore="${esc(p.slug)}">${ic("undo-2")}${esc(tt("store.reinstall"))}</button>`
+        : p.source === "pack"
+          ? `<button type="button" class="pl-bypack" data-open="${esc(p.slug)}">${esc(tt("cs.pl_by_pack"))}${ic("chevron-right")}</button>`
+          : swHtml(p);
+      return `<div class="pl-row${state === "off" ? " off" : ""}" data-slug="${esc(p.slug)}">`
+        + `<button type="button" class="pl-rmain" data-open="${esc(p.slug)}">`
+        + `<span class="pl-nm">${esc(p.name)}</span>`
+        + (p.description ? `<span class="pl-ds">${esc(p.description)}</span>` : "")
+        + `<span class="pl-meta"><span class="p-${pk}"><i class="pl-dot"></i>${esc(tt(PERM[pk].label))}</span>`
+        + `<span>${esc(tt("cs.pl_n_cmds", { count: n }))}${(p.hooks || []).length ? " · " + esc(tt("cs.pl_has_hook")) : ""}</span>`
+        + st + tagHtml(p) + `</span></button>${right}</div>`;
+    }
+
+    // ---------- left column (desktop) and chips (phone): the same list of views ----------
+    function drawNav() {
+      const side = el.querySelector("#plSide"), chips = el.querySelector("#plChips");
+      if (!side || !chips) return;
+      const views = VIEWS.filter(v => !((v.k === "err" || v.k === "machine") && !count(v.k)));
+      if (!views.some(v => v.k === _plView)) _plView = "all";
+      let h = `<div class="pl-title">${esc(tt("page.plugins.label"))}</div>`;
+      views.forEach(v => {
+        if (v.sec) h += `<div class="pl-sec">${esc(tt(v.sec))}</div>`;
+        h += `<button type="button" class="pl-li${v.k === "err" ? " err" : ""}" data-view="${v.k}" aria-current="${_plView === v.k}">${ic(v.icon)}<span class="pl-lbl">${esc(tt(v.label))}</span><span class="pl-n">${count(v.k)}</span></button>`;
+      });
+      h += `<div class="pl-sfoot"><button type="button" class="pl-li" data-store>${ic("package")}<span class="pl-lbl">${esc(tt("cs.pl_open_store"))}</span>${ic("chevron-right")}</button></div>`;
+      side.innerHTML = h;
+      chips.innerHTML = views.map(v => `<button type="button" class="pl-chipf" data-view="${v.k}" aria-pressed="${_plView === v.k}">${esc(tt(v.chip || v.label))}<span class="pl-n">${count(v.k)}</span></button>`).join("");
+    }
+
+    // ---------- software on this machine ----------
+    function drawMachine(host) {
+      const ST = { san_sang: ["ok", "cs.ct_san_sang"], dang_cai: ["busy", "cs.ct_dang_cai"], chua_cai: ["none", "cs.ct_chua_cai"] };
+      const ICON = { browser: "globe", local_ear: "mic" };
+      host.innerHTML = `<p class="pl-intro">${esc(tt("cs.ct_intro"))}</p><div class="pl-list">` + ui.tools.map(ct => {
+        const s = ST[ct.trang_thai] || ST.chua_cai;
+        const size = ct.dung_luong || (ct.trang_thai === "chua_cai" ? ct.dung_luong_uoc : "") || "";
+        // Server description: two clamped lines, the full text in (i) when it is long (0.214.0).
+        const longD = (ct.mo_ta || "").length > 100;
+        const btn = ct.trang_thai === "dang_cai"
+          ? `<button type="button" class="pl-btn sm ghost" disabled>${esc(tt("cs.ct_dang_cai"))}</button>`
+          : ct.go_duoc ? `<button type="button" class="pl-btn sm ghost" data-mrm="${esc(ct.id)}">${esc(tt("cs.ct_go"))}</button>`
+          : ct.trang_thai === "chua_cai" ? `<button type="button" class="pl-btn sm pri" data-minst="${esc(ct.id)}">${esc(tt(ct.loi ? "cs.ct_cai_lai" : "cs.ct_cai"))}</button>` : "";
+        return `<div class="pl-mrow"><span class="pl-mic">${ic(ICON[ct.id] || "cpu")}</span><div class="pl-mbody">`
+          + `<span class="pl-nm">${esc(ct.ten)}${longD ? infoBtn() : ""}</span>${longD ? infoBody(esc(ct.mo_ta)) : ""}`
+          + (ct.mo_ta ? `<span class="pl-ds two">${esc(ct.mo_ta)}</span>` : "")
+          + `<span class="pl-mst ${s[0]}"><i class="pl-dot"></i>${esc(tt(s[1]))}${size ? " · " + esc(size) : ""}</span>`
+          + (ct.ly_do ? `<span class="pl-why">${esc(ct.ly_do)}</span>` : "")
+          + (ct.tien_do && ct.trang_thai === "dang_cai" ? `<span class="pl-why busy">${esc(ct.tien_do)}</span>` : "")
+          + (ct.loi ? `<span class="pl-why bad">${esc(ct.loi)}</span>` : "")
+          + `</div>${btn}</div>`;
+      }).join("") + `</div>`;
+    }
+
+    // Redraws the list and the left column, never the search box: a toggle reloads the data, and rebuilding the box
+    // would drop what the person typed and the keyboard focus with it.
+    function drawList() {
+      const host = el.querySelector("#plCards");
+      if (!host || !ui.data) return;
+      drawNav();
+      const title = el.querySelector("#plTitle"), rm = el.querySelector("#plRemoved");
+      const machine = _plView === "machine";
+      el.querySelector("#plSearchBox").hidden = machine;
+      if (machine) {
+        title.textContent = tt("cs.pl_v_machine");
+        rm.innerHTML = "";
+        drawMachine(host);
+        return;
+      }
+      const words = typed();
+      const all = plugins().slice().sort((a, b) => (a.name || "").localeCompare(b.name || "", LOC()));
+      const shown = all.filter(p => !p.removed && inView(p, _plView) && (!words.length || matches(p, words)));
+      const v = VIEWS.find(x => x.k === _plView) || VIEWS[0];
+      title.innerHTML = `${esc(tt(v.title || v.label))}<small>${shown.length}</small>`;
+      if (!all.some(p => !p.removed)) {
+        host.innerHTML = `<div class="pl-empty">${esc(tt("cs.pl_empty_a"))} ${esc(ui.data.global_dir || tt("cs.pl_dir_fallback"))} ${esc(tt("cs.pl_empty_b"))}</div>`;
+      } else if (!shown.length) {
+        host.innerHTML = words.length
+          ? `<div class="pl-empty">${esc(tt("cs.pl_no_match", { q: ui.q.trim() }))}<br><button type="button" class="pl-btn sm" data-clear>${esc(tt("cs.pl_clear"))}</button></div>`
+          : _plView === "mine"
+            ? `<div class="pl-empty">${esc(tt("cs.pl_empty_mine"))}<br><button type="button" class="pl-btn sm" data-ask-chat>${ic("message-circle")}${esc(tt("cs.pl_empty_mine_btn"))}</button></div>`
+            : _plView === "pack"
+              ? `<div class="pl-empty">${esc(tt("cs.pl_no_match_f"))}<br><button type="button" class="pl-btn sm" data-store>${ic("package")}${esc(tt("cs.pl_open_store"))}</button></div>`
+              : `<div class="pl-empty">${esc(tt("cs.pl_no_match_f"))}</div>`;
+      } else {
+        host.innerHTML = `<div class="pl-list">${shown.map(rowHtml).join("")}</div>`;
+      }
+      // "Remove" differs from "off" in intent, so a removed plugin leaves the list for a folded section at the bottom.
+      const gone = all.filter(p => p.removed && (!words.length || matches(p, words)));
+      rm.innerHTML = !gone.length ? ""
+        : `<button type="button" class="pl-fold" data-fold aria-expanded="${ui.rmOpen}">${ic("chevron-right")}${esc(tt("cs.pl_removed_head"))} (${gone.length})</button>`
+          + (ui.rmOpen ? `<div class="pl-list">${gone.map(rowHtml).join("")}</div>` : "");
+      if (ui.refocus) {
+        const sw = el.querySelector(`.pl-row[data-slug="${CSS.escape(ui.refocus)}"] .pl-sw`);
+        ui.refocus = "";
+        if (sw) sw.focus({ preventScroll: true });
+      }
+    }
+
+    function setQuery(q) {
+      ui.q = q;
+      const inp = el.querySelector("#plSearch");
+      if (inp && inp.value !== q) inp.value = q;
+      const x = el.querySelector("#plClear");
+      if (x) x.hidden = !q;
+      drawList();
+    }
+
+    // ---------- drawer and sheets ----------
+    function openDetail(p) {
+      const pk = permOf(p), src = srcOf(p);
+      const head = p.source === "vault" ? tt("cs.pl_src_vault") : tt(src === "mine" ? "cs.pl_grp_mine" : src === "pack" ? "cs.pl_grp_pack" : "cs.pl_grp_bundled");
+      const cmds = (p.tools || []).map(x => `<span class="pl-cmd">${ic("wrench")}${esc(x)}</span>`).join("")
+        + (p.hooks || []).map(x => `<span class="pl-cmd">${ic("webhook")}${esc(x)}</span>`).join("");
+      const nCmds = (p.tools || []).length + (p.hooks || []).length;
+      const notes = (p.source === "pack" ? `<div class="pl-note">${esc(tt("cs.pl_d_pack_note"))}</div>` : "")
+        + (src === "mine" && !p.enabled && !p.removed ? `<div class="pl-note">${esc(tt("cs.pl_d_off_note"))}</div>` : "")
+        + (p.gated ? `<div class="pl-note">${esc(tt("cs.pl_gate_head"))}</div>` : "")
+        + (p.error ? `<div class="pl-note bad">${esc(p.error)}</div>` : "");
+      const kv = (k, v) => `<div class="pl-kv"><span>${esc(tt(k))}</span><span>${v}</span></div>`;
+      const facts = kv("cs.pl_d_slug", `<code>${esc(p.slug)}</code>`)
+        + (p.version ? kv("cs.pl_d_version", esc(p.version)) : "")
+        + (p.author ? kv("cs.pl_d_author", esc(p.author)) : "")
+        + (src === "mine" && p.dir ? kv("cs.pl_d_dir", `<code>${esc(p.dir)}</code>`) : "");
+      const acts = (p.page ? `<a class="pl-btn" href="${esc(safeHref(p.page))}" target="_blank" rel="noopener">${ic("external-link")}${esc(tt("cs.pl_open_page"))}</a>` : "")
+        + (p.source === "pack" ? `<button type="button" class="pl-btn" data-store>${ic("package")}${esc(tt("cs.pl_manage_store"))}</button>` : "")
+        + (p.removed ? `<button type="button" class="pl-btn" data-restore="${esc(p.slug)}">${ic("undo-2")}${esc(tt("store.reinstall"))}</button>` : "");
+      // The dangerous action stands alone at the very end.
+      const danger = p.source === "pack" || p.removed ? ""
+        : `<div class="pl-blk"><div class="pl-acts"><button type="button" class="pl-btn ghost danger" data-rm="${esc(p.slug)}">${ic("trash-2")}${esc(tt("cs.pl_d_remove"))}</button></div></div>`;
+      openLayer(`<aside class="pl-drawer" role="dialog" aria-modal="true" aria-label="${esc(p.name)}">`
+        + `<div class="pl-dh"><span>${ic(SRC_ICON[src])}${esc(head)}</span><button type="button" class="pl-x" data-close aria-label="${esc(tt("common.close"))}">${ic("x")}</button></div>`
+        + `<div class="pl-dtitle"><h3>${esc(p.name)}</h3>${p.source === "pack" || p.removed ? "" : swHtml(p)}</div>`
+        + notes
+        + (p.description ? `<p class="pl-ddesc">${esc(p.description)}</p>` : "")
+        + `<div class="pl-blk"><span class="pl-cap">${esc(tt("cs.pl_d_perm"))}</span><div class="pl-permbox p-${pk}">${ic(PERM[pk].icon)}<div><b>${esc(tt(PERM[pk].label))}</b><p>${esc(tt(PERM[pk].long))}</p></div></div></div>`
+        + (nCmds ? `<div class="pl-blk"><span class="pl-cap">${esc(tt("cs.pl_d_cmds", { count: nCmds }))}</span><div class="pl-cmds">${cmds}</div></div>` : "")
+        + `<div class="pl-blk">${facts}</div>`
+        + (acts ? `<div class="pl-acts">${acts}</div>` : "")
+        + danger + `</aside>`);
+      ui.openSlug = p.slug;
+    }
+
+    function openAdd() {
+      const dir = esc((ui.data && ui.data.global_dir) || "");
+      openLayer(`<div class="pl-sheet" role="dialog" aria-modal="true" aria-label="${esc(tt("cs.pl_add"))}">`
+        + `<div class="pl-sheet-h"><b>${esc(tt("cs.pl_add"))}</b><button type="button" class="pl-x" data-close aria-label="${esc(tt("common.close"))}">${ic("x")}</button></div>`
+        + `<button type="button" class="pl-opt first" data-store data-autofocus><span class="pl-mic">${ic("package")}</span><span><b>${esc(tt("cs.pl_add_store_t"))}</b><span>${esc(tt("cs.pl_add_store_d"))}</span></span></button>`
+        + `<button type="button" class="pl-opt" data-ask-chat><span class="pl-mic">${ic("message-circle")}</span><span><b>${esc(tt("cs.pl_add_chat_t"))}</b><span>${esc(tt("cs.pl_add_chat_d"))}</span></span></button>`
+        + `<button type="button" class="pl-opt" data-zip><span class="pl-mic">${ic("file-up")}</span><span><b>${esc(tt("plzip.btn"))}</b><span>${esc(tt("cs.pl_add_zip_d"))}</span></span></button>`
+        + `<div class="pl-sheet-foot">${infoPair(`${esc(tt("cs.pl_dir_a"))} <code>${dir}</code> ${esc(tt("cs.pl_dir_b"))} <code>plugin.yaml</code> + <code>plugin.py</code>${esc(tt("cs.pl_dir_c"))}<br>${esc(tt("cs.pl_intro_a"))} <b>tool</b> ${esc(tt("cs.pl_intro_b"))} <b>hook</b> ${esc(tt("cs.pl_intro_c"))}<br><br>${esc(tt("plzip.btn_info"))}`)}</div></div>`);
+    }
+
+    function confirmSheet(title, body, yesAttr, yesLabel) {
+      openLayer(`<div class="pl-sheet pl-confirm" role="alertdialog" aria-modal="true" aria-label="${esc(title)}">`
+        + `<div class="pl-sheet-h"><b>${esc(title)}</b></div><p>${esc(body)}</p>`
+        + `<div class="pl-acts"><button type="button" class="pl-btn ghost" data-close data-autofocus>${esc(tt("common.cancel"))}</button>`
+        + `<button type="button" class="pl-btn danger" ${yesAttr}>${ic("trash-2")}${esc(yesLabel)}</button></div></div>`);
+    }
+
+    // ---------- actions ----------
+    const post = async (url, fields) => {
+      const fd = new FormData();
+      Object.entries(fields).forEach(([k, v]) => fd.append(k, v));
+      fd.append("brain", fbrain());
+      try { return await (await fetch(url, { method: "POST", body: fd })).json(); } catch (e) { return { error: e.message }; }
+    };
+    async function toggle(p, btn) {
+      if (btn) btn.disabled = true;
+      ui.refocus = p.slug;   // the row is redrawn: hand the keyboard focus to its new switch
+      const r = await post("/plugins/toggle", { slug: p.slug, enabled: p.enabled ? "0" : "1" });
+      if (r && r.error) alert(r.error);
+      else if (r && r.note) alert(r.note);
+      else toast(tt(p.enabled ? "cs.pl_t_off" : "cs.pl_t_on", { ten: p.name }));
+      await load();
+    }
+    // Remove does not delete the files of the install: the code tree is read-only on Docker, and a git pull would bring
+    // them back. The plugin is marked removed and its tools leave every brain.
+    async function setRemoved(p, removed) {
+      const r = await post("/plugins/remove", { slug: p.slug, removed: removed ? "1" : "0" });
+      if (r && r.error) { alert(r.error); return load(); }
+      if (removed) toast(tt("cs.pl_t_removed", { ten: p.name }), () => setRemoved(p, false));
+      else toast(tt("cs.pl_t_restored", { ten: p.name }));
+      await load();
+    }
+    async function machineAction(id, what) {
+      try {
+        await fetch(`/tools/optional/${what}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }) });
+      } catch (e) {}
+      await loadTools();
+    }
+    function pickZip() {
+      // Called straight from the click: the browser opens a file picker only inside the user's gesture. packs.js is
+      // already loaded when this page draws (NHOM_TRANG.plugins).
+      if (!window.JavisPacks || !window.JavisPacks.caiPluginZip) return;
+      window.JavisPacks.caiPluginZip({
+        brain: fbrain(), maxMb: (ui.data && ui.data.zip_max_mb) || 25,
+        // After an install: clear search and filter so the new (off) row shows, focus its switch.
+        xong: (r) => {
+          _plView = "all";
+          setQuery("");
+          if (r && r.kind === "plugin" && r.slug) ui.refocus = r.slug;
+          load();
+        },
+      });
+    }
+    const goStore = () => _goiNhom("packs", () => {
+      // Pass this page too, so the store draws a way back here.
+      if (window.JavisPacks && window.JavisPacks.moKho) window.JavisPacks.moKho("tool", "plugins", VIEW_META.plugins ? VIEW_META.plugins.label : "plugins");
+      else { const s = window.Alpine && Alpine.store("nav"); if (s && s.go) s.go("packs"); }
+    });
+    // "Ask Javis in chat": opens the chat with a started sentence, never sends it, and never overwrites a draft.
+    function askInChat() {
+      const s = window.Alpine && Alpine.store("nav");
+      if (s && s.go) s.go("chat");
+      setTimeout(() => {
+        const inp = document.getElementById("chatInput");
+        if (!inp) return;
+        if (!inp.value.trim()) { inp.value = tt("cs.pl_chat_prompt"); inp.dispatchEvent(new Event("input", { bubbles: true })); }
+        try { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); } catch (e) {}
+      }, 150);
+    }
+
+    // One click handler for the page and for whatever layer is open.
+    function onClick(e) {
+      const b = e.target.closest("button, [data-close]");
+      if (!b) return;
+      const d = b.dataset;
+      if (d.view) {
+        _plView = d.view;
+        setQuery("");
+        el.scrollTop = 0;
+        return;
+      }
+      if (d.sw) { const p = findP(d.sw); if (p) toggle(p, b); return; }
+      if (d.open) { const p = findP(d.open); if (p) openDetail(p); return; }
+      if (d.add !== undefined) { openAdd(); return; }
+      if (d.close !== undefined) { closeLayer(); return; }
+      if (d.zip !== undefined) { closeLayer(true); pickZip(); return; }
+      if (d.store !== undefined) { closeLayer(true); goStore(); return; }
+      if (d.askChat !== undefined) { closeLayer(true); askInChat(); return; }
+      if (d.rm) {
+        const p = findP(d.rm);
+        if (p) confirmSheet(tt("cs.pl_rm_q", { ten: p.name }), tt("cs.pl_rm_body"), `data-rm-yes="${esc(p.slug)}"`, tt("cs.ct_go"));
+        return;
+      }
+      if (d.rmYes) { const p = findP(d.rmYes); closeLayer(true); if (p) setRemoved(p, true); return; }
+      if (d.restore) { const p = findP(d.restore); closeLayer(true); if (p) setRemoved(p, false); return; }
+      if (d.fold !== undefined) { ui.rmOpen = !ui.rmOpen; drawList(); const f = el.querySelector("[data-fold]"); if (f) f.focus(); return; }
+      if (d.clear !== undefined) { setQuery(""); return; }
+      if (d.mrm) {
+        const ct = ui.tools.find(x => x.id === d.mrm);
+        if (ct) confirmSheet(tt("cs.ct_rm_q", { ten: ct.ten }), tt("cs.ct_rm_body"), `data-mrm-yes="${esc(ct.id)}"`, tt("cs.ct_go"));
+        return;
+      }
+      if (d.mrmYes) { closeLayer(true); machineAction(d.mrmYes, "remove"); return; }
+      if (d.minst) { b.disabled = true; b.textContent = tt("cs.ct_dang_cai"); machineAction(d.minst, "install"); return; }
+    }
+
+    // ---------- shell, built once per visit ----------
+    function buildShell() {
+      const ph = esc(tt("cs.pl_search_ph"));
+      el.innerHTML = `<div class="pl-root"><div class="pl-desk">`
+        + `<nav class="pl-side" id="plSide" aria-label="${esc(tt("cs.pl_filter_aria"))}"></nav>`
+        + `<div class="pl-main"><div class="pl-top">`
+        +   `<div class="pl-head"><h2 id="plTitle"></h2>`
+        +     `<button type="button" class="pl-btn" data-zip>${ic("file-up")}<span>${esc(tt("plzip.btn"))}</span></button>`
+        +     `<button type="button" class="pl-btn pri pl-addbtn" data-add>${ic("plus")}<span>${esc(tt("cs.pl_add"))}</span></button></div>`
+        +   `<label class="pl-search" id="plSearchBox">${ic("search")}<input type="search" id="plSearch" autocomplete="off" spellcheck="false" placeholder="${ph}" aria-label="${ph}">`
+        +     `<button type="button" class="pl-clear" id="plClear" aria-label="${esc(tt("cs.pl_clear"))}" title="${esc(tt("cs.pl_clear"))}" hidden>${ic("x")}</button></label>`
+        +   `<div class="pl-chips" id="plChips" role="group" aria-label="${esc(tt("cs.pl_filter_aria"))}"></div>`
+        + `</div><div id="plGate"></div><div id="plCards"></div><div id="plRemoved"></div></div></div>`
+        + `<button type="button" class="pl-fab" data-add aria-label="${esc(tt("cs.pl_add"))}">${ic("plus")}</button></div>`;
+      el.addEventListener("click", onClick);
+      const inp = el.querySelector("#plSearch");
+      inp.addEventListener("input", () => setQuery(inp.value));
+      inp.addEventListener("keydown", (e) => { if (e.key === "Escape" && inp.value) { e.preventDefault(); e.stopPropagation(); setQuery(""); } });
+      el.querySelector("#plClear").onclick = (e) => { e.stopPropagation(); setQuery(""); inp.focus(); };
+    }
+
+    async function loadTools() {
+      clearTimeout(_ctTimer); _ctTimer = null;
+      let d = null;
+      try { d = await (await fetch("/tools/optional")).json(); } catch (e) {}
+      if (myGen !== _renderGen) return;
+      ui.tools = (d && d.ok && d.tools) || [];
+      const installing = ui.tools.some(x => x.trang_thai === "dang_cai");
+      // Ask again only while a download runs; a loop on a page nobody watches only costs battery.
+      if (installing) _ctTimer = setTimeout(loadTools, 2000);
+      drawList();
     }
 
     async function load() {
@@ -2102,644 +2314,74 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
       let d = { plugins: [] };
       try { d = await (await fetch(`/plugins?brain=${encodeURIComponent(fbrain())}`)).json(); } catch (e) {}
       if (myGen !== _renderGen) return;
-      const intro = `<p class="jx-page-lead" style="margin-bottom:12px">Plugin thêm <b>tool</b> (công cụ engine gọi được) và <b>hook</b> native cho VMOS mà không sửa lõi - dùng được ở MỌI engine (Claude Code, Codex, API) qua hub, tôn trọng 3 mức quyền như tool khác.</p>`;
-      const gateBanner = (!d.user_gate) ? `<div style="margin-bottom:14px;padding:11px 13px;border:1px solid rgba(224,160,74,.5);border-radius:10px;background:rgba(224,160,74,.08);color:var(--warn-ink);font-size:13px;line-height:1.55"><b>${WARN_ICON} Plugin do bạn cài đang bị chặn.</b> Plugin toàn cục/brain chạy code Python thật trong server nên mặc định TẮT. Để bật: đặt biến môi trường <code>JAVIS_ENABLE_USER_PLUGINS=true</code> rồi khởi động lại VMOS. Plugin có sẵn (bundled) vẫn chạy bình thường.</div>` : "";
-      const dirHint = `<p style="color:var(--text3);font-size:12.5px;margin:0 0 14px">Thả plugin TOÀN CỤC (dùng cho MỌI brain) vào <code>${esc(d.global_dir || "")}</code> · mỗi plugin gồm <code>plugin.yaml</code> + <code>plugin.py</code>. Hoặc bảo VMOS trong khung chat: "tạo plugin ...".</p>`;
-      const plugins = (d.plugins || []).slice();
-      const order = { bundled: 0, user: 1, vault: 2 };
-      plugins.sort((a, b) => (order[a.source] ?? 9) - (order[b.source] ?? 9) || (a.name || "").localeCompare(b.name || ""));
-      const wrap = document.createElement("div");
-      wrap.className = "cview-page";
-      wrap.innerHTML = intro + gateBanner + dirHint + `<div id="plCards" class="wf-list"></div>`;
-      const host = wrap.querySelector("#plCards");
-      const conDung = plugins.filter(p => !p.removed);
-      const daGo = plugins.filter(p => p.removed);
-      if (!conDung.length) host.innerHTML = `<div class="empty">Chưa có plugin nào. Thả một thư mục plugin vào ${esc(d.global_dir || "thư mục plugins toàn cục")} rồi tải lại.</div>`;
-      else conDung.forEach(p => host.appendChild(card(p)));
-      if (daGo.length) {
-        const det = document.createElement("details");
-        det.style.marginTop = "18px";
-        det.innerHTML = `<summary style="cursor:pointer;color:var(--text3)">◆ Đã gỡ <span style="opacity:.7">${daGo.length} plugin - bấm để xem</span></summary><div id="plGo" style="margin-top:10px"></div>`;
-        wrap.appendChild(det);
-        const hostGo = det.querySelector("#plGo");
-        daGo.forEach(p => hostGo.appendChild(card(p)));
+      const first = !ui.data;
+      ui.data = d;
+      if (first || !document.getElementById("plCards")) buildShell();
+      const gate = el.querySelector("#plGate");
+      if (gate) gate.innerHTML = (!d.user_gate) ? `<div class="pl-gate">${WARN_ICON}<b>${esc(tt("cs.pl_gate_head"))}</b>${infoBtn()}${infoBody(`${esc(tt("cs.pl_gate_a"))} <code>JAVIS_ENABLE_USER_PLUGINS=false</code> ${esc(tt("cs.pl_gate_b"))}`)}</div>` : "";
+      drawList();
+      // The drawer shows what the server says now (a switch flipped inside it, an error that appeared).
+      if (ui.openSlug && layer && layer.querySelector(".pl-drawer")) {
+        const p = findP(ui.openSlug);
+        if (p && !p.removed) {
+          openDetail(p);
+          const sw = layer && layer.querySelector(".pl-sw");
+          if (sw) sw.focus({ preventScroll: true });
+        } else closeLayer(true);
       }
-      el.innerHTML = "";
-      const tab = hangTabKho("plugins");
-      if (tab) el.appendChild(tab);
-      el.appendChild(wrap);
     }
     load();
+    loadTools();
   }
 
-  async function renderSelfImprove(el) {
+  // ============================================
+  // Trang Webhook (0.204.0): tách khỏi trang Việc định kỳ. Webhook là cửa vào cho sự kiện từ bên ngoài
+  // (form, thanh toán), không phải việc chạy theo giờ, nên đứng thành một mục riêng trong nhóm Kết nối.
+  // Phần ruột vẫn là dashboard/webhooks.js (0.198.0).
+  // ============================================
+  const WH_TAB_KEY = "javis.webhooks.tab";
+  async function renderWebhooks(el) {
     _injectExtraCss();
-    const myGen = _renderGen;   // chống race: đổi trang → mọi loadLoops/loadLog dở tự bỏ
-    let pollTimer = null;       // 1 chuỗi poll duy nhất (clearTimeout trước khi đặt lại)
-    el.innerHTML = `<div class="cview-section"><div class="empty">${esc(t("common.loading"))}</div></div>`;
-    const GNAME = { business: "Kinh doanh", brain: "Bộ não", product: "Cải thiện VMOS", custom: "Tự định nghĩa" };
-    const fmtT = ts => ts ? new Date(ts * 1000).toLocaleTimeString(LOC(), { hour: "2-digit", minute: "2-digit" }) : "-";
-    // Giờ TRẦN (chỉ "07:00") không cho biết là hôm nay, mai hay tuần sau - nhìn thẻ việc vẫn
-    // không biết bao giờ nó chạy. fmtWhen luôn nói rõ NGÀY khi không phải hôm nay.
-    function fmtWhen(ts) {
-      if (!ts) return "-";
-      const d = new Date(ts * 1000), now = new Date();
-      const hm = d.toLocaleTimeString(LOC(), { hour: "2-digit", minute: "2-digit" });
-      const day = x => `${x.getFullYear()}-${x.getMonth()}-${x.getDate()}`;
-      const tomorrow = new Date(now.getTime() + 86400000);
-      if (day(d) === day(now)) return `hôm nay ${hm}`;
-      if (day(d) === day(tomorrow)) return `mai ${hm}`;
-      return `${hm} ${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}`;
+    const myGen = _renderGen;
+    if (!window.JavisWebhooks) {
+      el.innerHTML = placeholder("webhooks", window.t("cs.mod_not_ready", { ten: "webhooks.js" }));
+      return;
     }
-    // "còn 2 giờ 15 phút" - trả lời đúng câu người dùng hỏi trong đầu: bao lâu nữa thì nó chạy.
-    function fmtLeft(ts) {
-      if (!ts) return "";
-      const s = Math.round(ts - Date.now() / 1000);
-      if (s <= 0) return "đang tới hạn";
-      if (s < 3600) return `còn ${Math.max(1, Math.round(s / 60))} phút`;
-      if (s < 86400) {
-        const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60);
-        return `còn ${h} giờ${m ? " " + m + " phút" : ""}`;
-      }
-      return `còn ${Math.round(s / 86400)} ngày`;
-    }
-
-    el.innerHTML = `<div class="cview-page">
-      <p class="jx-page-lead" style="margin-bottom:4px">Nhiều <b>loop</b> chạy ngầm: mỗi loop tự thức theo chu kỳ, làm <b>một việc</b> bạn mô tả, tự kiểm chứng rồi ghi log. Thực thi <b>tuần tự</b> (1 vòng/lúc). Loop <b>đọc được dữ liệu thật qua MCP</b> (POS, quảng cáo, lịch...) để làm việc, nhưng KHÔNG tự tạo đơn/tiêu tiền/đăng bài - chỉ ghi nháp để bạn duyệt.</p>
-      <div class="si-actions" style="margin-bottom:14px">
-        <button class="s-btn" id="lpNew">+ Thêm việc</button>
-        <button class="s-btn-ghost" id="lpStop">■ Dừng vòng đang chạy</button>
-      </div>
-      <div id="lpNotifyWarn" style="display:none;margin-bottom:12px;padding:10px 12px;border:1px solid rgba(224,102,74,.5);border-radius:8px;background:rgba(224,102,74,.08);font-size:13px;line-height:1.5"></div>
-      <div id="lpForm" style="display:none;margin-bottom:14px;padding:14px;border:1px solid var(--hairline);border-radius:10px;background:var(--surface-1)">
-        <input type="hidden" id="lpSlug">
-        <input type="hidden" id="lpRemId">
-        <div class="si-grid">
-          <div class="si-field"><label>Loại việc</label><div class="si-row" id="lpKind">
-            <button class="si-chip sel" data-kind="loop">${ic("repeat")} Việc lặp</button>
-            <button class="si-chip" data-kind="reminder">${ic("alarm-clock")} Nhắc hẹn</button></div></div>
-          <div class="si-field"><label>Tên</label><input id="lpName" placeholder="Ví dụ: Đọc email mỗi 2 tiếng"></div>
-          <div class="si-field si-span"><label id="lpBodyLabel">Mô tả nhiệm vụ (mỗi vòng VMOS làm đúng việc này)</label>
-            <textarea id="lpBody" placeholder="Ví dụ: Mỗi vòng đọc 1 source chưa xử lý trong 06 - Sources rồi đề xuất Wiki page nên tạo. Hoặc: đọc số đơn hôm nay qua MCP POS, nếu thấp thì soạn nháp 1 caption đẩy hàng vào 05 - Projects."></textarea></div>
-          <div id="lpLoopFields">
-            <div class="si-row" style="gap:14px;flex-wrap:wrap">
-              <div class="si-field"><label>Chế độ</label><div class="si-row" id="lpModes">
-                <button class="si-chip" data-mode="suggest">Đề xuất (chỉ đọc)</button>
-                <button class="si-chip" data-mode="auto">Tự làm (an toàn)</button>
-                <button class="si-chip" data-mode="full" style="border-color:rgba(224,102,74,.5)">${WARN_ICON} Toàn quyền</button></div></div>
-              <div class="si-field"><label>Chu kỳ (phút, tối thiểu 5)</label><input type="number" id="lpInterval" min="5" value="120" style="max-width:120px"></div>
-            </div>
-          </div>
-          <div id="lpRemFields" style="display:none">
-            <div class="si-row" style="gap:14px;flex-wrap:wrap">
-              <div class="si-field"><label>Khi nào</label><input id="lpRemWhen" placeholder="Ví dụ: 30 phút nữa · 8h30 · 0 7 * * * · 2026-07-20 09:00" style="min-width:260px"></div>
-              <div class="si-field"><label>Kiểu</label><div class="si-row" id="lpRemModes">
-                <button class="si-chip sel" data-rmode="notify">${ic("alarm-clock")} Chỉ nhắc</button>
-                <button class="si-chip" data-rmode="task">${ic("bot")} Tự làm rồi báo</button></div></div>
-              <div class="si-field" id="lpRemMqWrap" style="display:none"><label>Được phép làm gì</label><div class="si-row" id="lpRemMq">
-                <button class="si-chip" data-mq="suggest">Chỉ đọc</button>
-                <button class="si-chip" data-mq="auto">Ghi file</button>
-                <button class="si-chip sel" data-mq="full">Toàn quyền</button></div></div>
-            </div>
-            <div class="dim" style="font-size:12px;color:var(--text3);margin-top:4px">Nhắc một lần: "30 phút nữa", "8h30", "2026-07-20 09:00". Lặp theo giờ cố định: cron 5 trường (vd "0 7 * * *" = 7h sáng mỗi ngày). "Chỉ nhắc" = bắn tin nhắc bạn; "Tự làm rồi báo" = VMOS chạy đúng việc này rồi báo kết quả.</div>
-            <div id="lpRemMqWarn" style="display:none;margin-top:6px;padding:10px 12px;border:1px solid rgba(224,102,74,.5);border-radius:8px;background:rgba(224,102,74,.08);color:var(--red);font-size:13px;line-height:1.5">
-              <b>${WARN_ICON} TOÀN QUYỀN.</b> Tới giờ việc này chạy <b>một mình</b>, với đầy đủ quyền như lúc bạn đang ngồi chat: nó dùng được mọi công cụ đã đấu, nên tuỳ việc bạn giao mà nó có thể <b>gửi tin, đăng bài, đặt lịch, tạo đơn hoặc tiêu tiền thật</b>. Ở bước đó không có ai duyệt lại, và phần lớn những việc đó <b>không rút lại được</b>. Chỉ giao thứ bạn sẵn sàng để nó tự làm; muốn nó chỉ đọc rồi báo lại thì chọn <b>Chỉ đọc</b>.
-            </div>
-          </div>
-          <div class="si-field"><label>Brain (nơi lưu việc)</label><select id="lpBrain" class="loop-sel" style="min-width:180px"></select></div>
-          <div id="lpFullWarn" class="si-span" style="display:none;margin-top:4px;padding:10px 12px;border:1px solid rgba(224,102,74,.5);border-radius:8px;background:rgba(224,102,74,.08);color:var(--red);font-size:13px;line-height:1.5">
-            <b>${WARN_ICON} CHẾ ĐỘ TOÀN QUYỀN - rủi ro cao.</b> Loop sẽ tự thao tác THẬT qua MCP không cần hỏi: có thể <b>tạo/sửa đơn hàng, chạy quảng cáo (tiêu tiền thật), gửi tin nhắn/email, đăng bài</b>. Nó chạy nền theo lịch, KHÔNG có người duyệt từng bước, và <b>hành động thật không hoàn tác được</b>. Chỉ bật khi bạn đã tin tưởng loop này và mô tả nhiệm vụ thật rõ ràng, giới hạn phạm vi. Nên chạy thử ở "Đề xuất" hoặc "Tự làm (an toàn)" trước.
-          </div>
-          <div class="dim si-span" id="lpLoopNote" style="font-size:12px;color:var(--text3);margin-top:2px">Đề xuất = chỉ đọc + gợi ý. Tự làm (an toàn) = ghi nháp file + đọc MCP, KHÔNG tiền/đơn/đăng bài. Toàn quyền = tự thao tác mọi thứ. · Tinh chỉnh nâng cao (giờ im lặng, trần vòng/ngày, thư mục code): sửa file <code>Javis/loops/&lt;tên&gt;.md</code>.</div>
-          <div class="si-actions si-span"><button class="s-btn" id="lpSave">${SAVE_ICON} Lưu</button><button class="s-btn-ghost" id="lpCancel">Huỷ</button><span class="dim" id="lpFormMsg" style="font-size:13px;color:var(--warn-ink)"></span></div>
+    // 2026-11-09 (owner): one page for every door another app uses to call Javis: Webhook | Token API.
+    let whTab = "hooks";
+    try { if (localStorage.getItem(WH_TAB_KEY) === "tokens") whTab = "tokens"; } catch (e) {}
+    el.innerHTML = `
+      <div class="wh-tabs-page">
+        <div class="ach-tabs tabs-top" role="tablist" aria-label="${esc(t("page.webhooks.label"))}">
+          <button type="button" role="tab" data-wh-tab="hooks" aria-controls="whPanelHooks" aria-selected="${whTab === "hooks"}" tabindex="${whTab === "hooks" ? 0 : -1}">${ic("webhook")}<span>Webhook</span></button>
+          <button type="button" role="tab" data-wh-tab="tokens" aria-controls="whPanelTokens" aria-selected="${whTab === "tokens"}" tabindex="${whTab === "tokens" ? 0 : -1}">${ic("key-round")}<span>${esc(t("cs.ac_tk_head"))}</span></button>
         </div>
-      </div>
-      <div class="lp-search-row" style="margin:6px 0 10px">
-        <input id="lpSearch" type="search" autocomplete="off" placeholder="Tìm việc theo tên..."
-          style="width:100%;max-width:340px;padding:8px 12px;border-radius:8px;border:1px solid var(--hairline);background:var(--surface-2);color:var(--text);font-size:14px;outline:none">
-        <span class="dim" id="lpSearchNote" style="display:none;font-size:12px;color:var(--text3);margin-left:8px"></span>
-      </div>
-      <div id="lpGroups">Đang tải...</div>
-      <div class="si-log"><h3 style="font-size:15px;color:var(--text)">Nhật ký gần đây · <select id="lpLogFilter" class="loop-sel" style="font-size:13px"><option value="">Tất cả loop</option></select></h3><div id="lpLog">Đang tải...</div></div>
-    </div>`;
-
-    let fcur = { mode: "suggest" };
-    let fkind = "loop";      // loại việc đang tạo: loop (việc lặp) | reminder (nhắc hẹn)
-    let frmode = "notify";   // kiểu nhắc hẹn: notify (chỉ nhắc) | task (tự làm rồi báo)
-    let frmq = "full";       // mức quyền của kiểu "task": suggest | auto | full
-    function syncFormChips() {
-      el.querySelectorAll("#lpModes .si-chip").forEach(x => x.classList.toggle("sel", x.dataset.mode === fcur.mode));
-      const w = el.querySelector("#lpFullWarn"); if (w) w.style.display = (fcur.mode === "full" && fkind === "loop") ? "block" : "none";
-    }
-    el.querySelectorAll("#lpModes .si-chip").forEach(c => c.onclick = () => { fcur.mode = c.dataset.mode; syncFormChips(); });
-
-    // Chuyển giao diện form theo loại việc: loop hiện chế độ + chu kỳ; nhắc hẹn hiện thời điểm + kiểu.
-    function syncKindUI() {
-      el.querySelectorAll("#lpKind .si-chip").forEach(x => x.classList.toggle("sel", x.dataset.kind === fkind));
-      const isRem = fkind === "reminder";
-      const q = id => el.querySelector(id);
-      if (q("#lpLoopFields")) q("#lpLoopFields").style.display = isRem ? "none" : "";
-      if (q("#lpRemFields")) q("#lpRemFields").style.display = isRem ? "" : "none";
-      if (q("#lpLoopNote")) q("#lpLoopNote").style.display = isRem ? "none" : "";
-      if (isRem && q("#lpFullWarn")) q("#lpFullWarn").style.display = "none";
-      q("#lpBodyLabel").textContent = isRem
-        ? "Nội dung nhắc (VMOS sẽ nhắc hoặc làm đúng việc này)"
-        : "Mô tả nhiệm vụ (mỗi vòng VMOS làm đúng việc này)";
-    }
-    el.querySelectorAll("#lpKind .si-chip").forEach(c => c.onclick = () => {
-      // Đang SỬA (loop hay nhắc hẹn) → khoá loại: đổi loại giữa đường là ghi sang kho khác,
-      // để lại bản gốc ở kho cũ vẫn chạy.
-      if (el.querySelector("#lpSlug").value || el.querySelector("#lpRemId").value) return;
-      fkind = c.dataset.kind; syncKindUI();
-    });
-    // Mức quyền chỉ có nghĩa với kiểu "Tự làm rồi báo" - "Chỉ nhắc" không chạy engine nào cả,
-    // nên phơi ô đó ra là bày thêm một lựa chọn không làm gì.
-    function syncRemMq() {
-      const wrap = el.querySelector("#lpRemMqWrap");
-      const warn = el.querySelector("#lpRemMqWarn");
-      if (wrap) wrap.style.display = frmode === "task" ? "" : "none";
-      if (warn) warn.style.display = (frmode === "task" && frmq === "full") ? "block" : "none";
-      el.querySelectorAll("#lpRemMq .si-chip").forEach(x => x.classList.toggle("sel", x.dataset.mq === frmq));
-    }
-    el.querySelectorAll("#lpRemModes .si-chip").forEach(c => c.onclick = () => {
-      frmode = c.dataset.rmode;
-      el.querySelectorAll("#lpRemModes .si-chip").forEach(x => x.classList.toggle("sel", x.dataset.rmode === frmode));
-      syncRemMq();
-    });
-    el.querySelectorAll("#lpRemMq .si-chip").forEach(c => c.onclick = () => {
-      frmq = c.dataset.mq; syncRemMq();
-    });
-
-    // "Khi nào" (nhắc hẹn) → payload cho POST /reminders. Cron 5 trường/@macro → {cron};
-    // "N phút/tiếng/giờ/ngày [nữa]" → {delay_min}; còn lại (8h30, 07:00, ngày giờ) → {at} để
-    // reminders.resolve_due tự hiểu. Chỉ nhận đơn-vị-chữ cho delay để "8h" vẫn là mốc giờ 8h.
-    function parseReminderWhen(s) {
-      s = (s || "").trim();
-      if (!s) return null;
-      if (s[0] === "@") return { cron: s };
-      const toks = s.split(/\s+/);
-      if (toks.length === 5 && toks.every(t => /^[\d*/,\-]+$/.test(t))) return { cron: s };
-      // KHÔNG dùng \b sau đơn vị: \b của JS là ranh giới ASCII, mà "giờ" kết thúc bằng ký tự có
-      // dấu ("ờ") nên "1.5 giờ" ở cuối chuỗi sẽ trượt. Alternation đã đủ đặc trưng để không khớp bừa.
-      const m = s.toLowerCase().match(/^(\d+(?:[.,]\d+)?)\s*(phút|phut|tiếng|tieng|giờ|gio|ngày|ngay)/);
-      if (m) {
-        const num = parseFloat(m[1].replace(",", "."));
-        const u = m[2];
-        const mins = (u === "ngày" || u === "ngay") ? num * 1440
-          : (u === "tiếng" || u === "tieng" || u === "giờ" || u === "gio") ? num * 60 : num;
-        return { delay_min: Math.max(1, Math.round(mins)) };
-      }
-      return { at: s };
-    }
-
-    async function createReminder(payload) {
-      try {
-        return await (await fetch("/reminders", {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-        })).json();
-      } catch (e) { return { ok: false, error: e.message }; }
-    }
-
-    let allLoops = [];    // phẳng mọi brain - cho bộ lọc nhật ký (log per brain+slug)
-    let allBrains = [];   // [{name, path, is_default}] - cho ô chọn brain (tạo mới + chuyển)
-
-    // Nạp danh sách brain cho ô chọn ĐỘC LẬP với /viec/all (vốn nặng: quét note mọi brain).
-    // /brains là nguồn chuẩn của sidebar - nhanh + luôn sẵn, nên form không bao giờ trống ô brain
-    // dù /viec/all còn đang tải hoặc lỗi. Đây là gốc bug "phần brain không thấy để chọn".
-    async function ensureBrains() {
-      if (allBrains.length) return;
-      try {
-        const d = await (await fetch("/brains")).json();
-        allBrains = (d.brains || []).map(b => ({ name: b.name, path: b.path, is_default: b.is_default }));
-      } catch (e) {}
-    }
-
-    function isCurrentBrain(b) {
-      const cur = fbrain();   // path brain đang chọn ở sidebar, hoặc "brain" (mặc định)
-      return cur === "brain" ? !!b.is_default : b.path === cur;
-    }
-    // Options brain cho nút "Chuyển sang..." - bỏ chính brain của item (không chuyển sang chỗ cũ).
-    function moveOptions(exceptPath) {
-      return allBrains.filter(b => b.path !== exceptPath)
-        .map(b => `<option value="${esc(b.path)}">${esc(b.name)}</option>`).join("");
-    }
-
-    // openForm(loop) = tạo/sửa việc lặp · openForm(null, rem) = SỬA một nhắc hẹn/lịch cron.
-    // Trước đây nhắc hẹn tạo xong là bất động (chỉ huỷ/chuyển brain) - muốn đổi giờ cron phải
-    // xoá rồi tạo lại, đúng chỗ khách báo "không sửa được lịch cron".
-    async function openForm(lp, rem) {
-      await ensureBrains();   // đảm bảo ô brain luôn có lựa chọn dù /viec/all chưa tải xong
-      fcur = { mode: lp ? lp.mode : "suggest" };
-      fkind = rem ? "reminder" : "loop";
-      frmode = rem && rem.mode === "task" ? "task" : "notify";
-      // Mở form một nhắc hẹn cũ thì hiện ĐÚNG mức nó đang chạy (bản ghi cũ chưa có trường này
-      // thì server đã quy về mặc định trong _view, nên chỗ này không phải đoán lại).
-      frmq = (rem && rem.muc_quyen) || "full";
-      const locked = !!(lp || rem);   // đang SỬA (loop hay nhắc) → khoá loại việc + brain
-      el.querySelector("#lpSlug").value = lp ? lp.slug : "";
-      el.querySelector("#lpRemId").value = rem ? rem.id : "";
-      el.querySelector("#lpName").value = rem ? (rem.label || "") : (lp ? lp.name : "");
-      el.querySelector("#lpBody").value = rem ? (rem.text || "") : (lp ? (lp.body || "") : "");
-      el.querySelector("#lpInterval").value = lp ? lp.interval_min : 120;
-      // Cron sửa được nguyên văn (không phụ thuộc múi giờ). Hẹn MỘT LẦN thì để trống + nói rõ
-      // "trống = giữ nguyên", vì viết lại mốc giờ tuyệt đối dễ lệch múi giờ máy người dùng.
-      const when = el.querySelector("#lpRemWhen");
-      when.value = rem && rem.cron ? rem.cron : "";
-      when.placeholder = (rem && !rem.cron)
-        ? `Để trống nếu giữ nguyên (đang hẹn ${fmtWhen(rem.due_at)})`
-        : "30 phút nữa · 8h30 · 0 7 * * * · 2026-07-20 09:00";
-      // Job script giữ nguyên kiểu (đổi kiểu là mất tên file script) → khoá hai nút Kiểu cho khỏi
-      // tưởng đang đổi được; server cũng bỏ qua trường mode với loại này.
-      const isScript = !!(rem && rem.script);
-      el.querySelectorAll("#lpRemModes .si-chip").forEach(x => {
-        x.classList.toggle("sel", !isScript && x.dataset.rmode === frmode);
-        x.disabled = isScript; x.style.opacity = isScript ? .45 : 1;
+        <div id="whPanelHooks" role="tabpanel" ${whTab === "hooks" ? "" : "hidden"}><div class="cview-section"><div id="whSection"></div></div></div>
+        <div id="whPanelTokens" role="tabpanel" ${whTab === "tokens" ? "" : "hidden"}></div>
+      </div>`;
+    let tokensDrawn = false;
+    const showWhTab = (key) => {
+      try { localStorage.setItem(WH_TAB_KEY, key); } catch (e) {}
+      el.querySelectorAll("[data-wh-tab]").forEach(b => {
+        const on = b.dataset.whTab === key;
+        b.setAttribute("aria-selected", String(on));
+        b.tabIndex = on ? 0 : -1;
       });
-      el.querySelector("#lpFormMsg").textContent = isScript
-        ? `Job script "${rem.script}" - sửa được tên, nội dung và lịch; kiểu giữ nguyên.` : "";
-      // Khoá bộ chọn loại khi SỬA (chỉ đổi được lúc tạo mới); mờ đi cho rõ.
-      el.querySelectorAll("#lpKind .si-chip").forEach(x => { x.disabled = locked; x.style.opacity = locked ? .45 : 1; });
-      // Ô chọn brain: TẠO MỚI cho chọn (mặc định brain đang xem); SỬA thì khoá về brain của việc
-      // (đổi brain lúc sửa sẽ đẻ file mới ở brain khác mà bản gốc vẫn còn - muốn dời thì dùng nút
-      // "Chuyển sang brain" trên thẻ, có kiểm tra trùng + dời state đàng hoàng).
-      const bsel = el.querySelector("#lpBrain");
-      const defPath = (lp || rem) ? ((lp || rem).brain_path || "")
-        : ((allBrains.find(isCurrentBrain) || allBrains[0] || {}).path || "");
-      bsel.innerHTML = allBrains.map(b =>
-        `<option value="${esc(b.path)}" ${b.path === defPath ? "selected" : ""}>${esc(b.name)}</option>`).join("");
-      bsel.disabled = locked;
-      syncKindUI();
-      syncFormChips();
-      syncRemMq();
-      el.querySelector("#lpForm").style.display = "block";
-      el.querySelector("#lpName").focus();
-    }
-    el.querySelector("#lpNew").onclick = () => openForm(null);
-    el.querySelector("#lpCancel").onclick = () => { el.querySelector("#lpForm").style.display = "none"; };
-
-    el.querySelector("#lpSave").onclick = async () => {
-      const name = el.querySelector("#lpName").value.trim();
-      const body = el.querySelector("#lpBody").value.trim();
-      const msg = el.querySelector("#lpFormMsg");
-      const brainVal = el.querySelector("#lpBrain").value || fbrain();   // brain đích do user chọn
-      const b = el.querySelector("#lpSave");
-      if (!name) { msg.textContent = "Nhập tên"; return; }
-      if (!body) { msg.textContent = fkind === "reminder" ? "Nhập nội dung nhắc" : "Nhập mô tả nhiệm vụ (VMOS cần biết mỗi vòng làm gì)"; return; }
-
-      // NHẮC HẸN → kho reminders. Tạo mới: POST /reminders. Đang sửa: POST /reminders/update.
-      if (fkind === "reminder") {
-        const remId = el.querySelector("#lpRemId").value;
-        const whenRaw = el.querySelector("#lpRemWhen").value.trim();
-        const timePayload = whenRaw ? parseReminderWhen(whenRaw) : null;
-        if (!remId && !timePayload) { msg.textContent = 'Nhập thời điểm (vd "30 phút nữa", "8h30", "0 7 * * *")'; return; }
-        b.textContent = "Đang lưu...";
-        let r = {};
-        if (remId) {
-          const f = new FormData();
-          f.append("id", remId); f.append("brain", brainVal);
-          f.append("label", name); f.append("text", body); f.append("mode", frmode);
-          f.append("muc_quyen", frmq);
-          if (timePayload) Object.keys(timePayload).forEach(k => f.append(k, timePayload[k]));
-          try { r = await (await fetch("/reminders/update", { method: "POST", body: f })).json(); }
-          catch (e) { r = { error: e.message }; }
-        } else {
-          r = await createReminder(Object.assign(
-            { text: body, label: name, mode: frmode, muc_quyen: frmq, brain: brainVal,
-              created_by: "dashboard" }, timePayload));
-        }
-        b.innerHTML = SAVE_ICON + " Lưu";
-        if (!r.ok) {
-          // can_force = server chặn vì THIẾU ĐIỀU KIỆN (chưa đấu Telegram thì không báo được kết
-          // quả cho ai). Nói rõ thiếu gì, và để người dùng tự quyết có tạo tiếp hay không.
-          if (r.can_force) {
-            msg.innerHTML = Icons.warn(r.error || "Chưa đủ điều kiện")
-              + ` <button class="s-btn-ghost" id="lpForce" style="margin-left:6px">Vẫn tạo</button>`;
-            const fb = el.querySelector("#lpForce");
-            if (fb) fb.onclick = async () => {
-              const r2 = await createReminder(Object.assign(
-                { text: body, label: name, mode: frmode, muc_quyen: frmq, brain: brainVal,
-                  created_by: "dashboard", allow_no_channel: true }, timePayload));
-              if (!r2.ok) { msg.innerHTML = Icons.warn(r2.error || "Lưu lỗi"); return; }
-              el.querySelector("#lpForm").style.display = "none";
-              loadAll();
-            };
-          } else msg.innerHTML = Icons.warn(r.error || "Lưu lỗi");
-          return;
-        }
-        el.querySelector("#lpForm").style.display = "none";
-        loadAll();
-        return;
-      }
-
-      // LOOP → POST /loops (file Javis/loops/<slug>.md).
-      if (fcur.mode === "full" && !confirm(`Bật CHẾ ĐỘ TOÀN QUYỀN cho loop "${name}"?\n\nLoop sẽ tự thao tác THẬT qua MCP không cần hỏi: tạo/sửa đơn, chạy quảng cáo (tiêu tiền thật), gửi tin, đăng bài. Chạy nền theo lịch, KHÔNG duyệt từng bước, hành động KHÔNG hoàn tác được.\n\nAnh chắc chắn chứ?`)) return;
-      const fd = new FormData();
-      fd.append("slug", el.querySelector("#lpSlug").value);
-      fd.append("name", name);
-      fd.append("mode", fcur.mode);
-      fd.append("interval_min", el.querySelector("#lpInterval").value || "120");
-      fd.append("body", body);
-      fd.append("brain", brainVal);
-      // Không gửi goal/workspace/tools_profile/quiet/maxruns → server giữ giá trị cũ (khi sửa)
-      // hoặc mặc định an toàn (tạo mới: goal=custom, vault + MCP đọc).
-      b.textContent = "Đang lưu...";
-      let r = {}; try { r = await (await fetch("/loops", { method: "POST", body: fd })).json(); } catch (e) { r = { error: e.message }; }
-      b.innerHTML = SAVE_ICON + " Lưu";
-      if (!r.ok) { msg.innerHTML = Icons.warn(r.error || "Lưu lỗi"); return; }
-      el.querySelector("#lpForm").style.display = "none";
-      loadAll(); loadLog();
+      el.querySelector("#whPanelHooks").hidden = key !== "hooks";
+      el.querySelector("#whPanelTokens").hidden = key !== "tokens";
+      if (key === "tokens" && !tokensDrawn) { tokensDrawn = true; renderTokenPanel(el.querySelector("#whPanelTokens")); }
     };
-
-    el.querySelector("#lpStop").onclick = async () => { await fetch("/loops/stop", { method: "POST" }); loadAll(); };
-
-    // Chuẩn hoá chuỗi để tìm kiếm: thường + bỏ dấu tiếng Việt (gõ "email" khớp "Email", "kho"
-    // khớp "khô") + đ→d. Dùng cho cả gắn nhãn thẻ việc lẫn từ khoá người dùng gõ.
-    function _lpNorm(s) {
-      return String(s == null ? "" : s).toLowerCase()
-        .normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/g, "d");
-    }
-    // Lọc các thẻ việc trong #lpGroups theo ô tìm kiếm. Ẩn thẻ không khớp; ẩn luôn tiêu đề brain /
-    // "Nhắc hẹn đang chờ" khi cả nhóm/mục không còn thẻ nào hiện. Gọi lại sau mỗi lần render danh sách.
-    function applyLpSearch() {
-      const input = el.querySelector("#lpSearch");
-      const note = el.querySelector("#lpSearchNote");
-      const q = _lpNorm(input ? input.value.trim() : "");
-      let shown = 0, totalCards = 0;
-      el.querySelectorAll("#lpGroups .lp-group").forEach(group => {
-        let groupShown = 0, remShown = 0;
-        group.querySelectorAll(".wf-card").forEach(card => {
-          totalCards++;
-          const hit = !q || (card.dataset.search || "").indexOf(q) !== -1;
-          card.style.display = hit ? "" : "none";
-          if (hit) { groupShown++; shown++; if (card.dataset.kind === "rem") remShown++; }
-        });
-        const remHead = group.querySelector('[data-lp="remhead"]');
-        if (remHead) remHead.style.display = (q && !remShown) ? "none" : "";
-        const emptyRow = group.querySelector('[data-lp="empty"]');
-        if (emptyRow) emptyRow.style.display = q ? "none" : "";
-        group.style.display = (q && !groupShown) ? "none" : "";
-      });
-      if (note) {
-        if (q && !shown && totalCards) { note.style.display = ""; note.textContent = "Không có việc nào khớp."; }
-        else note.style.display = "none";
-      }
-    }
-
-    function loopCard(lp) {
-      const paused = !!lp.auto_paused_reason;
-      const dot = lp.running ? `<span style="color:var(--green)">${ic("loader", { cls: "ic-spin" })} đang chạy</span>`
-        : paused ? `<span style="color:var(--warn-ink)">${WARN_ICON} tự tạm dừng</span>`
-        : lp.enabled ? `<span style="color:var(--green)">● bật</span>` : `<span style="color:var(--text3)">○ tắt</span>`;
-      const verify = lp.last_status && lp.last_status !== "ok"
-        ? ` · ${esc(lp.last_status.slice(0, 90))}` : (lp.last_status === "ok" ? " · ok" : "");
-      const last = lp.last_run ? `lần cuối ${fmtWhen(lp.last_run)}` : "chưa chạy";
-      const next = (lp.enabled && !paused && lp.next_run)
-        ? ` · kế tiếp ~${fmtWhen(lp.next_run)} (${fmtLeft(lp.next_run)})`
-        : (lp.enabled ? "" : " · đang tắt nên chưa có lần chạy kế tiếp");
-      const modeLbl = lp.mode === "full" ? `<span style="color:var(--red);font-weight:600">${WARN_ICON} toàn quyền</span>`
-        : lp.mode === "auto" ? "tự làm (an toàn)" : "đề xuất";
-      const extra = [
-        `${modeLbl} · mỗi ${lp.interval_min} phút`,
-        (lp.goal && lp.goal !== "custom") ? (GNAME[lp.goal] || lp.goal) : "",
-        lp.quiet_hours ? `im lặng ${lp.quiet_hours}` : "",
-        lp.max_runs_per_day ? `tối đa ${lp.max_runs_per_day}/ngày (đã ${lp.runs_today})` : "",
-        lp.tools_profile === "code" ? `${ic("settings")} code · ${esc(lp.workspace)}` : "",
-      ].filter(Boolean).join(" · ");
-      const div = document.createElement("div");
-      div.className = "wf-card" + (lp.enabled ? "" : " off");
-      div.dataset.kind = "loop";
-      div.dataset.search = _lpNorm(`${lp.name} ${lp.slug} ${lp.goal || ""} ${GNAME[lp.goal] || ""}`);
-      div.innerHTML = `
-        <div class="wf-top"><div class="wf-name">${ic("repeat")} ${esc(lp.name)} <span class="dim" style="font-size:12px">${esc(lp.slug)}</span></div><div>${dot}</div></div>
-        <div class="wf-desc">${extra}</div>
-        <div class="wf-steps">${last}${verify}${next}${paused ? `<br>${WARN_ICON} ${esc(lp.auto_paused_reason)}` : ""}</div>
-        <div class="wf-actions">
-          <button class="s-btn-ghost tgl">${lp.enabled ? "Tắt" : "Bật"}</button>
-          <button class="s-btn-ghost run">▶ Chạy ngay</button>
-          <button class="s-btn-ghost edit">Sửa</button>
-          <button class="s-btn-ghost del" style="color:var(--red)">Xoá</button>
-          <select class="mv loop-sel" style="font-size:12px"><option value="">Chuyển brain…</option>${moveOptions(lp.brain_path)}</select>
-        </div>`;
-      // MỌI thao tác gửi brain của CHÍNH item (lp.brain_path), KHÔNG phải fbrain() - trang này gộp
-      // nhiều brain nên bám sidebar sẽ nhắm nhầm brain.
-      div.querySelector(".tgl").onclick = async () => {
-        // Bật loop TOÀN QUYỀN = xác nhận rủi ro (tắt thì khỏi hỏi)
-        if (!lp.enabled && lp.mode === "full" &&
-            !confirm(`Bật loop TOÀN QUYỀN "${lp.name}"?\n\nNó sẽ tự thao tác THẬT qua MCP (tạo đơn, tiêu tiền quảng cáo, gửi tin, đăng bài) theo lịch, không duyệt từng bước. Chắc chứ?`)) return;
-        await fetch("/loops/toggle", { method: "POST", body: (() => { const f = new FormData(); f.append("slug", lp.slug); f.append("brain", lp.brain_path); return f; })() });
-        loadAll();
-      };
-      div.querySelector(".run").onclick = async (e) => {
-        e.target.disabled = true; e.target.textContent = "Đang chạy...";
-        await fetch("/loops/run-now", { method: "POST", body: (() => { const f = new FormData(); f.append("slug", lp.slug); f.append("brain", lp.brain_path); return f; })() });
-        setTimeout(() => { loadAll(); loadLog(); }, 2500);
-      };
-      div.querySelector(".edit").onclick = () => openForm(lp);
-      div.querySelector(".del").onclick = async () => {
-        if (!confirm(`Xoá loop "${lp.name}"? File Javis/loops/${lp.slug}.md sẽ bị xoá.`)) return;
-        await fetch("/loops/delete", { method: "POST", body: (() => { const f = new FormData(); f.append("slug", lp.slug); f.append("brain", lp.brain_path); return f; })() });
-        loadAll(); loadLog();
-      };
-      div.querySelector(".mv").onchange = async (e) => {
-        const to = e.target.value; if (!to) return;
-        const toName = (allBrains.find(b => b.path === to) || {}).name || to;
-        if (!confirm(`Chuyển việc "${lp.name}" sang brain ${toName}?`)) { e.target.value = ""; return; }
-        const f = new FormData();
-        f.append("slug", lp.slug); f.append("from_brain", lp.brain_path); f.append("to_brain", to);
-        let r = {}; try { r = await (await fetch("/loops/move", { method: "POST", body: f })).json(); } catch (er) { r = { error: er.message }; }
-        if (!r.ok) alert("Không chuyển được: " + (r.error || "lỗi"));
-        loadAll(); loadLog();
-      };
-      return div;
-    }
-
-    // Nhắc hẹn đang chờ: gộp cùng loop trong mỗi nhóm brain. Loop = việc bền (.md, sửa trong
-    // Obsidian); nhắc = việc phù du. Cả hai đều gắn brain_path để thao tác đúng brain.
-    const MODE_LBL = { notify: "nhắc", task: "tự làm + báo", script: "script" };
-    // Mức quyền của nhắc hẹn kiểu "tự làm": phải hiện trên thẻ. Việc này tới giờ chạy một mình,
-    // nên "nó được phép làm tới đâu" là thứ người dùng cần liếc một cái là biết, không phải mở
-    // form Sửa mới thấy.
-    const MQ_LBL = { suggest: "chỉ đọc", auto: "được ghi file", full: "toàn quyền" };
-    // Câu tả LỊCH của một nhắc hẹn. Trước đây thẻ cron chỉ in "cron 0 7 * * *" rồi hết - không
-    // đọc được lịch, cũng không biết lần chạy kế tiếp là lúc nào (lỗi khách báo).
-    function remWhen(r) {
-      const next = r.due_at ? `kế tiếp ${fmtWhen(r.due_at)} (${fmtLeft(r.due_at)})` : "";
-      if (r.cron) {
-        const human = r.cron_human || r.cron;
-        return `${human} · ${next}`.replace(/ · $/, "");
-      }
-      if (r.repeat_min) return `lặp mỗi ${r.repeat_min} phút · ${next}`.replace(/ · $/, "");
-      return next ? `một lần, ${next}` : (r.due_human || "");
-    }
-    function reminderCard(r) {
-      const title = r.label || r.text || "Nhắc hẹn";
-      const when = remWhen(r);
-      const kind = MODE_LBL[r.mode] || "nhắc";
-      const mq = r.mode === "task" ? (MQ_LBL[r.muc_quyen] || "") : "";
-      const div = document.createElement("div");
-      div.className = "wf-card";
-      div.dataset.kind = "rem";
-      div.dataset.search = _lpNorm(`${title} ${when} ${r.cron || ""} ${kind} ${mq}`);
-      div.innerHTML = `<b>${ic("alarm-clock")} ${esc(title)}</b>
-        <div class="dim" style="font-size:12px;color:var(--text3)">${esc(when)} · ${esc(kind)}${mq ? ` · <span class="rm-mq${r.muc_quyen === "full" ? " on" : ""}">${esc(mq)}</span>` : ""}${r.cron ? ` · <code>${esc(r.cron)}</code>` : ""}</div>
-        ${r.error ? `<div style="font-size:12px;color:var(--warn-ink);margin-top:4px">${WARN_ICON} lần chạy trước lỗi: ${esc(r.error.slice(0, 160))}</div>` : ""}
-        <div class="wf-actions" style="margin-top:8px">
-          <button class="s-btn-ghost rmEdit">Sửa</button>
-          <button class="s-btn-ghost rmCancel">Huỷ</button>
-          <button class="s-btn-ghost rmDel" style="color:var(--red)">Xoá</button>
-          <select class="mv loop-sel" style="font-size:12px"><option value="">Chuyển brain…</option>${moveOptions(r.brain_path)}</select>
-        </div>`;
-      div.querySelector(".rmEdit").onclick = () => openForm(null, r);
-      div.querySelector(".rmCancel").onclick = async () => {
-        if (!confirm(`Huỷ "${title}"?\n\nMục này ngừng chạy nhưng vẫn còn trong lịch sử. Muốn mất hẳn thì bấm Xoá.`)) return;
-        const f = new FormData();
-        f.append("id", r.id);        // id THÔ, /reminders/cancel nhận đúng dạng này
-        f.append("brain", r.brain_path);
-        await fetch("/reminders/cancel", { method: "POST", body: f });
-        loadAll();
-      };
-      div.querySelector(".rmDel").onclick = async () => {
-        if (!confirm(`Xoá hẳn "${title}"? Không hoàn tác được.`)) return;
-        const f = new FormData();
-        f.append("id", r.id); f.append("brain", r.brain_path);
-        let rr = {}; try { rr = await (await fetch("/reminders/delete", { method: "POST", body: f })).json(); } catch (er) { rr = { error: er.message }; }
-        if (!rr.ok) alert("Không xoá được: " + (rr.error || "lỗi"));
-        loadAll();
-      };
-      div.querySelector(".mv").onchange = async (e) => {
-        const to = e.target.value; if (!to) return;
-        const toName = (allBrains.find(b => b.path === to) || {}).name || to;
-        if (!confirm(`Chuyển nhắc "${title}" sang brain ${toName}?`)) { e.target.value = ""; return; }
-        const f = new FormData();
-        f.append("id", r.id); f.append("from_brain", r.brain_path); f.append("to_brain", to);
-        let rr = {}; try { rr = await (await fetch("/reminders/move", { method: "POST", body: f })).json(); } catch (er) { rr = { error: er.message }; }
-        if (!rr.ok) alert("Không chuyển được: " + (rr.error || "lỗi"));
-        loadAll();
-      };
-      return div;
-    }
-
-    // Gộp MỌI brain: /viec/all trả từng brain kèm loop + nhắc hẹn. Nhóm theo brain, brain đang
-    // xem ở sidebar lên đầu; brain khác rỗng thì ẩn. Mỗi item mang brain_path riêng.
-    async function loadAll(retried) {
-      if (myGen !== _renderGen) return;
-      let d = null, loadErr = false;
-      try { d = await (await fetch("/viec/all")).json(); } catch (e) { loadErr = true; }
-      if (myGen !== _renderGen) return;
-      const box = el.querySelector("#lpGroups");
-      if (!box) return;
-      // /viec/all lỗi/hết-giờ (VPS chậm) → tự thử lại 1 lần sau 1.5s (vượt qua nhịp chậm/nghẽn
-      // thoáng qua), rồi mới BÁO RÕ + cho bấm thử lại. KHÔNG im lặng hiện "chưa có việc" (dễ tưởng
-      // việc biến mất). Giữ danh sách brain cũ + ensureBrains cho ô chọn của form.
-      if (loadErr || !d || !d.brains) {
-        ensureBrains();
-        if (!retried) {
-          box.innerHTML = `<div class="empty">Đang tải danh sách việc...</div>`;
-          setTimeout(() => { if (myGen === _renderGen) loadAll(true); }, 1500);
-          return;
-        }
-        box.innerHTML = `<div class="empty">Không tải được danh sách việc (mạng chậm hoặc hết giờ). <a href="#" id="lpRetry" style="color:var(--link-ink)">Thử lại</a></div>`;
-        const rt = el.querySelector("#lpRetry");
-        if (rt) rt.onclick = (ev) => { ev.preventDefault(); loadAll(); loadLog(); };
-        return;
-      }
-      allBrains = (d.brains || []).map(b => ({ name: b.name, path: b.path, is_default: b.is_default }));
-      // Chưa đấu Telegram = việc vẫn chạy đúng giờ nhưng kết quả không tới tay ai. Người dùng
-      // không tự đoán ra điều đó, nên nói thẳng ở đầu trang kèm lối đi sang trang Kênh.
-      const nw = el.querySelector("#lpNotifyWarn");
-      if (nw) {
-        const nt = d.notify || {};
-        const bad = nt.ok === false;            // chưa đấu gì cả
-        const warn = !bad && nt.warn;           // đấu rồi nhưng bot đang lỗi thật
-        nw.style.display = (bad || warn) ? "block" : "none";
-        if (bad || warn) {
-          nw.innerHTML = bad
-            ? `${WARN_ICON} <b>Chưa có kênh báo kết quả</b> - ${esc(nt.error || "bot Telegram chưa sẵn sàng")}.
-               Việc vẫn chạy đúng giờ nhưng kết quả sẽ không gửi được cho ai.
-               <a href="#" data-settings-go="channels" style="color:var(--link-ink)">Đấu Telegram ở trang Kênh</a>`
-            : `${WARN_ICON} <b>Kênh báo đang lỗi</b> - ${esc(nt.warn)}.
-               Việc vẫn chạy nhưng tin có thể không tới.
-               <a href="#" data-settings-go="channels" style="color:var(--link-ink)">Xem trang Kênh</a>`;
-          const go = nw.querySelector("[data-settings-go]");
-          if (go) go.onclick = (ev) => { ev.preventDefault(); navigateTo("channels"); };
-        }
-      }
-      allLoops = [];
-      const groups = (d.brains || []).slice().sort((a, b) => {
-        const ac = isCurrentBrain(a) ? 0 : 1, bc = isCurrentBrain(b) ? 0 : 1;
-        return ac - bc || String(a.name).localeCompare(String(b.name));
-      });
-      box.innerHTML = "";
-      let anyItem = false;
-      groups.forEach(g => {
-        const loops = g.loops || [], rems = g.reminders || [];
-        const cur = isCurrentBrain(g);
-        if (!loops.length && !rems.length && !cur) return;   // brain rỗng không phải brain đang xem → ẩn
-        if (loops.length || rems.length) anyItem = true;
-        // Mỗi brain gói vào 1 wrapper .lp-group để ô tìm kiếm ẩn/hiện cả nhóm gọn gàng.
-        const group = document.createElement("div");
-        group.className = "lp-group";
-        const head = document.createElement("div");
-        head.style.cssText = "display:flex;align-items:center;gap:8px;margin:18px 0 8px;font-size:15px;color:var(--text);font-weight:600;border-bottom:1px solid var(--hairline);padding-bottom:6px";
-        head.innerHTML = `<span>${ic("brain")} ${esc(g.name)}</span>`
-          + (cur ? `<span style="font-size:11px;color:var(--green);font-weight:500">đang xem</span>` : "")
-          + (g.is_default ? `<span style="font-size:11px;color:var(--text3);font-weight:400">mặc định</span>` : "");
-        group.appendChild(head);
-        if (!loops.length && !rems.length) {
-          const e2 = document.createElement("div");
-          e2.className = "empty"; e2.style.margin = "0 0 10px";
-          e2.dataset.lp = "empty";
-          e2.innerHTML = `Chưa có việc nào ở brain này. Bấm <b>+ Thêm việc</b>, hoặc nói với VMOS trong chat.`;
-          group.appendChild(e2);
-        }
-        loops.forEach(lp => { allLoops.push(lp); group.appendChild(loopCard(lp)); });
-        if (rems.length) {
-          const rh = document.createElement("div");
-          rh.style.cssText = "font-size:13px;color:var(--text3);margin:10px 0 6px";
-          rh.dataset.lp = "remhead";
-          rh.textContent = "Nhắc hẹn đang chờ";
-          group.appendChild(rh);
-          rems.forEach(r => group.appendChild(reminderCard(r)));
-        }
-        box.appendChild(group);
-      });
-      if (!anyItem) {
-        box.innerHTML = `<div class="empty">Chưa có việc định kỳ hay nhắc hẹn nào. Bấm <b>+ Thêm việc</b>, hoặc nói với VMOS trong chat (vd "tạo loop mỗi 2 tiếng đọc 1 source rồi đề xuất").</div>`;
-      }
-      applyLpSearch();   // giữ nguyên bộ lọc tìm kiếm sau mỗi lần render lại danh sách
-      // Bộ lọc nhật ký: mọi loop mọi brain (value = index vào allLoops → biết cả brain lẫn slug).
-      const sel = el.querySelector("#lpLogFilter");
-      const cur = sel.value;
-      sel.innerHTML = `<option value="">Nhật ký brain đang xem</option>` +
-        allLoops.map((lp, i) => `<option value="${i}" ${String(i) === cur ? "selected" : ""}>${esc(lp.name)} · ${esc(lp.brain_name)}</option>`).join("");
-      clearTimeout(pollTimer);
-      if (d.running) pollTimer = setTimeout(loadAll, 5000);   // đang có vòng chạy → tự refresh
-    }
-    // Nhật ký gần đây: tải 1 lần (mới nhất trước), rồi phân trang phía client 10 mục/trang - đỡ
-    // đổ cả trăm dòng DOM cùng lúc, có nút Trước/Sau để lật xem tin cũ hơn.
-    let logEntries = [];
-    const LOG_PER_PAGE = 10;
-    async function loadLog() {
-      if (myGen !== _renderGen) return;
-      const v = el.querySelector("#lpLogFilter").value;
-      let brainQ = fbrain(), slugQ = "";
-      if (v !== "") { const lp = allLoops[+v]; if (lp) { brainQ = lp.brain_path; slugQ = lp.slug; } }
-      let d = { entries: [] };
-      try { d = await (await fetch(`/loops/log?brain=${encodeURIComponent(brainQ)}&slug=${encodeURIComponent(slugQ)}&limit=200`)).json(); } catch (e) { }
-      if (myGen !== _renderGen) return;
-      logEntries = d.entries || [];
-      renderLog();
-    }
-    function renderLog() {
-      pager(el.querySelector("#lpLog"), logEntries, LOG_PER_PAGE,
-            (rows) => rows.map(e => `<div class="le">${esc(e)}</div>`).join(""),
-            `<div class="dim" style="color:var(--text3)">Chưa có nhật ký.</div>`);
-    }
-    el.querySelector("#lpLogFilter").onchange = loadLog;
-    { const s = el.querySelector("#lpSearch"); if (s) s.oninput = applyLpSearch; }
-    ensureBrains();   // nạp sẵn danh sách brain cho ô chọn (không chờ /viec/all vốn nặng)
-    loadAll(); loadLog();
+    el.querySelectorAll("[data-wh-tab]").forEach(b => { b.onclick = () => showWhTab(b.dataset.whTab); });
+    showWhTab(whTab);
+    let brains = [];
+    try {
+      const d = await (await fetch("/brains")).json();
+      brains = (d.brains || []).map(b => ({ name: b.label || b.name, path: b.path, is_default: b.is_default }));
+    } catch (e) {}
+    if (myGen !== _renderGen) return;
+    // 0.432.0: the hook popup hangs off <body>; leaving the page closes it.
+    _pageLeave = () => { try { window.JavisWebhooks.unmount(); } catch (e) {} };
+    window.JavisWebhooks.mount(el.querySelector("#whSection"), { brains: () => brains, current: () => fbrain() });
   }
 
   // ============================================
@@ -2747,86 +2389,84 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
   // ============================================
   async function renderLearn(el) {
     _injectExtraCss();
-    el.innerHTML = `<div class="cview-section"><div class="empty">${esc(t("common.loading"))}</div></div>`;
+    el.innerHTML = `<div class="cview-section"><div class="empty pg-loading">${esc(t("common.loading"))}</div></div>`;
     let cfg = {};
     try { cfg = await (await fetch("/learn/config")).json(); } catch (e) {}
     const caps = cfg.capabilities || {};
     const MODES = [
-      ["dry-run", "Chạy thử", "Chỉ ghi nhật ký 'sẽ học gì' - KHÔNG đụng file. An toàn nhất."],
-      ["suggest", "Đề xuất", "Như chạy thử, để bạn xem trước khi cho ghi."],
-      ["auto", "Tự ghi", "Ghi thẳng vào Memory/Wiki - git-commit + undo được."],
+      ["dry-run", window.t("cs.ln_mode_dry"), window.t("cs.ln_mode_dry_desc")],
+      ["suggest", window.t("cs.ln_mode_suggest"), window.t("cs.ln_mode_suggest_desc")],
+      ["auto", window.t("cs.ln_mode_auto"), window.t("cs.ln_mode_auto_desc")],
     ];
     const modeChips = MODES.map(([v, l]) => `<button class="si-chip ${cfg.mode === v ? "sel" : ""}" data-mode="${v}">${l}</button>`).join("");
     const modeDesc = (MODES.find(m => m[0] === cfg.mode) || MODES[0])[2];
-    const capRow = [["memory", "Ký ức (Memory)"], ["wiki", "Tri thức (Wiki)"], ["skill", "Kỹ năng (Skill)"],
-                    ["agent", "Vai (Agent)"], ["workflow", "Chuỗi bước (Workflow)"], ["task", "Việc (Kanban)"]]
+    const capRow = [["memory", window.t("cs.ln_cap_memory")], ["wiki", window.t("cs.ln_cap_wiki")], ["skill", window.t("cs.ln_cap_skill")],
+                    ["agent", window.t("cs.ln_cap_agent")], ["workflow", window.t("cs.ln_cap_workflow")], ["task", window.t("cs.ln_cap_task")]]
       .map(([k, l]) => `<button class="si-chip ${caps[k] ? "sel" : ""}" data-cap="${k}">${caps[k] ? "● " : "○ "}${l}</button>`).join("");
-    const gitWarn = cfg.git_available ? "" : `<div class="dim" style="color:var(--text3);font-size:13px;margin-top:6px">ℹ Máy chưa có <code>git</code>: Tự học VẪN chạy bình thường, chỉ là chưa có hoàn tác 1-chạm/backup lên GitHub. Cài git để bật undo + sao lưu brain.</div>`;
+    const gitWarn = cfg.git_available ? "" : `<div class="dim" style="color:var(--text3);font-size:13px;margin-top:6px">ℹ ${esc(window.t("cs.ln_gitwarn_a"))} <code>git</code>${infoBtn()}</div>${infoBody(esc(window.t("cs.ln_gitwarn_b")))}`;
 
-    el.innerHTML = `<div class="cview-page">
-      <p class="jx-page-lead" style="margin-bottom:4px">Sau mỗi hội thoại, VMOS tự rút <b>ký ức</b>, đúc <b>tri thức Wiki</b>, <b>kỹ năng</b>, <b>vai (agent)</b>, <b>chuỗi bước (workflow)</b> và <b>việc</b> - qua tiến trình học <b>chỉ-đọc, cô lập</b> (0 MCP, không xoá). Người ghi file là code tin cậy. Mặc định <b>bật sẵn + tự ghi</b>; nếu brain có git thì mỗi lần học còn được <b>git-commit để hoàn tác 1 chạm</b>.</p>
+    el.innerHTML = `<div class="cview-section">
       <div class="si-grid">
-        <div class="si-field"><label>Bật tự học</label>
-          <button class="si-chip ${cfg.enabled ? "sel" : ""}" id="lnEnabled">${cfg.enabled ? "● Đang bật" : "○ Đang tắt"}</button>
-          <div class="dim" id="lnEnableNote" style="font-size:13px;margin-top:6px;color:var(--text3)">Học chạy được ngay cả khi chưa có git. Có git thì thêm undo + sao lưu.</div></div>
-        <div class="si-field"><label>Chế độ ghi</label><div class="si-row" id="lnModes">${modeChips}</div>
+        <div class="si-field"><label for="lnEnableNote">${esc(window.t("cs.ln_enable_label"))}${infoBtn()}</label>${infoBody(`${esc(window.t("cs.ln_intro_a"))} <b>${esc(window.t("cs.ln_intro_b"))}</b>${esc(window.t("cs.ln_intro_c"))} <b>${esc(window.t("cs.ln_intro_d"))}</b>, <b>${esc(window.t("cs.ln_intro_f"))}</b>, <b>${esc(window.t("cs.ln_intro_g"))}</b>, <b>${esc(window.t("cs.ln_intro_h"))}</b> ${esc(window.t("cs.ln_intro_i"))} <b>${esc(window.t("cs.ln_intro_j"))}</b> ${esc(window.t("cs.ln_intro_k"))} <b>${esc(window.t("cs.ln_intro_l"))}</b> ${esc(window.t("cs.ln_intro_m"))} <b>${esc(window.t("cs.ln_intro_n"))}</b>${esc(window.t("cs.ln_intro_o"))} <b>${esc(window.t("cs.ln_intro_p"))}</b>.`)}
+          <button class="si-chip ${cfg.enabled ? "sel" : ""}" id="lnEnabled">${cfg.enabled ? "● " + esc(window.t("cs.ln_on")) : "○ " + esc(window.t("cs.ln_off"))}</button>
+          <div class="dim" id="lnEnableNote" style="font-size:13px;margin-top:6px;color:var(--text3)">${esc(window.t("cs.ln_enable_note"))}</div></div>
+        <div class="si-field"><label>${esc(window.t("cs.ln_mode_label"))}</label><div class="si-row" id="lnModes">${modeChips}</div>
           <div class="dim" id="lnModeDesc" style="font-size:14px;margin-top:6px;color:var(--text3)">${esc(modeDesc)}</div>${gitWarn}</div>
-        <div class="si-field si-span"><label>Học cái gì</label><div class="si-row" id="lnCaps">${capRow}</div>
-          <div class="dim" style="font-size:13px;margin-top:6px;color:var(--text3)">Wiki/Skill nên bật sau khi đã quen với Ký ức (lộ trình Phase 2/3). Vai (Agent) / Chuỗi bước (Workflow) = học từ hội thoại ra agent/workflow mới trong Studio - chỉ tạo MỚI không ghi đè, workflow tạo ở trạng thái tắt, và có vòng kiểm chứng riêng nên mặc định tắt. Việc = học xong đề xuất task nền vào bảng Việc (Kanban) - chỉ tạo thật ở chế độ Tự ghi, và task luôn chờ bạn duyệt.</div></div>
-        <div class="si-field"><label>Curator (bảo trì định kỳ)</label>
-          <button class="si-chip ${(cfg.curator||{}).enabled ? "sel" : ""}" id="lnCurator">${(cfg.curator||{}).enabled ? "● Bật" : "○ Tắt"}</button>
-          <div class="dim" style="font-size:13px;margin-top:6px;color:var(--text3)">Dọn index, LINT Wiki (chỉ đề xuất), nén MEMORY.md. Không xoá.</div></div>
-        <div class="si-actions si-span">
-          <button class="s-btn" id="lnSave">${SAVE_ICON} Lưu cấu hình</button>
-          <button class="s-btn-ghost" id="lnRun">▶ Học ngay</button>
-          <button class="s-btn-ghost" id="lnCuratorRun">${ic("brush-cleaning")} Curator ngay</button>
-          <button class="s-btn-ghost" id="lnStop">■ Dừng</button>
-          <button class="s-btn-ghost" id="lnUndo" style="color:var(--warn-ink)">↶ Hoàn tác lần học gần nhất</button>
+        <div class="si-field"><label for="lnCaps">${esc(window.t("cs.ln_caps_label"))}${infoBtn()}</label><div class="si-row" id="lnCaps">${capRow}</div>
+          ${infoBody(esc(window.t("cs.ln_caps_note")))}</div>
+        <div class="si-field"><label>${esc(window.t("cs.ln_curator_label"))}</label>
+          <button class="si-chip ${(cfg.curator||{}).enabled ? "sel" : ""}" id="lnCurator">${(cfg.curator||{}).enabled ? "● " + esc(window.t("settings.tag_on")) : "○ " + esc(window.t("settings.tag_off"))}</button>
+          <div class="dim" style="font-size:13px;margin-top:6px;color:var(--text3)">${esc(window.t("cs.ln_curator_note"))}</div></div>
+        <div class="si-actions">
+          <button class="s-btn" id="lnSave">${SAVE_ICON} ${esc(window.t("cs.ln_save_cfg"))}</button>
+          <button class="s-btn-ghost" id="lnRun">▶ ${esc(window.t("cs.ln_run_now"))}</button>
+          <button class="s-btn-ghost" id="lnCuratorRun">${ic("brush-cleaning")} ${esc(window.t("cs.ln_curator_now"))}</button>
+          <button class="s-btn-ghost" id="lnStop">■ ${esc(window.t("cs.ln_stop"))}</button>
+          <button class="s-btn-ghost" id="lnUndo" style="color:var(--warn-ink)">↶ ${esc(window.t("cs.ln_undo"))}</button>
         </div>
       </div>
       <div class="si-status" id="lnMetrics"></div>
 
       <div class="si-log" id="lnBackupBox">
-        <h3 style="font-size:15px;color:var(--text)">⇅ Đồng bộ brain với GitHub (2 chiều)</h3>
-        <p style="color:var(--text3);font-size:14px;margin:2px 0 10px">Đồng bộ <b>TẤT CẢ brain trong thư mục brains</b> (mọi bộ não, ghi chú, Wiki, ký ức) với 1 repo GitHub <b>riêng tư</b>: vừa đẩy thay đổi của máy này lên, vừa kéo thay đổi từ máy khác về (dùng chung cho máy nhà + VPS, các máy tự khớp nhau). Sửa trùng 1 file ở 2 nơi thì bản mới hơn thắng, bản kia được giữ thành file <code>.conflict-*</code> ngay cạnh. Máy mới cấu hình repo rồi bấm đồng bộ là khôi phục được toàn bộ. Hướng dẫn: <a href="https://github.com/duongcanhquan/javisOS/blob/main/docs/18-sao-luu-github.md" target="_blank" style="color:var(--link-ink)">docs/18-sao-luu-github.md</a>.</p>
-        <ol style="color:var(--text3);font-size:13.5px;line-height:1.7;margin:0 0 12px;padding-left:20px">
-          <li>Tạo repo GitHub <b>Private</b> (trống, KHÔNG thêm README) - vd <code>javis-brain-backup</code>.</li>
-          <li>Tạo token: GitHub → Settings → Developer settings → <b>Fine-grained tokens</b> → chọn đúng repo đó → quyền <b>Contents: Read and write</b> → tạo và copy token (dạng <code>github_pat_...</code>).</li>
-          <li>Dán URL repo + token vào đây, bấm <b>Kiểm tra</b>, rồi <b>Đồng bộ ngay</b>. Bật tự động để định kỳ tự khớp giữa các máy.</li>
-        </ol>
-        <div style="margin:0 0 12px;padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--surface-1);color:var(--text3);font-size:13.5px;line-height:1.7">
-          <b style="color:var(--text)">Mặc định chỉ đồng bộ THÔNG TIN, không đồng bộ media.</b>
-          Lên GitHub là ghi chú, Wiki, ký ức, skill, cấu hình việc định kỳ, script - tức là file chữ
-          (<code>.md .txt .html .csv .json .canvas .py</code>…). <b>Ảnh, video, âm thanh, PDF và các file nhị phân khác KHÔNG lên</b>;
-          chúng vẫn nằm nguyên trên máy này và dùng bình thường, chỉ là không đi vào lịch sử git. Riêng ẢNH nhỏ thì bật được bằng công tắc "Đồng bộ cả ảnh" bên dưới, sau khi đọc kỹ đánh đổi.
-          <div style="margin-top:6px">Vì sao: git được thiết kế để <b>nhớ mãi mãi</b>. Một file video đã commit là nằm đó vĩnh viễn,
-          xoá về sau cũng không đòi lại được dung lượng, và mỗi lần xuất lại clip là thêm nguyên một bản mới.
-          Vài trăm MB media cộng thói quen render vài lượt sẽ đẩy repo lên nhiều GB trong ít tháng, máy mới clone về phải tải cả những bản đã bỏ từ lâu.
-          Với chữ thì ngược lại: git nén và chỉ lưu phần chênh lệch, nên cả trăm lượt sửa vẫn rất nhẹ.</div>
-          <div style="margin-top:6px">Cần bản sao media thì dùng thứ lưu theo <b>trạng thái hiện tại</b> (Google Drive, ổ cứng ngoài, NAS): xoá là mất thật và đòi lại được dung lượng thật. Hai thứ chia việc cho nhau chứ không thay nhau.</div>
-        </div>
-        <div class="si-grid">
-          <div class="si-field"><label>URL repo (https)</label><input id="bkRepo" placeholder="Ví dụ: https://github.com/tai-khoan-cua-ban/javis-brain-backup"></div>
-          <div class="si-field"><label>GitHub token (fine-grained, quyền Contents)</label><input id="bkToken" type="password" placeholder="Ví dụ: github_pat_..."></div>
-          <div class="si-row" style="gap:14px;flex-wrap:wrap">
-            <div class="si-field"><label>Nhánh</label><input id="bkBranch" value="main" style="max-width:120px"></div>
-            <div class="si-field"><label>Tự đồng bộ mỗi (giờ)</label><input type="number" id="bkInterval" min="1" value="6" style="max-width:120px"></div>
-            <div class="si-field"><label>Tự động</label><button class="si-chip" id="bkAuto">○ Tắt</button></div>
-            <div class="si-field"><label>Đồng bộ cả ảnh</label><button class="si-chip" id="bkAnh">○ Tắt</button></div>
-          </div>
-          <div class="dim" style="font-size:12.5px;color:var(--text3);max-width:680px;margin-top:-4px">Bật "Đồng bộ cả ảnh" thì ảnh trong brain (jpg, png, gif, webp - mỗi ảnh tối đa 10MB) cũng lên repo và theo bạn sang máy khác. Cân nhắc trước khi bật: <b>git nhớ mãi mãi</b> - ảnh đã đẩy lên nằm vĩnh viễn trong lịch sử repo, tắt sau cũng không lấy lại dung lượng; dùng nhiều máy chung repo thì <b>bật trên mọi máy</b>. Video và file nặng vẫn không bao giờ lên. Khi bật, VMOS <b>ngừng tự dọn ảnh cũ trong attachments</b> để ảnh đã backup không tự biến mất theo hạn dọn.</div>
+        <h3 style="font-size:15px;color:var(--text)">⇅ ${esc(window.t("cs.bk_head"))}${infoBtn()}</h3>
+        ${infoBody(`<p style="margin:0 0 8px">${esc(window.t("bl.info_fast"))}</p><p style="margin:0 0 8px">${esc(window.t("cs.bk_p_a"))} <b>${esc(window.t("cs.bk_p_b"))}</b> ${esc(window.t("cs.bk_p_c"))} <b>${esc(window.t("cs.bk_p_d"))}</b>${esc(window.t("cs.bk_p_e"))} <code>.conflict-*</code> ${esc(window.t("cs.bk_p_f"))} <a href="https://git.javisos.com/javis-os/blob/docs/18-sao-luu-github.md" target="_blank" style="color:var(--link-ink)">docs/18-sao-luu-github.md</a>.</p>
+        <ol style="line-height:1.7;margin:0;padding-left:20px">
+          <li>${esc(window.t("cs.bk_li1_a"))} <b>Private</b> ${esc(window.t("cs.bk_li1_b"))} <code>javis-brain-backup</code>.</li>
+          <li>${esc(window.t("cs.bk_li2_a"))} <b>Fine-grained tokens</b> ${esc(window.t("cs.bk_li2_b"))} <b>Contents: Read and write</b> ${esc(window.t("cs.bk_li2_c"))} <code>github_pat_...</code>).</li>
+          <li>${esc(window.t("cs.bk_li3_a"))} <b>${esc(window.t("cs.bk_test_short"))}</b>${esc(window.t("cs.bk_li3_b"))} <b>${esc(window.t("cs.bk_sync_now"))}</b>${esc(window.t("cs.bk_li3_c"))}</li>
+        </ol>`)}
+        <div style="max-width:680px;margin:0 0 12px;color:var(--text3);font-size:13.5px;line-height:1.6">
+          <b style="color:var(--text)">${esc(window.t("cs.bk_media_head"))}</b>${infoBtn()}</div>
+        ${infoBody(`${esc(window.t("cs.bk_media_a"))} (<code>.md .txt .html .csv .json .canvas .py</code>…). <b>${esc(window.t("cs.bk_media_b"))}</b>; ${esc(window.t("cs.bk_media_c"))}<p>${esc(window.t("cs.bk_media_d"))} <b>${esc(window.t("cs.bk_media_e"))}</b>${esc(window.t("cs.bk_media_f"))}</p><p>${esc(window.t("cs.bk_media_g"))} <b>${esc(window.t("cs.bk_media_h"))}</b> ${esc(window.t("cs.bk_media_i"))}</p>`)}
+        <div class="bl-host" id="bkLink"><div class="pg-loading">${esc(window.t("common.loading"))}</div></div>
+        <div class="si-grid" id="bkManual" hidden>
+          <div class="si-field"><label for="bkRepo">${esc(window.t("cs.bk_repo_label"))}</label><input id="bkRepo" placeholder="${esc(window.t("cs.bk_repo_ph"))}">
+            <div class="dim" id="bkWarn" style="font-size:16px;margin-top:6px;color:var(--warn-ink)">${WARN_ICON} ${esc(window.t("cs.bk_warn"))}</div></div>
+          <div class="si-field"><label>${esc(window.t("cs.bk_token_label"))}</label><input id="bkToken" ${SECRET_ATTRS} placeholder="${esc(window.t("cs.bk_token_ph"))}"></div>
+          <div class="si-field"><label>${esc(window.t("cs.bk_branch"))}</label><input id="bkBranch" value="main" style="max-width:120px"></div>
           <div class="si-actions">
-            <button class="s-btn-ghost" id="bkTest">${ic("plug")} Kiểm tra kết nối</button>
-            <button class="s-btn" id="bkNow">⇅ Đồng bộ ngay</button>
-            <button class="s-btn-ghost" id="bkSave">${SAVE_ICON} Lưu cấu hình</button>
+            <button class="s-btn" id="bkSave">${SAVE_ICON} ${esc(window.t("cs.ln_save_cfg"))}</button>
+            <button class="s-btn-ghost" id="bkTest">${ic("plug")} ${esc(window.t("cs.bk_test_conn"))}</button>
+            <button class="s-btn-ghost" id="bkManualClose">${esc(window.t("gh.cancel"))}</button>
           </div>
-          <div class="dim" id="bkStatus" style="font-size:13px;color:var(--text3)"></div>
-          <div class="dim" id="bkWarn" style="font-size:12px;color:var(--warn-ink);margin-top:2px">${WARN_ICON} Brain có thể chứa số liệu/thông tin cá nhân - CHỈ dùng repo Private. Token lưu nội bộ (không đẩy lên repo).</div>
         </div>
+        <div class="si-grid" id="bkCfg" hidden>
+          <div class="si-row" style="gap:14px;flex-wrap:wrap">
+            <div class="si-field"><label>${esc(window.t("cs.bk_auto"))}</label><button class="si-chip" id="bkAuto">○ ${esc(window.t("settings.tag_off"))}</button></div>
+            <div class="si-field"><label>${esc(window.t("cs.bk_interval"))}</label><input type="number" id="bkInterval" min="1" value="6" style="max-width:120px"></div>
+            <div class="si-field"><label for="bkAnhRow">${esc(window.t("cs.bk_images"))}${infoBtn()}</label><button class="si-chip" id="bkAnh">○ ${esc(window.t("settings.tag_off"))}</button></div>
+          </div>
+          ${infoBody(`${esc(window.t("cs.bk_img_a"))} <b>${esc(window.t("cs.bk_img_b"))}</b> ${esc(window.t("cs.bk_img_c"))} <b>${esc(window.t("cs.bk_img_d"))}</b>${esc(window.t("cs.bk_img_e"))} <b>${esc(window.t("cs.bk_img_f"))}</b> ${esc(window.t("cs.bk_img_g"))}`)}
+          <div class="si-actions">
+            <button class="s-btn" id="bkNow">⇅ ${esc(window.t("cs.bk_sync_now"))}</button>
+          </div>
+        </div>
+        <div class="dim" id="bkStatus" style="font-size:14px;color:var(--text3);margin-top:8px"></div>
       </div>
 
-      <div class="si-log"><h3 style="font-size:15px;color:var(--text)">VMOS đã tự học gì (commit gần nhất)</h3><div id="lnReview">Đang tải...</div></div>
-      <div class="si-log"><h3 style="font-size:15px;color:var(--text)">Nhật ký học</h3><div id="lnLog">Đang tải...</div></div>
+      <div class="si-log"><h3 style="font-size:15px;color:var(--text)">${esc(window.t("improve.auto_title"))}${infoBtn()}</h3>${infoBody(esc(window.t("cs.ln_chat_note")))}<div id="lnChat"><div class="pg-loading">${esc(window.t("common.loading"))}</div></div></div>
+      <div class="si-log"><h3 style="font-size:15px;color:var(--text)">${esc(window.t("cs.ln_review_head"))}</h3><div id="lnReview"><div class="pg-loading">${esc(window.t("common.loading"))}</div></div></div>
+      <div class="si-log"><h3 style="font-size:15px;color:var(--text)">${esc(window.t("cs.ln_log_head"))}</h3><div id="lnLog"><div class="pg-loading">${esc(window.t("common.loading"))}</div></div></div>
     </div>`;
 
     let cur = { enabled: !!cfg.enabled, mode: cfg.mode || "dry-run",
@@ -2845,19 +2485,19 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
       c.textContent = (cur.caps[k] ? "● " : "○ ") + c.textContent.slice(2);
     });
     const curBtn = el.querySelector("#lnCurator");
-    curBtn.onclick = () => { cur.curator = !cur.curator; curBtn.classList.toggle("sel", cur.curator); curBtn.textContent = cur.curator ? "● Bật" : "○ Tắt"; };
+    curBtn.onclick = () => { cur.curator = !cur.curator; curBtn.classList.toggle("sel", cur.curator); curBtn.textContent = cur.curator ? "● " + window.t("settings.tag_on") : "○ " + window.t("settings.tag_off"); };
     const enBtn = el.querySelector("#lnEnabled");
     enBtn.onclick = async () => {
       if (!cur.enabled) {
-        enBtn.textContent = "Đang git-init...";
+        enBtn.textContent = window.t("cs.ln_gitinit");
         let r = {}; try { r = await (await fetch("/learn/enable", { method: "POST", body: (()=>{const f=new FormData();f.append("brain",fbrain());return f;})() })).json(); } catch (e) {}
-        cur.enabled = true; el.querySelector("#lnEnableNote").textContent = r.note || "Đã bật.";
+        cur.enabled = true; el.querySelector("#lnEnableNote").textContent = r.note || window.t("cs.ln_enabled_ok");
       } else {
         cur.enabled = false;
         const f = new FormData(); f.append("enabled", "0"); f.append("brain", fbrain());
         await fetch("/learn/config", { method: "POST", body: f });
       }
-      enBtn.classList.toggle("sel", cur.enabled); enBtn.textContent = cur.enabled ? "● Đang bật" : "○ Đang tắt";
+      enBtn.classList.toggle("sel", cur.enabled); enBtn.textContent = cur.enabled ? "● " + window.t("cs.ln_on") : "○ " + window.t("cs.ln_off");
     };
 
     async function save() {
@@ -2873,58 +2513,100 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
       f.append("brain", fbrain());
       return (await fetch("/learn/config", { method: "POST", body: f })).json();
     }
-    el.querySelector("#lnSave").onclick = async () => { const b = el.querySelector("#lnSave"); b.textContent = "Đang lưu..."; await save(); b.innerHTML = CHECK_ICON + " Đã lưu"; setTimeout(() => b.innerHTML = SAVE_ICON + " Lưu cấu hình", 1500); };
+    el.querySelector("#lnSave").onclick = async () => { const b = el.querySelector("#lnSave"); b.textContent = window.t("settings.saving"); await save(); b.innerHTML = CHECK_ICON + " " + window.t("proj.instr_saved"); setTimeout(() => b.innerHTML = SAVE_ICON + " " + window.t("cs.ln_save_cfg"), 1500); };
     const brainForm = () => { const f = new FormData(); f.append("brain", fbrain()); return f; };
     el.querySelector("#lnRun").onclick = async () => {
-      const b = el.querySelector("#lnRun"); b.disabled = true; b.textContent = "Đang học...";
+      const b = el.querySelector("#lnRun"); b.disabled = true; b.textContent = window.t("cs.ln_learning");
       await save(); await fetch("/learn/run-now", { method: "POST", body: brainForm() });
-      setTimeout(() => { b.disabled = false; b.textContent = "▶ Học ngay"; loadAll(); }, 2500);
+      setTimeout(() => { b.disabled = false; b.textContent = "▶ " + window.t("cs.ln_run_now"); loadAll(); }, 2500);
     };
     el.querySelector("#lnCuratorRun").onclick = async () => {
-      const b = el.querySelector("#lnCuratorRun"); b.disabled = true; b.textContent = "Đang dọn...";
+      const b = el.querySelector("#lnCuratorRun"); b.disabled = true; b.textContent = window.t("cs.ln_cleaning");
       await fetch("/learn/curator-now", { method: "POST", body: brainForm() });
-      setTimeout(() => { b.disabled = false; b.innerHTML = ic("brush-cleaning") + " Curator ngay"; loadAll(); }, 2500);
+      setTimeout(() => { b.disabled = false; b.innerHTML = ic("brush-cleaning") + " " + window.t("cs.ln_curator_now"); loadAll(); }, 2500);
     };
     el.querySelector("#lnStop").onclick = async () => { await fetch("/learn/stop", { method: "POST" }); };
     el.querySelector("#lnUndo").onclick = async () => {
-      if (!confirm("Hoàn tác (git revert) lần học gần nhất?")) return;
-      const b = el.querySelector("#lnUndo"); b.disabled = true; b.textContent = "Đang hoàn tác...";
+      if (!confirm(window.t("cs.ln_undo_confirm"))) return;
+      const b = el.querySelector("#lnUndo"); b.disabled = true; b.textContent = window.t("cs.ln_undoing");
       let r = {}; try { r = await (await fetch("/learn/undo", { method: "POST", body: brainForm() })).json(); } catch (e) { r = { error: e.message }; }
-      b.disabled = false; b.textContent = "↶ Hoàn tác lần học gần nhất";
-      alert(r.ok ? ("Đã hoàn tác: " + (r.subject || r.reverted)) : ("Không hoàn tác được: " + (r.error || "?")));
+      b.disabled = false; b.textContent = "↶ " + window.t("cs.ln_undo");
+      alert(r.ok ? (window.t("cs.ln_undo_ok") + (r.subject || r.reverted)) : (window.t("cs.ln_undo_err") + (r.error || "?")));
       loadAll();
     };
 
+    // Learning from chat (0.341.0): what Javis changed on its own; undo, or apply in "Đề xuất" mode.
+    async function loadChat() {
+      const box = el.querySelector("#lnChat");
+      let d = {}; try { d = await (await fetch(`/auto-learning?brain=${encodeURIComponent(fbrain())}`)).json(); } catch (e) { }
+      if (!d.ok) { box.innerHTML = ""; return; }
+      const st = d.stats || {}, open = Object.values(st.mistakes || {}).reduce((a, b) => a + b, 0);
+      const head = `<div class="dim" style="color:var(--text3)">${esc(window.t("improve.auto_stats").replace("{p}", st.pending || 0).replace("{m}", open))}</div>`;
+      const rows = (d.history || []).slice(0, 10);
+      if (!rows.length) { box.innerHTML = head + `<div class="dim" style="color:var(--text3)">${esc(window.t("improve.auto_empty"))}</div>`; return; }
+      const KIND = {skill: window.t("improve.auto_kind_skill"), agent: window.t("improve.auto_kind_agent"),
+                    workflow: window.t("improve.auto_kind_workflow")};
+      const STATE = {undone: window.t("improve.auto_undone"), applied: window.t("improve.auto_applied"),
+                     proposed: window.t("improve.auto_proposed"), running: window.t("improve.auto_running"),
+                     failed: window.t("improve.auto_failed"), skipped: window.t("improve.auto_skipped"),
+                     kept: window.t("improve.auto_kept")};
+      box.innerHTML = head + rows.map(r => {
+        const what = (KIND[r.kind] || r.kind) + " " + r.slug + (r.kind === "workflow" ? " #" + (r.step + 1) : "");
+        const state = r.undone_at ? "undone" : r.applied ? "applied" : r.proposed ? "proposed" : r.state === "running" ? "running"
+          : r.state === "failed" ? "failed" : r.state === "skipped" ? "skipped" : "kept";
+        const act = r.proposed ? `<button class="s-btn-ghost" data-al-apply="${esc(r.id)}">${esc(window.t("improve.auto_apply"))}</button>`
+          : (r.applied && !r.undone_at) ? `<button class="s-btn-ghost" data-al-undo="${esc(r.id)}">${esc(window.t("improve.auto_undo"))}</button>` : "";
+        return `<div class="le">${esc(new Date(r.started_at * 1000).toLocaleString())} · <b>${esc(what)}</b> · ${esc(STATE[state])} ${act}</div>`;
+      }).join("");
+      const post = async (id, verb) => {
+        await fetch(`/auto-learning/${encodeURIComponent(id)}/${verb}?brain=${encodeURIComponent(fbrain())}`, {method: "POST",
+          headers: {"Content-Type": "application/json"}, body: JSON.stringify({event_key: `ln-${verb}-${id}`})});
+        loadChat();
+      };
+      box.querySelectorAll("[data-al-apply]").forEach(b => b.onclick = () => post(b.dataset.alApply, "apply"));
+      box.querySelectorAll("[data-al-undo]").forEach(b => b.onclick = () => post(b.dataset.alUndo, "undo"));
+    }
     async function loadMetrics() {
       let m = {}; try { m = await (await fetch(`/learn/metrics?brain=${encodeURIComponent(fbrain())}`)).json(); } catch (e) { }
       el.querySelector("#lnMetrics").innerHTML =
-        `<b>Chỉ số</b> · Ký ức: <b>${m.facts ?? "?"}</b> · Wiki: <b>${m.wiki ?? "?"}</b> · MEMORY.md: ${(m.memory_bytes||0)}B` +
-        ` · Fork hôm nay: ${m.fork_today ?? 0} · Token ước tính: ${m.token_today ?? 0} · Commit học: ${m.learn_commits ?? 0}`;
+        `<b>${esc(window.t("cs.ln_m_head"))}</b> · ${esc(window.t("cs.ln_m_facts"))}: <b>${m.facts ?? "?"}</b> · Wiki: <b>${m.wiki ?? "?"}</b> · MEMORY.md: ${(m.memory_bytes||0)}B` +
+        ` · ${esc(window.t("cs.ln_m_fork"))}: ${m.fork_today ?? 0} · ${esc(window.t("cs.ln_m_token"))}: ${m.token_today ?? 0} · ${esc(window.t("cs.ln_m_commit"))}: ${m.learn_commits ?? 0}`;
     }
     // Hai khung dưới đây trước chỉ hiện 10 dòng nhật ký và 12 commit rồi hết - muốn xem xa hơn
     // là không có đường nào. Nay tải sâu hơn hẳn rồi lật trang tại chỗ bằng pager() dùng chung.
     async function loadReview() {
       let d = { commits: [] }; try { d = await (await fetch(`/learn/review?brain=${encodeURIComponent(fbrain())}&limit=60`)).json(); } catch (e) { }
       const box = el.querySelector("#lnReview");
-      if (!d.git_repo) { box.innerHTML = `<div class="dim" style="color:var(--warn-ink)">Brain chưa phải git repo - bật Tự học để git-init (mới xem/undo được commit).</div>`; return; }
+      if (!d.git_repo) { box.innerHTML = `<div class="dim" style="color:var(--warn-ink)">${esc(window.t("cs.ln_no_git"))}</div>`; return; }
       pager(box, d.commits || [], 6, (rows) => rows.map(c => {
         const when = c.ts ? new Date(c.ts * 1000).toLocaleString() : "";
         const files = (c.files || []).slice(0, 6).map(f => `<code style="font-size:11px">${esc(f)}</code>`).join(" ");
         return `<div class="le"><b>${esc(c.subject)}</b> <span class="dim" style="color:var(--text3)">${esc(c.hash)} · ${esc(when)}</span><br>${files}</div>`;
-      }).join(""), `<div class="dim" style="color:var(--text3)">Chưa có commit học nào.</div>`);
+      }).join(""), `<div class="dim" style="color:var(--text3)">${esc(window.t("cs.ln_no_commit"))}</div>`);
     }
     async function loadLog() {
       let d = { entries: [] }; try { d = await (await fetch(`/learn/log?brain=${encodeURIComponent(fbrain())}&limit=200`)).json(); } catch (e) { }
       pager(el.querySelector("#lnLog"), d.entries || [], 10,
             (rows) => rows.map(e => `<div class="le">${esc(e)}</div>`).join(""),
-            `<div class="dim" style="color:var(--text3)">Chưa có nhật ký học.</div>`);
+            `<div class="dim" style="color:var(--text3)">${esc(window.t("cs.ln_no_learn_log"))}</div>`);
     }
     // ── Backup GitHub ──
-    let bkAutoOn = false, bkAnhOn = false;
+    // The top of the box (connect, pick or create a repo, the linked repo) is backup-link.js; this part keeps the
+    // pasted-token form (#bkManual), the settings of a linked backup (#bkCfg) and the sync itself.
+    let bkAutoOn = false, bkAnhOn = false, bkManualOpen = false;
+    const chipText = (on) => on ? "● " + window.t("settings.tag_on") : "○ " + window.t("settings.tag_off");
     const bkAutoBtn = el.querySelector("#bkAuto");
-    bkAutoBtn.onclick = () => { bkAutoOn = !bkAutoOn; bkAutoBtn.classList.toggle("sel", bkAutoOn); bkAutoBtn.textContent = bkAutoOn ? "● Bật" : "○ Tắt"; };
     const bkAnhBtn = el.querySelector("#bkAnh");
-    bkAnhBtn.onclick = () => { bkAnhOn = !bkAnhOn; bkAnhBtn.classList.toggle("sel", bkAnhOn); bkAnhBtn.textContent = bkAnhOn ? "● Bật" : "○ Tắt"; };
+    // A switch takes effect at once (docs/dev/design-style.md, section 6): no separate Save for these.
+    bkAutoBtn.onclick = async () => { bkAutoOn = !bkAutoOn; bkAutoBtn.classList.toggle("sel", bkAutoOn); bkAutoBtn.textContent = chipText(bkAutoOn); await bkSaveCfg(); };
+    bkAnhBtn.onclick = async () => { bkAnhOn = !bkAnhOn; bkAnhBtn.classList.toggle("sel", bkAnhOn); bkAnhBtn.textContent = chipText(bkAnhOn); await bkSaveCfg(); };
+    el.querySelector("#bkInterval").onchange = () => bkSaveCfg();
+    function bkShowManual(on) {
+      bkManualOpen = !!on;
+      el.querySelector("#bkManual").hidden = !bkManualOpen;
+      if (bkManualOpen) el.querySelector("#bkRepo").focus();
+    }
+    el.querySelector("#bkManualClose").onclick = () => bkShowManual(false);
     async function bkSaveCfg() {
       const f = new FormData();
       f.append("repo_url", el.querySelector("#bkRepo").value.trim());
@@ -2936,324 +2618,88 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
       f.append("sync_images", bkAnhOn ? "1" : "0");
       return (await fetch("/backup/config", { method: "POST", body: f })).json();
     }
-    el.querySelector("#bkSave").onclick = async () => { const b = el.querySelector("#bkSave"); b.textContent = "Đang lưu..."; await bkSaveCfg(); b.innerHTML = CHECK_ICON + " Đã lưu"; setTimeout(() => b.innerHTML = SAVE_ICON + " Lưu cấu hình", 1500); loadBackup(); };
-    el.querySelector("#bkTest").onclick = async () => {
-      const b = el.querySelector("#bkTest"); b.disabled = true; b.textContent = "Đang kiểm tra..."; await bkSaveCfg();
-      let r = {}; try { r = await (await fetch("/backup/test", { method: "POST" })).json(); } catch (e) { r = { error: e.message }; }
-      b.disabled = false; b.innerHTML = ic("plug") + " Kiểm tra kết nối";
-      el.querySelector("#bkStatus").innerHTML = r.ok ? `<span style="color:var(--green)">${CHECK_ICON} Kết nối OK - token + repo hợp lệ.</span>` : `<span style="color:var(--red)">${ic("circle-x")} ${esc(r.error || "không kết nối được")}</span>`;
+    el.querySelector("#bkSave").onclick = async () => {
+      const b = el.querySelector("#bkSave"); b.textContent = window.t("settings.saving");
+      // Saving the form by hand is choosing to sync: switch automatic sync on with it, like a GitHub link does.
+      if (el.querySelector("#bkRepo").value.trim()) bkAutoOn = true;
+      await bkSaveCfg(); el.querySelector("#bkToken").value = "";
+      b.innerHTML = SAVE_ICON + " " + window.t("cs.ln_save_cfg"); bkShowManual(false); loadBackup();
     };
-    el.querySelector("#bkNow").onclick = async () => {
-      const b = el.querySelector("#bkNow"); b.disabled = true; b.textContent = "Đang đồng bộ 2 chiều..."; await bkSaveCfg();
+    el.querySelector("#bkTest").onclick = async () => {
+      const b = el.querySelector("#bkTest"); b.disabled = true; b.textContent = window.t("cs.bk_checking"); await bkSaveCfg();
+      let r = {}; try { r = await (await fetch("/backup/test", { method: "POST" })).json(); } catch (e) { r = { error: e.message }; }
+      b.disabled = false; b.innerHTML = ic("plug") + " " + window.t("cs.bk_test_conn");
+      el.querySelector("#bkStatus").innerHTML = r.ok ? `<span style="color:var(--green)">${CHECK_ICON} ${esc(window.t("cs.bk_test_ok"))}</span>` : `<span style="color:var(--red)">${ic("circle-x")} ${esc(r.error || window.t("cs.bk_conn_err"))}</span>`;
+    };
+    async function bkSyncNow() {
+      const b = el.querySelector("#bkNow"); b.disabled = true; b.textContent = window.t("cs.bk_syncing");
+      el.querySelector("#bkStatus").textContent = window.t("cs.bk_syncing");
       let r = {}; try { r = await (await fetch("/backup/now", { method: "POST", body: brainForm() })).json(); } catch (e) { r = { error: e.message }; }
-      b.disabled = false; b.textContent = "⇅ Đồng bộ ngay";
+      b.disabled = false; b.textContent = "⇅ " + window.t("cs.bk_sync_now");
       if (r.ok) {
         const bits = [];
-        if (r.applied) bits.push(`nhận về ${r.applied} file`);
-        if (r.deleted) bits.push(`xoá ${r.deleted} file (máy khác đã xoá)`);
-        if (r.pushed) bits.push("đã đẩy lên GitHub");
-        if (r.restored) bits.push("khôi phục từ backup");
+        if (r.applied) bits.push(window.t("cs.bk_applied", { so: r.applied }));
+        if (r.deleted) bits.push(window.t("cs.bk_deleted", { so: r.deleted }));
+        if (r.pushed) bits.push(window.t("cs.bk_pushed"));
+        if (r.restored) bits.push(window.t("cs.bk_restored"));
         const cf = (r.conflicts || []).length
-          ? ` · <span style="color:var(--warn-ink)">${WARN_ICON} ${r.conflicts.length} file sửa trùng 2 nơi - bản mới hơn thắng, bản kia lưu thành .conflict-* (xem: ${esc(r.conflicts.slice(0, 3).map(c => c.path).join(", "))}${r.conflicts.length > 3 ? "..." : ""})</span>` : "";
+          ? ` · <span style="color:var(--warn-ink)">${WARN_ICON} ${esc(window.t("cs.bk_conflicts", { so: r.conflicts.length }))} (${esc(window.t("cs.bk_see"))} ${esc(r.conflicts.slice(0, 3).map(c => c.path).join(", "))}${r.conflicts.length > 3 ? "..." : ""})</span>` : "";
         // Media bị bỏ qua phải NÓI RA. Im lặng thì có ngày người dùng tưởng ảnh của mình
         // cũng đã được sao lưu, tới lúc mất máy mới biết là không.
         const mq = r.media_bo_qua
-          ? `<div style="color:var(--text3);font-size:12.5px;margin-top:3px">Bỏ qua ${r.media_bo_qua} file media${r.media_bytes ? " (" + _humanSize(r.media_bytes) + ")" : ""}${bkAnhOn ? " (video, file nặng, ảnh quá 10MB)" : " - git chỉ giữ chữ"}. Chúng vẫn nằm nguyên trên máy này; muốn có bản sao thì dùng Drive hoặc ổ ngoài.</div>` : "";
-        el.querySelector("#bkStatus").innerHTML = `<span style="color:var(--green)">${CHECK_ICON} Đồng bộ xong${bits.length ? " - " + bits.join(", ") : " - hai bên đã khớp nhau"}.</span>${cf}${mq}`;
+          ? `<div style="color:var(--text3);font-size:12.5px;margin-top:3px">${esc(window.t("cs.bk_skipped", { so: r.media_bo_qua }))}${r.media_bytes ? " (" + _humanSize(r.media_bytes) + ")" : ""} ${esc(bkAnhOn ? window.t("cs.bk_skip_why_img") : window.t("cs.bk_skip_why_txt"))}${esc(window.t("cs.bk_skip_tail"))}</div>` : "";
+        // Text files over the per-file cap (issue #2513) are named: a dump left in a brain is usually a mistake.
+        const tm = r.text_skipped_sample || [];
+        const tq = r.text_skipped
+          ? `<div style="color:var(--text3);font-size:12.5px;margin-top:3px">${esc(window.t("cs.bk_text_skipped", { so: r.text_skipped, mb: r.text_max_mb || 50 }))}${tm.length ? ": " + esc(tm.slice(0, 3).join(", ")) + (r.text_skipped > 3 ? "..." : "") : ""}</div>` : "";
+        const uw = (r.oversized_dropped || []).length
+          ? `<div style="color:var(--text3);font-size:12.5px;margin-top:3px">${esc(window.t("cs.bk_unwedged", { so: r.oversized_dropped.length }))}</div>` : "";
+        el.querySelector("#bkStatus").innerHTML = `<span style="color:var(--green)">${CHECK_ICON} ${esc(window.t("cs.bk_sync_done"))}${bits.length ? " - " + esc(bits.join(", ")) : " - " + esc(window.t("cs.bk_synced_same"))}.</span>${cf}${mq}${tq}${uw}`;
       } else {
-        el.querySelector("#bkStatus").innerHTML = `<span style="color:var(--red)">${ic("circle-x")} ${esc(r.error || "lỗi")}</span>`;
+        el.querySelector("#bkStatus").innerHTML = `<span style="color:var(--red)">${ic("circle-x")} ${esc(r.error || window.t("app.err_low"))}</span>`;
       }
-    };
-    async function loadBackup() {
-      let s = {}; try { s = await (await fetch(`/backup/status?brain=${encodeURIComponent(fbrain())}`)).json(); } catch (e) { return; }
+    }
+    el.querySelector("#bkNow").onclick = async () => { await bkSaveCfg(); await bkSyncNow(); };
+    async function loadBackup(then) {
+      let s = {}, gh = {};
+      try {
+        [s, gh] = await Promise.all([
+          fetch(`/backup/status?brain=${encodeURIComponent(fbrain())}`).then(r => r.json()),
+          fetch("/github/status").then(r => r.json()).catch(() => ({})),
+        ]);
+      } catch (e) { return; }
+      if (!el.isConnected) return;
       el.querySelector("#bkRepo").value = s.repo_url || "";
       el.querySelector("#bkBranch").value = s.branch || "main";
       el.querySelector("#bkInterval").value = s.interval_hours || 6;
-      if (s.token_set && !el.querySelector("#bkToken").value) el.querySelector("#bkToken").placeholder = "Đã lưu, để trống nếu giữ nguyên";
-      bkAutoOn = !!s.enabled; bkAutoBtn.classList.toggle("sel", bkAutoOn); bkAutoBtn.textContent = bkAutoOn ? "● Bật" : "○ Tắt";
-      bkAnhOn = !!s.sync_images; bkAnhBtn.classList.toggle("sel", bkAnhOn); bkAnhBtn.textContent = bkAnhOn ? "● Bật" : "○ Tắt";
-      const when = s.last_backup ? new Date(s.last_backup * 1000).toLocaleString() : "chưa đồng bộ";
-      const gitNote = s.has_git ? "" : " · " + WARN_ICON + " máy chưa cài git (cần git để đồng bộ)";
-      const brainsNote = s.brains_count != null ? ` · ${s.brains_count} brain trong thư mục brains` : "";
-      el.querySelector("#bkStatus").innerHTML = `Lần cuối: ${esc(when)}${s.last_status ? " · " + esc(s.last_status) : ""}${brainsNote}${gitNote}`;
+      if (s.token_set && !el.querySelector("#bkToken").value) el.querySelector("#bkToken").placeholder = window.t("cs.bk_token_saved_ph");
+      bkAutoOn = !!s.enabled; bkAutoBtn.classList.toggle("sel", bkAutoOn); bkAutoBtn.textContent = chipText(bkAutoOn);
+      bkAnhOn = !!s.sync_images; bkAnhBtn.classList.toggle("sel", bkAnhOn); bkAnhBtn.textContent = chipText(bkAnhOn);
+      el.querySelector("#bkCfg").hidden = !s.ready;
+      // The pasted-token form stays open for whoever syncs with one, and opens on demand for the rest.
+      if (s.repo_url && s.token_source === "token" && !gh.connected) bkManualOpen = true;
+      el.querySelector("#bkManual").hidden = !bkManualOpen;
+      if (window.JavisBackupLink) {
+        window.JavisBackupLink.mount(el.querySelector("#bkLink"), s, gh, {
+          showManual: bkShowManual,
+          onChange: () => loadBackup(),
+          // A repo just linked: sync right away, so one tap ends with the brain on GitHub (or pulled from it).
+          onLinked: () => { bkShowManual(false); loadBackup(() => bkSyncNow()); },
+        });
+      }
+      const when = s.last_backup ? new Date(s.last_backup * 1000).toLocaleString() : window.t("cs.bk_never");
+      const gitNote = s.has_git ? "" : " · " + WARN_ICON + " " + window.t("cs.bk_no_git");
+      const brainsNote = s.brains_count != null ? ` · ${window.t("cs.bk_brains_count", { so: s.brains_count })}` : "";
+      el.querySelector("#bkStatus").innerHTML = s.repo_url || !s.has_git
+        ? `${esc(window.t("cs.bk_last"))} ${esc(when)}${s.last_status ? " · " + esc(s.last_status) : ""}${brainsNote}${gitNote}` : "";
+      if (typeof then === "function") then();
     }
+    // Signed in from this box (or anywhere else): show the repo step without a page reload.
+    const bkOnGh = () => { if (el.isConnected) loadBackup(); else window.removeEventListener("javis:github-connected", bkOnGh); };
+    window.addEventListener("javis:github-connected", bkOnGh);
 
-    function loadAll() { loadMetrics(); loadReview(); loadLog(); loadBackup(); }
+    function loadAll() { loadMetrics(); loadChat(); loadReview(); loadLog(); loadBackup(); }
     loadAll();
-  }
-
-  // ============================================
-  // Trang Việc - operations console cho hàng đợi AI tự vận hành
-  // ============================================
-  // Ưu tiên việc: tên icon + lớp màu. Cao thì mũi đôi màu đỏ để nhảy ra khỏi
-  // danh sách, thấp thì mờ đi cho khỏi tranh chú ý.
-  const _PRIO = { 1: ["chevrons-up", "ic-err"], 2: ["chevron-up", "ic-warn"], 3: ["chevron-down", "ic-dim"] };
-  function _prioIcon(p) {
-    const spec = _PRIO[p];
-    return spec ? ic(spec[0], { cls: spec[1] }) : "";
-  }
-  // Bảng TÊN KHOÁ chứ không phải chữ: file này nạp trước khi từ điển i18n về, đọc t() ở đây
-  // là đóng băng nhãn ở giá trị lúc chưa có. Tra chữ bằng _kstatus() tại thời điểm vẽ.
-  const _KSTATUS = {
-    triage: "kanban.st_triage", todo: "kanban.st_todo", ready: "kanban.st_ready",
-    running: "kanban.st_running", review: "kanban.st_review", blocked: "kanban.st_blocked",
-    done: "kanban.st_done", cancelled: "kanban.st_cancelled",
-  };
-  const _kstatus = (s) => (_KSTATUS[s] ? t(_KSTATUS[s]) : s);
-  async function renderKanban(el) {
-    _injectExtraCss();
-    if (window._javisKanbanDrawerCleanup) window._javisKanbanDrawerCleanup();
-    el.innerHTML = `<div class="cview-section"><div class="empty">${esc(t("common.loading"))}</div></div>`;
-    let wfs = [];
-    try { wfs = (await (await fetch(`/workflows?brain=${encodeURIComponent(fbrain())}`)).json()).workflows || []; } catch (e) {}
-    const routeOpts = `<option value="auto">${esc(t("kanban.route_auto"))}</option>` +
-      wfs.map(w => `<option value="wf:${esc(w.slug)}">Workflow: ${esc(w.name || w.slug)}</option>`).join("");
-
-    el.innerHTML = `<div class="cview-section">
-      <div style="display:flex;justify-content:space-between;gap:16px;align-items:flex-start;flex-wrap:wrap">
-        <div>
-          <div style="font-size:16px;color:var(--text);font-weight:650"><span class="kn-dot off" id="knLiveDot"></span><span id="knLiveText">Dispatcher</span></div>
-          <p style="color:var(--text3);font-size:13px;max-width:680px;margin:6px 0 0">${esc(t("kanban.intro"))}</p>
-        </div>
-        <div class="si-actions" style="margin:0">
-          <button class="s-btn" id="knAdd">${esc(t("kanban.add"))}</button>
-          <button class="s-btn-ghost" id="knNudge">${esc(t("kanban.nudge"))}</button>
-          <button class="s-btn-ghost" id="knRefresh">↻</button>
-          <button class="s-btn-ghost" id="knStop" style="color:var(--warn-ink)">${esc(t("kanban.stop"))}</button>
-        </div>
-      </div>
-      <div class="kn-health">
-        <div class="kn-kpi"><span>${esc(t("kanban.kpi_active"))}</span><b id="knKpiActive">0</b></div>
-        <div class="kn-kpi"><span>${esc(t("kanban.kpi_queue"))}</span><b id="knKpiQueue">0</b></div>
-        <div class="kn-kpi"><span>${esc(t("kanban.kpi_attention"))}</span><b id="knKpiAttention">0</b></div>
-        <div class="kn-kpi"><span>${esc(t("kanban.kpi_done"))}</span><b id="knKpiDone">0</b></div>
-      </div>
-      <div class="si-field" style="margin-bottom:14px"><label>${esc(t("kanban.orch_label"))}</label><div class="si-row" id="knOrch"></div></div>
-      <div id="knForm" style="display:none;margin-bottom:14px;padding:14px;border:1px solid var(--hairline);border-radius:10px;background:var(--surface-1)">
-        <div class="si-field"><label>Goal</label><input id="knTitle" placeholder="${esc(t("kanban.title_ph"))}"></div>
-        <div class="si-field"><label>${esc(t("kanban.intent_label"))}</label><textarea id="knIntent" placeholder="${esc(t("kanban.intent_ph"))}"></textarea></div>
-        <div class="si-row" style="gap:14px;flex-wrap:wrap">
-          <div class="si-field" style="flex:1;min-width:220px"><label>Route</label><select id="knRoute" class="loop-sel">${routeOpts}</select></div>
-          <div class="si-field"><label>${esc(t("kanban.prio"))}</label><select id="knPrio" class="loop-sel"><option value="1">${esc(t("kanban.prio_high"))}</option><option value="2" selected>${esc(t("kanban.prio_mid"))}</option><option value="3">${esc(t("kanban.prio_low"))}</option></select></div>
-          <div class="si-field"><label>${esc(t("kanban.exception"))}</label><label class="auto-learn" style="margin-top:8px"><input type="checkbox" id="knApprove"><span>${esc(t("kanban.need_approve"))}</span></label></div>
-        </div>
-        <div class="si-actions"><button class="s-btn" id="knSave">${esc(t("kanban.save"))}</button><button class="s-btn-ghost" id="knCancel">${esc(t("common.cancel"))}</button></div>
-      </div>
-      <div class="kn-layout" id="knOps">
-        <section class="kn-panel"><div class="kn-panel-head"><b style="color:var(--accent-ink)">${esc(t("kanban.kpi_attention"))}</b>
-          <span class="kn-head-right"><span id="knAttentionCount">0 ${esc(t("kanban.exceptions"))}</span>
-          <button class="kn-wipe" id="knWipeAttention" data-panel="attention">${esc(t("kanban.wipe"))}</button></span></div><div class="kn-list" id="knAttention"></div></section>
-        <section class="kn-panel"><div class="kn-panel-head"><b>${esc(t("kanban.p_active"))}</b><span id="knActiveCount">0 worker</span></div><div class="kn-list" id="knActive"></div></section>
-        <section class="kn-panel"><div class="kn-panel-head"><b>${esc(t("kanban.p_queue"))}</b><span id="knQueueCount">0 task</span></div><div class="kn-list" id="knQueue"></div></section>
-        <section class="kn-panel"><div class="kn-panel-head"><b>${esc(t("kanban.p_history"))}</b>
-          <span class="kn-head-right"><span>${esc(t("kanban.p_history_sub"))}</span>
-          <button class="kn-wipe" id="knWipeHistory" data-panel="history">${esc(t("kanban.wipe"))}</button></span></div><div class="kn-list" id="knHistory"></div></section>
-      </div>
-    </div>`;
-
-    // Portal lên document.body để drawer không bị cắt bởi vùng content có
-    // transform/overflow. Đây cũng bảo đảm nút đóng luôn nằm trong viewport.
-    const drawerPortal = document.createElement("div");
-    drawerPortal.id = "knDrawerPortal";
-    drawerPortal.innerHTML = `
-      <div class="kn-drawer-backdrop" id="knDrawerBackdrop"></div>
-      <aside class="kn-drawer" id="knDrawer" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="knDrawerTitle">
-        <div class="kn-drawer-head">
-          <b id="knDrawerTitle">${esc(t("kanban.detail"))}</b>
-          <button id="knDrawerClose" type="button" aria-label="${esc(t("kanban.close_detail"))}" title="${esc(t("kanban.close_esc"))}">×</button>
-        </div>
-        <div class="kn-drawer-body" id="knDrawerBody">${esc(t("common.loading"))}</div>
-      </aside>`;
-    document.body.appendChild(drawerPortal);
-    const drawer = drawerPortal.querySelector("#knDrawer");
-    const drawerBackdrop = drawerPortal.querySelector("#knDrawerBackdrop");
-    const drawerBody = drawerPortal.querySelector("#knDrawerBody");
-    const drawerTitle = drawerPortal.querySelector("#knDrawerTitle");
-    const closeDrawer = () => {
-      drawer.classList.remove("open");
-      drawerBackdrop.classList.remove("open");
-      drawer.setAttribute("aria-hidden", "true");
-    };
-    const openDrawer = () => {
-      drawer.classList.add("open");
-      drawerBackdrop.classList.add("open");
-      drawer.setAttribute("aria-hidden", "false");
-    };
-    const onDrawerKeydown = (event) => {
-      if (event.key === "Escape" && drawer.classList.contains("open")) closeDrawer();
-    };
-    document.addEventListener("keydown", onDrawerKeydown);
-    drawerPortal.querySelector("#knDrawerClose").onclick = closeDrawer;
-    drawerBackdrop.onclick = closeDrawer;
-    const cleanupDrawer = () => {
-      document.removeEventListener("keydown", onDrawerKeydown);
-      drawerPortal.remove();
-      if (window._javisKanbanDrawerCleanup === cleanupDrawer) {
-        delete window._javisKanbanDrawerCleanup;
-      }
-    };
-    window._javisKanbanDrawerCleanup = cleanupDrawer;
-
-    const bf = () => { const f = new FormData(); f.append("brain", fbrain()); return f; };
-    const post = async (url, extra) => { const f = bf(); for (const k in (extra || {})) f.append(k, extra[k]); return (await fetch(url, { method: "POST", body: f })).json(); };
-
-    el.querySelector("#knAdd").onclick = () => { const b = el.querySelector("#knForm"); b.style.display = b.style.display === "none" ? "block" : "none"; };
-    el.querySelector("#knCancel").onclick = () => { el.querySelector("#knForm").style.display = "none"; };
-    el.querySelector("#knRefresh").onclick = () => load();
-    el.querySelector("#knStop").onclick = async () => { await post("/kanban/stop"); load(); };
-    el.querySelector("#knNudge").onclick = async () => { const b = el.querySelector("#knNudge"); b.disabled = true; await post("/kanban/nudge"); b.disabled = false; load(); };
-    el.querySelector("#knSave").onclick = async () => {
-      const title = el.querySelector("#knTitle").value.trim();
-      if (!title) { alert(t("kanban.need_title")); return; }
-      await post("/kanban/task", {
-        title, intent: el.querySelector("#knIntent").value.trim() || title,
-        route: el.querySelector("#knRoute").value, priority: el.querySelector("#knPrio").value,
-        needs_approval: el.querySelector("#knApprove").checked ? "1" : "0",
-      });
-      el.querySelector("#knTitle").value = ""; el.querySelector("#knIntent").value = "";
-      el.querySelector("#knForm").style.display = "none"; load();
-    };
-
-    function ago(ts) {
-      const sec = Math.max(0, Date.now() / 1000 - Number(ts || 0));
-      if (sec < 60) return t("kanban.ago_now");
-      if (sec < 3600) return t("kanban.ago_min", { n: Math.floor(sec / 60) });
-      if (sec < 86400) return t("kanban.ago_hour", { n: Math.floor(sec / 3600) });
-      return t("kanban.ago_day", { n: Math.floor(sec / 86400) });
-    }
-
-    function taskActions(t) {
-      const acts = [];
-      // Việc dừng lại vì CHƯA ĐƯỢC CẤP QUYỀN thao tác ra ngoài: nút đầu tiên phải là nút cấp
-      // quyền, và "Thử lại" thì BỎ ĐI. Thử lại ở đây chạy lại đúng nhánh chặn rồi chặn lại y
-      // hệt, kèm một tiếng chuông nữa - bày ra một cái nút không bao giờ dẫn tới đâu.
-      const canQuyen = t.status === "blocked" && t.block_kind === "capability";
-      if (canQuyen) acts.push(`<button data-act="grant" data-id="${esc(t.id)}">${esc(window.t("kanban.act_grant"))}</button>`);
-      if (t.status === "review") acts.push(`<button data-act="done" data-id="${esc(t.id)}">${CHECK_ICON} ${esc(window.t("kanban.act_approve"))}</button>`);
-      if (!canQuyen && (t.status === "blocked" || t.status === "review")) acts.push(`<button data-act="retry" data-id="${esc(t.id)}">↻ ${esc(window.t("kanban.act_retry"))}</button>`);
-      if (t.status === "running") acts.push(`<button data-act="cancel" data-id="${esc(t.id)}">${esc(window.t("kanban.act_stop"))}</button>`);
-      if (t.status !== "running") acts.push(`<button class="danger" data-act="archive" data-id="${esc(t.id)}">${esc(window.t("kanban.act_archive"))}</button>`);
-      return acts;
-    }
-
-    function taskHtml(t, area) {
-      const acts = taskActions(t);
-      const reason = t.block_reason ? `<div class="kn-task-result" style="color:var(--red)">${esc(t.block_reason)}</div>` : "";
-      const result = !reason && t.result ? `<div class="kn-task-result">${esc(t.result.slice(0, 240))}</div>` : "";
-      return `<div class="kn-task" data-task="${esc(t.id)}">
-        <div class="kn-task-top"><div class="kn-task-title">${_prioIcon(t.priority)} ${esc(t.title)}</div><span class="kn-pill">${esc(_kstatus(t.status))}</span></div>
-        <div class="kn-task-meta"><span>${esc(t.capability || "auto")}</span><span>attempt ${Number(t.attempts || 0)}/${Number(t.max_attempts || 3)}</span><span>${ago(t.updated_at)}</span></div>
-        ${reason}${result}
-        ${acts.length ? `<div class="kn-actions">${acts.join("")}</div>` : ""}
-      </div>`;
-    }
-
-    function fillList(node, items, area) {
-      node.innerHTML = items.length ? items.map(x => taskHtml(x, area)).join("") : `<div class="kn-empty">${esc(area === "attention" ? t("kanban.empty_attention") : t("kanban.empty"))}</div>`;
-    }
-
-    async function doTaskAction(id, act) {
-      if (act === "archive" && !confirm(t("kanban.confirm_archive"))) return false;
-      // Cấp toàn quyền là cho việc TỰ THAO TÁC THẬT ra ngoài và không hoàn tác được, nên phải
-      // hỏi lại bằng đúng chữ nói ra hậu quả, không phải một câu "bạn chắc chứ".
-      if (act === "grant" && !confirm(t("kanban.confirm_grant"))) return false;
-      let result;
-      if (act === "retry") result = await post("/kanban/task/retry", { id });
-      else if (act === "grant") result = await post("/kanban/task/grant", { id });
-      else if (act === "cancel") result = await post("/kanban/task/cancel", { id });
-      else if (act === "archive") result = await post("/kanban/task/delete", { id });
-      else result = await post("/kanban/task/move", { id, status: act });
-      if (!result || !result.ok) {
-        alert((result && result.error) || t("kanban.cant_update"));
-        return false;
-      }
-      closeDrawer();
-      await load();
-      return true;
-    }
-
-    function bindActionButtons(scope) {
-      scope.querySelectorAll(".kn-actions button[data-act]").forEach(b => b.onclick = async ev => {
-        ev.stopPropagation();
-        b.disabled = true;
-        await doTaskAction(b.dataset.id, b.dataset.act);
-        b.disabled = false;
-      });
-    }
-
-    function bindActions() {
-      el.querySelectorAll(".kn-task[data-task]").forEach(row => row.onclick = () => showTask(row.dataset.task));
-      bindActionButtons(el);
-    }
-
-    // Xoá tất cả của một khu. Hai khu hai hậu quả khác nhau nên hỏi bằng hai câu khác nhau:
-    // khu Cần bạn xử lý chỉ dọn khỏi bảng (vẫn tra lại được), khu Lịch sử là xoá hẳn.
-    el.querySelectorAll(".kn-wipe").forEach(b => b.onclick = async () => {
-      const khu = b.dataset.panel;
-      if (!confirm(t(khu === "attention" ? "kanban.confirm_wipe_attention" : "kanban.confirm_wipe_history"))) return;
-      b.disabled = true;
-      const r = await post("/kanban/panel/clear", { panel: khu });
-      b.disabled = false;
-      if (!r || !r.ok) { alert((r && r.error) || t("kanban.cant_update")); return; }
-      await load();
-    });
-
-    async function showTask(id) {
-      openDrawer();
-      drawerBody.innerHTML = esc(t("common.loading"));
-      let d = {}; try { d = await (await fetch(`/kanban/task/show?brain=${encodeURIComponent(fbrain())}&id=${encodeURIComponent(id)}`)).json(); } catch (e) {}
-      if (!d.ok) { drawerBody.innerHTML = `<span style="color:var(--red)">${esc(d.error || t("kanban.cant_load"))}</span>`; return; }
-      const t = d.task || {}, events = d.events || [], runs = d.runs || [];
-      const acts = taskActions(t);
-      drawerTitle.textContent = t.title || window.t("kanban.detail");
-      drawerBody.innerHTML = `
-        <div style="color:var(--text);white-space:pre-wrap">${esc(t.intent || "")}</div>
-        <div class="kn-task-meta" style="margin-top:10px"><span>${esc(_kstatus(t.status))}</span><span>${esc(t.capability || "auto")}</span><span>mode ${esc(t.execution_mode || "auto")}</span><span>${esc(window.t("kanban.prio_lc"))} ${Number(t.priority || 2)}</span></div>
-        ${acts.length ? `<div class="kn-actions" style="margin-top:14px">${acts.join("")}</div>` : ""}
-        ${t.block_reason ? `<div class="kn-detail-block"><h4>${esc(window.t("kanban.blocked_reason"))}</h4><div style="color:var(--red)">${esc(t.block_reason)}</div></div>` : ""}
-        ${t.result ? `<div class="kn-detail-block"><h4>${esc(window.t("kanban.result"))}</h4><div style="white-space:pre-wrap">${esc(t.result)}</div></div>` : ""}
-        <div class="kn-detail-block"><h4>${esc(window.t("kanban.runs"))} (${runs.length})</h4>${runs.length ? runs.map(r => `<div class="kn-event"><b>${esc(r.status)}</b> · ${new Date(Number(r.started_at || 0) * 1000).toLocaleString()}${r.error ? `<div style="color:var(--red)">${esc(r.error)}</div>` : ""}</div>`).join("") : `<div class="dim">${esc(window.t("kanban.no_runs"))}</div>`}</div>
-        <div class="kn-detail-block"><h4>${esc(window.t("kanban.lifecycle"))}</h4>${events.length ? events.map(v => `<div class="kn-event"><b>${esc(v.event_type)}</b> · ${new Date(Number(v.created_at || 0) * 1000).toLocaleString()}<div>${esc(v.message || "")}</div></div>`).join("") : `<div class="dim">${esc(window.t("kanban.no_events"))}</div>`}</div>`;
-      bindActionButtons(drawerBody);
-    }
-
-    async function load() {
-      if (!el.isConnected || !el.querySelector("#knOps")) return;
-      let d = { operations: {}, orchestration: "off", counts: {}, dispatcher: {} };
-      try { d = await (await fetch(`/kanban?brain=${encodeURIComponent(fbrain())}`)).json(); } catch (e) {}
-      const ops = d.operations || {}, active = ops.active || [], attention = ops.attention || [], queue = ops.queue || [], history = ops.history || [];
-      const live = !!(d.dispatcher && d.dispatcher.running), dot = el.querySelector("#knLiveDot");
-      dot.classList.toggle("live", live); dot.classList.toggle("off", !live);
-      el.querySelector("#knLiveText").textContent = live ? t("kanban.disp_on", { n: Number(d.dispatcher.max_workers || 0) }) : t("kanban.disp_off");
-      el.querySelector("#knKpiActive").textContent = Number(d.dispatcher.active_workers || active.length);
-      el.querySelector("#knKpiQueue").textContent = queue.length;
-      el.querySelector("#knKpiAttention").textContent = attention.length;
-      el.querySelector("#knKpiDone").textContent = Number(d.completed_24h || 0);
-      el.querySelector("#knActiveCount").textContent = `${active.length} worker`;
-      el.querySelector("#knQueueCount").textContent = `${queue.length} task`;
-      el.querySelector("#knAttentionCount").textContent = `${attention.length} ${t("kanban.exceptions")}`;
-      const orch = el.querySelector("#knOrch");
-      orch.innerHTML = [["off", t("settings.tag_off")], ["manual", t("kanban.orch_manual")], ["auto", t("kanban.orch_auto")]]
-        .map(([v, l]) => `<button class="si-chip ${d.orchestration === v ? "sel" : ""}" data-orch="${v}">${esc(l)}</button>`).join("");
-      orch.querySelectorAll(".si-chip").forEach(c => c.onclick = async () => { await post("/kanban/orchestration", { mode: c.dataset.orch }); load(); });
-      fillList(el.querySelector("#knActive"), active, "active");
-      fillList(el.querySelector("#knQueue"), queue, "queue");
-      fillList(el.querySelector("#knAttention"), attention, "attention");
-      fillList(el.querySelector("#knHistory"), history.slice(0, 20), "history");
-      // Khu rỗng thì nút Xoá tất cả xám đi: bấm được một nút không xoá gì cả chỉ làm người ta
-      // nghi ngờ là nó có chạy hay không.
-      el.querySelector("#knWipeAttention").disabled = !attention.length;
-      el.querySelector("#knWipeHistory").disabled = !history.length;
-      bindActions();
-    }
-    load();
-    const poll = setInterval(() => {
-      if (!el.isConnected || !el.querySelector("#knOps")) {
-        clearInterval(poll);
-        cleanupDrawer();
-      }
-      else if (!document.hidden) load();
-    }, 12000);
   }
 
   async function freshSettings() {
@@ -3271,89 +2717,74 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
 
   // ---- Trang Tổng quan ----
   async function renderOverview(el) {
-    el.innerHTML = `<div class="cview-placeholder"><div class="ph-ico">${ic("loader", { cls: "ic-xl ic-spin" })}</div><div>${esc(t("common.loading"))}</div></div>`;
+    el.innerHTML = `<div class="pg-loading pg-page">${esc(t("common.loading"))}</div>`;
     const s = await freshSettings();
     const m = s.model || {};
     // Đọc từ model.main + model.providers (nguồn thật của trang Models), KHÔNG từ m.engine -
     // trường cũ đó chỉ biết "cli" với "openrouter" nên máy đang chạy Gemini/OpenAI vẫn bị
-    // ghi là "Claude CLI". Mọi provider đều có MCP VMOS, khác nhau ở chỗ chạy được lệnh máy.
+    // ghi là "Claude CLI". Mọi provider đều có MCP Javis, khác nhau ở chỗ chạy được lệnh máy.
     const _mainP = (m.providers || []).find(p => p.id === (m.main || {}).provider) || {};
     const eng = (_mainP.label || (m.main || {}).provider || "-")
-      + (_mainP.kind === "api" ? " (MCP VMOS)" : _mainP.kind ? " (MCP VMOS + lệnh máy)" : "");
-    const curModel = (m.main || {}).model || "mặc định";
+      + (_mainP.kind === "api" ? " " + window.t("cs.ov_eng_api") : _mainP.kind ? " " + window.t("cs.ov_eng_cli") : "");
+    const curModel = (m.main || {}).model || window.t("cs.ov_model_default");
     const tg = s.telegram || {};
     const dash = s.dashboard || {};
     const gOn = dash.graph_enabled !== false;
-    const _verSec = (window.JAVIS_UPDATES_UI === false) ? "" : `
-      <div class="cview-section" id="ovVerSection">
-        <h3>Phiên bản</h3>
+    el.innerHTML = `
+      <div class="cview-section">
+        <h3>${esc(window.t("cs.ov_version"))}</h3>
         <div class="gcard" style="max-width:640px">
-          <div class="gcard-top"><span class="gcard-name">VMOS</span><span class="gcard-tag" id="ovVerTag">…</span></div>
-          <div class="gcard-meta" id="ovVerMeta">Đang kiểm tra bản mới…</div>
+          <div class="gcard-top"><span class="gcard-name">Javis OS</span><span class="gcard-tag" id="ovVerTag">…</span></div>
+          <div class="gcard-meta" id="ovVerMeta">${esc(window.t("cs.ov_checking"))}</div>
           <div id="ovVerChangelog" style="display:none;margin:8px 0;padding:8px 10px;border-left:3px solid var(--accent,var(--accent));background:rgba(120,140,160,.08);border-radius:6px;font-size:13px;line-height:1.6"></div>
           <div class="js-actions">
-            <button class="gcard-btn ghost" id="ovVerCheck">Kiểm tra lại</button>
-            <button class="gcard-btn" id="ovVerUpdate" style="display:none">${ic("upload-cloud")} Cập nhật ngay</button>
+            <button class="gcard-btn ghost" id="ovVerCheck">${esc(window.t("cs.ov_recheck"))}</button>
+            <button class="gcard-btn" id="ovVerUpdate" style="display:none">${ic("upload-cloud")} ${esc(window.t("cs.ov_update_now"))}</button>
           </div>
           <div id="ovVerProgress" style="display:none;margin-top:10px"></div>
           <div class="gcard-meta" id="ovVerStatus"></div>
           <div id="ovVerRollback" style="display:none;margin-top:10px;padding:10px;border:1px solid var(--red);border-radius:8px;background:rgba(200,80,80,.08);font-size:13px;line-height:1.6"></div>
         </div>
-      </div>`;
-    el.innerHTML = _verSec + `
-      <div class="cview-section" id="ovMgrSyncSec" style="display:none">
-        <h3>Manager — đồng bộ tenant</h3>
-        <div class="cgrid">
-          <div class="gcard" style="max-width:720px">
-            <div class="gcard-top"><span class="gcard-name">Đẩy template xuống mọi tenant</span><span class="gcard-tag">Manager</span></div>
-            <div class="gcard-meta">Sau khi thêm/sửa <b>skill / agent / workflow</b> trên Brain Default, bấm đồng bộ để các tenant (hanh, quan, …) nhận bản chuẩn. Không đè file họ đã sửa. Hướng dẫn: <code>docs/30-nhieu-ban-va-dau-nao.md</code></div>
-            <div class="js-actions">
-              <button class="gcard-btn ghost" id="ovMgrSyncDry">Xem trước</button>
-              <button class="gcard-btn" id="ovMgrSyncGo">Đồng bộ ngay</button>
-            </div>
-            <div class="gcard-meta" id="ovMgrSyncResult" style="margin-top:8px"></div>
-          </div>
-        </div>
       </div>
       <div class="cview-section">
-        <h3>Hệ thống</h3>
+        <h3>${esc(window.t("nav.group.he_thong"))}</h3>
         <div class="cgrid">
           <div class="gcard"><div class="gcard-top"><span class="gcard-name">Engine</span></div><div class="gcard-meta">${esc(eng)}</div></div>
           <div class="gcard"><div class="gcard-top"><span class="gcard-name">Model</span></div><div class="gcard-meta">${esc(curModel)}</div></div>
-          <div class="gcard"><div class="gcard-top"><span class="gcard-name">Workspace</span></div><div class="gcard-meta">${esc(s.workspace_name || "VMOS")}</div></div>
-          <div class="gcard"><div class="gcard-top"><span class="gcard-name">Telegram</span></div><div class="gcard-meta">${tg.enabled ? "● Bật" : "○ Tắt"}${tg.chat_id ? " · " + esc(tg.chat_id) : ""}</div></div>
+          <div class="gcard"><div class="gcard-top"><span class="gcard-name">Workspace</span></div><div class="gcard-meta">${esc(s.workspace_name || "Javis OS")}</div></div>
+          <div class="gcard"><div class="gcard-top"><span class="gcard-name">Telegram</span></div><div class="gcard-meta">${tg.enabled ? "● " + esc(window.t("settings.tag_on")) : "○ " + esc(window.t("settings.tag_off"))}${tg.chat_id ? " · " + esc(tg.chat_id) : ""}</div></div>
         </div>
       </div>
       <div class="cview-section">
-        <h3>Hiệu năng</h3>
+        <h3>${esc(window.t("cs.ov_perf"))}</h3>
         <div class="cgrid">
           <div class="gcard">
-            <div class="gcard-top"><span class="gcard-name">Đồ thị não</span><span class="gcard-tag">${gOn ? "bật" : "tắt"}</span></div>
-            <div class="gcard-meta">Đồ thị canvas nhẹ, chạy ngay trên thiết bị. Có thể tắt hẳn để giảm tải thêm. ${isNarrow() ? "Màn hình hẹp đang tự ép lite-mode." : ""}</div>
+            <div class="gcard-top"><span class="gcard-name">${esc(window.t("cs.ov_graph"))}</span><span class="gcard-tag">${gOn ? esc(window.t("cs.st_on_low")) : esc(window.t("cs.st_off_low"))}</span></div>
+            <div class="gcard-meta">${esc(window.t("cs.ov_graph_desc"))}</div>
             <div class="js-actions">
-              <button class="gcard-btn ${gOn ? "ghost" : ""}" id="ovGraphToggle">${gOn ? "Tắt đồ thị" : "Bật đồ thị"}</button>
+              <button class="gcard-btn ${gOn ? "ghost" : ""}" id="ovGraphToggle">${gOn ? esc(window.t("cs.ov_graph_off")) : esc(window.t("cs.ov_graph_on"))}</button>
             </div>
           </div>
         </div>
       </div>
       <div class="cview-section" id="ovAutostartSec" style="display:none">
-        <h3>Khởi động cùng máy</h3>
+        <h3>${esc(window.t("cs.ov_autostart"))}</h3>
         <div class="cgrid">
           <div class="gcard">
-            <div class="gcard-top"><span class="gcard-name">Tự bật VMOS khi mở máy</span><span class="gcard-tag" id="ovAutoTag">…</span></div>
-            <div class="gcard-meta" id="ovAutoMeta">Đang kiểm tra…</div>
+            <div class="gcard-top"><span class="gcard-name">${esc(window.t("cs.ov_autostart_name"))}</span><span class="gcard-tag" id="ovAutoTag">…</span></div>
+            <div class="gcard-meta" id="ovAutoMeta">${esc(window.t("cs.ov_checking2"))}</div>
             <button class="gcard-btn" id="ovAutoToggle" style="display:none"></button>
             <div class="gcard-meta" id="ovAutoStatus" style="margin-top:8px"></div>
           </div>
         </div>
       </div>
       <div class="cview-section">
-        <h3>Cấu trúc brain</h3>
+        <h3>${esc(window.t("cs.ov_struct"))}</h3>
         <div class="cgrid">
           <div class="gcard">
-            <div class="gcard-top"><span class="gcard-name">Chuẩn hóa thư mục</span></div>
-            <div class="gcard-meta">Gom <code>agents/ workflows/ memory/ skills/</code> về dạng phẳng đồng nhất cho brain đang chọn. An toàn: chỉ di chuyển khi đích chưa có.</div>
-            <button class="gcard-btn" id="ovMigrate">Chuẩn hóa brain đang chọn</button>
+            <div class="gcard-top"><span class="gcard-name">${esc(window.t("cs.ov_migrate_name"))}</span></div>
+            <div class="gcard-meta">${esc(window.t("cs.ov_migrate_desc_a"))} <code>agents/ workflows/ memory/ skills/</code> ${esc(window.t("cs.ov_migrate_desc_b"))}</div>
+            <button class="gcard-btn" id="ovMigrate">${esc(window.t("cs.ov_migrate_btn"))}</button>
             <div class="gcard-meta" id="ovMigrateResult" style="margin-top:8px"></div>
           </div>
         </div>
@@ -3363,12 +2794,12 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
       : j.mode === "windows" ? "Windows"
       : (j.platform === "mac" ? "macOS" : "Linux");
     const UPD_STEPS = [
-      { key: "preparing", label: "Chuẩn bị" },
-      { key: "pulling", label: "Tải code" },
-      { key: "installing", label: "Cài thư viện" },
-      { key: "restarting", label: "Khởi động lại" },
-      { key: "health_check", label: "Kiểm tra sức khoẻ" },
-      { key: "done", label: "Xong" },
+      { key: "preparing", label: window.t("cs.upd_step_prepare") },
+      { key: "pulling", label: window.t("cs.upd_step_pull") },
+      { key: "installing", label: window.t("cs.upd_step_install") },
+      { key: "restarting", label: window.t("cs.upd_step_restart") },
+      { key: "health_check", label: window.t("cs.upd_step_health") },
+      { key: "done", label: window.t("cs.upd_step_done") },
     ];
     function updStepIndex(phase) {
       if (phase === "rolling_back") return 4;        // vẫn ở giai đoạn kiểm tra/khôi phục
@@ -3386,7 +2817,7 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
         return `<span style="${w}">${mark} ${esc(s.label)}</span>`;
       }).join('<span style="opacity:.4"> → </span>');
       box.innerHTML = `<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:13px">${dots}</div>`
-        + (phase === "rolling_back" ? `<div style="margin-top:6px;color:var(--red)">↩ Bản mới lỗi, đang tự quay về bản cũ…</div>` : "")
+        + (phase === "rolling_back" ? `<div style="margin-top:6px;color:var(--red)">↩ ${esc(window.t("cs.upd_rolling"))}</div>` : "")
         + (extra ? `<div style="margin-top:6px;opacity:.85">${esc(extra)}</div>` : "");
     }
     async function ovLoadVersion() {
@@ -3395,10 +2826,10 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
       const upd = document.getElementById("ovVerUpdate");
       const cl = document.getElementById("ovVerChangelog");
       if (!tag) return;
-      meta.textContent = "Đang kiểm tra bản mới…";
+      meta.textContent = window.t("cs.upd_checking");
       let j = {};
       try { j = await (await fetch("/version", { cache: "no-store" })).json(); }
-      catch (e) { meta.innerHTML = WARN_ICON + " Không kiểm tra được (mạng)."; return; }
+      catch (e) { meta.innerHTML = WARN_ICON + " " + esc(window.t("cs.ov_check_net")); return; }
       tag.textContent = "v" + (j.current || "?");
       window._ovVerCur = j.current || "";
       window._ovVerPrev = j.previous_version || "";
@@ -3406,22 +2837,32 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
       const ml = modeLbl(j) || j.mode || "";
       if (cl) { cl.style.display = "none"; cl.innerHTML = ""; }
       if (j.update_available) {
-        const base = "🆕 Có bản mới <b>v" + esc(j.latest) + "</b> (đang chạy v" + esc(j.current) + ") · " + esc(ml);
+        const base = "🆕 " + esc(window.t("cs.upd_have_new")) + " <b>v" + esc(j.latest) + "</b> " + esc(window.t("cs.upd_running", { ver: j.current })) + " · " + esc(ml);
         if (j.can_self_update) {
           meta.innerHTML = base;
           upd.style.display = "";
           ovLoadChangelogSnippet(j.current);
         } else {
-          meta.innerHTML = base + '<div style="margin-top:8px;line-height:1.55">↻ Cập nhật bằng cách <b>Redeploy</b>: trên Hostinger bấm nút <b>Redeploy</b> trong Docker Manager; trên VPS chạy <code>docker compose up -d --pull always</code>. Bản mới lỗi thì pin tag <code>:' + esc(j.previous_version || "bản-cũ") + '</code> rồi Redeploy để lùi.</div>';
+          meta.innerHTML = base + '<div style="margin-top:8px;line-height:1.55">↻ ' + esc(window.t("cs.ov_rd_a")) + ' <b>Redeploy</b>' + esc(window.t("cs.ov_rd_b")) + ' <b>Redeploy</b> ' + esc(window.t("cs.ov_rd_c")) + ' <code>docker compose up -d --pull always</code>. ' + esc(window.t("cs.ov_rd_d")) + ' <code>:' + esc(j.previous_version || window.t("cs.ov_rd_oldver")) + '</code> ' + esc(window.t("cs.ov_rd_e")) + '</div>';
           upd.style.display = "none";
           ovLoadChangelogSnippet(j.current);
         }
       } else if (j.latest) {
-        meta.innerHTML = OK_ICON + " Đang dùng bản mới nhất (v" + esc(j.current) + ") · " + esc(ml);
+        meta.innerHTML = OK_ICON + " " + esc(window.t("cs.upd_latest", { ver: j.current })) + " · " + esc(ml);
         upd.style.display = "none";
       } else {
-        meta.innerHTML = "v" + esc(j.current) + " · " + esc(ml) + (j.error ? " · chưa so được với GitHub" : "");
+        meta.innerHTML = "v" + esc(j.current) + " · " + esc(ml) + (j.error ? " · " + esc(window.t("cs.upd_nocompare")) : "");
         upd.style.display = "none";
+      }
+      // 2026-12-02: still pulling the ghcr.io copy, which lives on GitHub: the one-time move to the official image.
+      if (j.image_move && j.image_move.to) {
+        const mv = j.image_move;
+        meta.innerHTML += '<div class="ov-ghcr-move" style="margin-top:10px;line-height:1.55">' + WARN_ICON + " " +
+          esc(window.t("cs.ov_ghcr_move", { to: mv.to })) +
+          (window.JavisInfo ? window.JavisInfo.pair(esc(window.t("cs.ov_ghcr_move_info", { from: mv.from || "", to: mv.to })), window.t("info.more")) : "") +
+          '<div style="margin-top:6px">' + esc(window.t("cs.ov_ghcr_move_vps")) + "</div>" +
+          '<div style="margin-top:4px"><code>sed -i "s#' + esc(mv.from || "") + "#" + esc(mv.to) + '#" docker-compose.yml && docker compose up -d</code></div>' +
+          '<div style="margin-top:6px">' + esc(window.t("cs.ov_ghcr_move_hpanel", { to: mv.to })) + "</div></div>";
       }
     }
     async function ovLoadChangelogSnippet(current) {
@@ -3433,7 +2874,7 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
       const fresh = (d.releases || []).filter(r => !r.installed).slice(0, 3);
       if (!fresh.length) return;
       cl.style.display = "";
-      cl.innerHTML = "<b>Bản mới có gì:</b><br>" + fresh.map(r => {
+      cl.innerHTML = "<b>" + esc(window.t("cs.upd_whatsnew")) + "</b><br>" + fresh.map(r => {
         const items = (r.sections || []).flatMap(s => s.items || []).slice(0, 4);
         return "<div style='margin-top:4px'>v" + esc(r.version) + (r.date ? " · " + esc(r.date) : "") + "</div>"
           + "<ul style='margin:2px 0 0 16px;padding:0'>" + items.map(it => "<li>" + esc(it) + "</li>").join("") + "</ul>";
@@ -3443,41 +2884,49 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
     if (verCheck) verCheck.onclick = ovLoadVersion;
     const verUpd = document.getElementById("ovVerUpdate");
     if (verUpd) verUpd.onclick = async () => {
-      if (!confirm("Cập nhật VMOS lên bản mới nhất?\nApp sẽ tự khởi động lại. Nếu bản mới lỗi, hệ thống sẽ tự quay về bản cũ (bản git) hoặc hiện cách lùi (Docker).")) return;
+      if (!confirm(window.t("cs.ov_upd_confirm"))) return;
       const st = document.getElementById("ovVerStatus");
       const rb = document.getElementById("ovVerRollback");
       const oldCur = window._ovVerCur || "";
       verUpd.disabled = true;
       if (rb) { rb.style.display = "none"; rb.innerHTML = ""; }
-      renderProgress("preparing", "Đang chuẩn bị cập nhật…");
+      renderProgress("preparing", window.t("cs.upd_preparing"));
       st.textContent = "";
-      let resp;
-      try { resp = await (await fetch("/update", { method: "POST" })).json(); }
-      catch (e) { resp = { ok: true, _dropped: true }; }   // đứt kết nối = server đang restart
+      // Dropped = restarting. C2: packs_conflict, the owner decides.
+      const post = (b) => fetch("/update", { method: "POST", body: b && JSON.stringify(b) })
+        .then((r) => r.json()).catch(() => ({ ok: true, _dropped: true }));
+      let resp = await post();
+      if (resp && resp.packs_conflict && confirm(resp.error + "\n\n" + window.t("cs.upd_packs_anyway"))) resp = await post({ accept_packs: true });
       if (resp && resp.ok === false) {
         verUpd.disabled = false;
         renderProgress("preparing", "");
         document.getElementById("ovVerProgress").style.display = "none";
-        st.innerHTML = WARN_ICON + " " + esc(resp.error || "Không cập nhật được.") + (resp.manual ? " Chạy: <code>" + esc(resp.manual) + "</code>" : "");
+        st.innerHTML = WARN_ICON + " " + esc(resp.error || window.t("cs.upd_failed")) + (resp.manual ? " " + esc(window.t("cs.upd_run")) + " <code>" + esc(resp.manual) + "</code>" : "");
         return;
       }
-      st.innerHTML = ic("loader", { cls: "ic-spin" }) + " Đang cập nhật… đừng tắt trang.";
-      let tries = 0;
+      st.innerHTML = ic("loader", { cls: "ic-spin" }) + " " + esc(window.t("cs.upd_running_now"));
+      window.__javisUpdating = true;
+      const t0 = Date.now();
+      let longNote = false;
       const poll = setInterval(async () => {
-        tries++;
+        const waited = Date.now() - t0;
+        if (waited >= UPD_LONG_MS && !longNote) {
+          longNote = true;
+          st.innerHTML = ic("loader", { cls: "ic-spin" }) + " " + esc(window.t("cs.upd_pulling_long"));
+        }
         // 1) ưu tiên trạng thái chi tiết từ updater (bản git)
         let s = null;
         try { s = await (await fetch("/update/status", { cache: "no-store" })).json(); } catch (e) { s = null; }
         if (s && s.state && s.state.phase) {
           const ph = s.state.phase, res = s.state.result;
-          const stashNote = s.state.stashed ? ic("package") + " Sửa đổi cục bộ đã được cất vào git stash (dùng 'git stash list' để xem lại)." : "";
+          const stashNote = s.state.stashed ? ic("package") + " " + window.t("cs.ov_stashed") : "";
           renderProgress(ph, stashNote);
-          if (res === "success") { clearInterval(poll); st.innerHTML = OK_ICON + " Đã cập nhật xong. Đang tải lại trang…"; setTimeout(() => location.reload(), 1500); return; }
-          if (res === "rolled_back") { clearInterval(poll); renderProgress("done", stashNote); st.innerHTML = "↩ Bản mới lỗi, đã <b>tự quay về bản cũ</b>. Xem <code>update.log</code>."; verUpd.disabled = false; return; }
+          if (res === "success") { clearInterval(poll); st.innerHTML = OK_ICON + " " + esc(window.t("cs.upd_done_reload")); setTimeout(_taiLaiKhiSan, 1500); return; }
+          if (res === "rolled_back") { clearInterval(poll); window.__javisUpdating = false; renderProgress("done", stashNote); st.innerHTML = "↩ " + esc(window.t("cs.upd_rb_a")) + " <b>" + esc(window.t("cs.upd_rb_b")) + "</b>." + _updCause(s.state) + " " + esc(window.t("cs.upd_see")) + " <code>update.log</code>."; verUpd.disabled = false; return; }
           if (res === "pull_failed" || res === "rollback_failed" || res === "error") {
-            clearInterval(poll);
+            clearInterval(poll); window.__javisUpdating = false;
             const pb = document.getElementById("ovVerProgress"); if (pb) pb.style.display = "none";
-            st.innerHTML = WARN_ICON + " " + esc(s.state.error || "Cập nhật lỗi.") + " Xem <code>update.log</code>.";
+            st.innerHTML = WARN_ICON + " " + esc(s.state.error || window.t("cs.upd_err")) + " " + esc(window.t("cs.upd_see")) + " <code>update.log</code>.";
             verUpd.disabled = false; return;
           }
         }
@@ -3486,23 +2935,21 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
           const v = await (await fetch("/version", { cache: "no-store" })).json();
           const flipOk = (window._ovVerMode === "docker") || !(s && s.state && s.state.phase);
           if (flipOk && v && v.update_available === false && v.current && v.current !== oldCur) {
-            clearInterval(poll); st.innerHTML = OK_ICON + " Đã cập nhật xong. Đang tải lại trang…"; setTimeout(() => location.reload(), 1500); return;
-          }
-          // docker bản mới có thể lỗi: server vẫn còn bản cũ sau khá lâu → hiện cách lùi
-          if ((window._ovVerMode === "docker") && tries >= 12 && v && v.current === oldCur) {
-            clearInterval(poll);
-            const prev = window._ovVerPrev || (v.previous_version || "");
-            st.innerHTML = WARN_ICON + " Bản mới chưa lên sau một lúc - có thể lỗi.";
-            if (rb) {
-              rb.style.display = "";
-              rb.innerHTML = "<b>Cách lùi về bản cũ (Docker):</b><br>Pin tag phiên bản cũ rồi kéo lại:"
-                + "<br><code>docker compose pull && docker compose up -d</code>"
-                + (prev ? "<br>Hoặc sửa image thành <code>ghcr.io/duongcanhquan/javisos:" + esc(prev) + "</code> rồi Redeploy." : "");
-            }
-            verUpd.disabled = false; return;
+            clearInterval(poll); st.innerHTML = OK_ICON + " " + esc(window.t("cs.upd_done_reload")); setTimeout(_taiLaiKhiSan, 1500); return;
           }
         } catch (e) { /* server đang restart - chờ tiếp */ }
-        if (tries > 60) { clearInterval(poll); st.innerHTML = "Server chưa lên lại sau ~3 phút - thử tải lại trang."; verUpd.disabled = false; }
+        if (waited >= UPD_WAIT_MS) {
+          clearInterval(poll); window.__javisUpdating = false;
+          st.innerHTML = WARN_ICON + " " + esc(window.t("cs.upd_timeout"));
+          if (rb && window._ovVerMode === "docker") {
+            const prev = window._ovVerPrev || "";
+            rb.style.display = "";
+            rb.innerHTML = "<b>" + esc(window.t("cs.ov_rb_head")) + "</b><br>" + esc(window.t("cs.ov_rb_pin"))
+              + "<br><code>docker compose pull && docker compose up -d</code>"
+              + (prev ? "<br>" + esc(window.t("cs.ov_rb_img")) + " <code>git.javisos.com/javis-os:" + esc(prev) + "</code> " + esc(window.t("cs.upd_pin_b")) : "");
+          }
+          verUpd.disabled = false;
+        }
       }, 3000);
     };
     ovLoadVersion();
@@ -3520,26 +2967,31 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
       // Nhãn phải nói THẬT. "Bật" mà lúc mở máy không có gì chạy là kiểu hỏng đã đưa người
       // dùng tới màn hình ERR_CONNECTION_REFUSED mà không biết bắt đầu tìm từ đâu.
       document.getElementById("ovAutoTag").textContent =
-        on ? (j.ly_do ? "bật nhưng không chạy" : "bật") : "tắt";
+        on ? (j.ly_do ? window.t("cs.ov_auto_broken") : window.t("cs.ov_auto_on")) : window.t("cs.ov_auto_off");
       const meta = document.getElementById("ovAutoMeta");
       meta.innerHTML = on
-        ? "VMOS tự chạy nền mỗi khi bạn đăng nhập Windows - không cần bật tay. Chạy ẩn, mở <code>localhost:7777</code> để dùng."
-        : "Bật để VMOS tự khởi động mỗi khi mở máy. Chạy ẩn ở nền, không hiện cửa sổ.";
+        ? esc(window.t("cs.ov_auto_meta_on_a")) + " <code>localhost:7777</code> " + esc(window.t("cs.ov_auto_meta_on_b"))
+        : esc(window.t("cs.ov_auto_meta_off"));
       if (j.ly_do) meta.innerHTML += '<br><span class="dim">' + WARN_ICON + " " + esc(j.ly_do) + "</span>";
       const btn = document.getElementById("ovAutoToggle");
       btn.style.display = "";
       btn.disabled = false;
-      btn.textContent = on ? "Tắt tự khởi động" : "Bật tự khởi động";
+      // "Bật nhưng không chạy" (Windows chặn, đường dẫn cũ, thiếu file) thì nút phải là BẬT
+      // LẠI, không phải Tắt: câu lý do bảo "bấm bật lại" mà nút duy nhất trên thẻ ghi "Tắt"
+      // là người dùng phải tự đoán ra hai cú bấm Tắt rồi Bật. Máy chủ dự án đứng đúng cảnh
+      // này gần hai tháng (17/09): Run key còn, cờ StartupApproved bị lật, không ai nhận ra.
+      const hong = on && !!j.ly_do;
+      btn.textContent = window.t(hong ? "cs.ov_auto_btn_fix" : on ? "cs.ov_auto_btn_off" : "cs.ov_auto_btn_on");
       btn.onclick = async () => {
         btn.disabled = true;
         const st = document.getElementById("ovAutoStatus");
-        st.textContent = "Đang lưu…";
-        const fd = new FormData(); fd.append("enabled", on ? "0" : "1");
+        st.textContent = window.t("settings.saving");
+        const fd = new FormData(); fd.append("enabled", (on && !hong) ? "0" : "1");
         let r = {};
         try { r = await (await fetch("/autostart", { method: "POST", body: fd })).json(); }
         catch (e) { r = { ok: false, error: e.message }; }
         if (r.ok) { st.textContent = ""; ovLoadAutostart(); }
-        else { st.innerHTML = Icons.warn(r.error || "Lỗi"); btn.disabled = false; }
+        else { st.innerHTML = Icons.warn(r.error || window.t("app.err_cap")); btn.disabled = false; }
       };
     }
     ovLoadAutostart();
@@ -3556,1474 +3008,28 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
     const mig = document.getElementById("ovMigrate");
     if (mig) mig.onclick = async () => {
       const brain = (window.currentBrainPath ? currentBrainPath() : "brain");
-      if (!confirm("Chuẩn hóa cấu trúc brain đang chọn?\n(Di chuyển VMOS/agents→agents, VMOS/workflows→workflows; gộp Memory→memory kể cả khi cả hai đã tồn tại. Có git backup.)")) return;
-      mig.disabled = true; mig.textContent = "Đang chuẩn hóa...";
+      if (!confirm(window.t("cs.ov_mig_confirm"))) return;
+      mig.disabled = true; mig.textContent = window.t("cs.ov_mig_running");
       const fd = new FormData(); fd.append("brain", brain);
       let r = {};
       try { r = await (await fetch("/brain/migrate", { method: "POST", body: fd })).json(); } catch (e) { r = { ok: false, error: e.message }; }
       const res = document.getElementById("ovMigrateResult");
-      if (r.ok) res.innerHTML = `${OK_ICON} ${(r.moved || []).length ? "Đã di chuyển: " + r.moved.join(", ") : "Không có gì cần di chuyển (đã chuẩn)."}` + ((r.skipped || []).length ? `<br><span class="dim">Bỏ qua: ${r.skipped.join("; ")}</span>` : "");
-      else res.innerHTML = WARN_ICON + " Lỗi: " + esc(r.error || "không rõ");
-      mig.disabled = false; mig.textContent = "Chuẩn hóa brain đang chọn";
-    };
-
-    // Nút đồng bộ template (chỉ hiện trên javis-manager)
-    bindManagerSyncUI({
-      sectionId: "ovMgrSyncSec",
-      resultId: "ovMgrSyncResult",
-      dryId: "ovMgrSyncDry",
-      goId: "ovMgrSyncGo",
-      showSection: true,
-    });
-  }
-
-  /** Gắn nút Đồng bộ template manager → tenant (Tổng quan / Cài đặt). */
-  function bindManagerSyncUI({ sectionId, cardId, resultId, dryId, goId, showSection }) {
-    const fmtReport = (r) => {
-      if (!r || r.error) return WARN_ICON + " " + esc((r && r.error) || "Lỗi đồng bộ");
-      const lines = [];
-      const tenants = r.tenants || {};
-      Object.keys(tenants).sort().forEach((name) => {
-        const s = tenants[name] || {};
-        if (s.errors && s.errors.length) {
-          lines.push(`${esc(name)}: lỗi ${esc(s.errors[0])}`);
-          return;
-        }
-        lines.push(
-          `${esc(name)}: +${s.installed || 0} mới, ~${s.updated || 0} cập nhật, `
-          + `giữ ${s.skipped_user || 0} (đã sửa), bỏ ${s.skipped_disabled || 0} (tắt), `
-          + `khớp ${s.skipped_same || 0}`
-        );
-      });
-      const head = r.dry_run ? "Xem trước (chưa ghi):" : (r.ok ? OK_ICON + " Đã đồng bộ:" : WARN_ICON + " Có lỗi:");
-      return head + "<br>" + (lines.length ? lines.join("<br>") : "(không có tenant)");
-    };
-    (async () => {
-      let st = null;
-      try { st = await (await fetch("/ops/template-status", { cache: "no-store" })).json(); }
-      catch (e) { return; }
-      if (!(st && st.ok && st.role === "manager")) return;
-      const sec = sectionId ? document.getElementById(sectionId) : null;
-      const card = cardId ? document.getElementById(cardId) : null;
-      if (sec && showSection) sec.style.display = "";
-      if (card) card.hidden = false;
-      const meta0 = document.getElementById(resultId);
-      if (meta0 && !(meta0.dataset.filled)) {
-        const n = (st.tenants || []).length;
-        meta0.textContent = st.docker
-          ? `Docker OK · ${n} tenant: ${(st.tenants || []).join(", ") || "(không)"}`
-          : "Docker chưa gắn — kiểm tra docker-compose.manager.yml.";
-      }
-      const runSync = async (dry) => {
-        const go = document.getElementById(goId);
-        const dryBtn = document.getElementById(dryId);
-        const result = document.getElementById(resultId);
-        if (!dry && !confirm("Đồng bộ template manager → mọi tenant?\nKhông đè file tenant đã sửa.")) return;
-        if (go) go.disabled = true;
-        if (dryBtn) dryBtn.disabled = true;
-        if (result) { result.dataset.filled = "1"; result.textContent = dry ? "Đang xem trước…" : "Đang đồng bộ…"; }
-        const fd = new FormData(); fd.append("dry_run", dry ? "1" : "0");
-        let r = {};
-        try { r = await (await fetch("/ops/sync-template", { method: "POST", body: fd })).json(); }
-        catch (e) { r = { ok: false, error: e.message }; }
-        if (result) result.innerHTML = fmtReport(r);
-        if (go) go.disabled = false;
-        if (dryBtn) dryBtn.disabled = false;
-      };
-      const dryBtn = document.getElementById(dryId);
-      const goBtn = document.getElementById(goId);
-      if (dryBtn) dryBtn.onclick = () => runSync(true);
-      if (goBtn) goBtn.onclick = () => runSync(false);
-    })();
-  }
-
-  // ---- Trang Models: (A) Main Model + (B) Providers ----
-  let _modelsTab = "on";   // "on" | "off" - giữ tab khi render lại (cloud providers)
-  // ===== Trang Models: hai tab =====
-  // Cloud (nhà cung cấp gọi qua mạng) và Local (Ollama chạy trên máy). Tách vì hai bên trả
-  // lời hai câu hỏi khác nhau - "dùng khoá của ai" với "máy nào chạy, model nào vừa sức" -
-  // và nhồi chung một trang thì phần Local bị đẩy xuống dưới mười cái card không liên quan.
-  // Tab đang chọn giữ trong biến module: nó là chỗ đứng trên MỘT máy, không phải cấu hình.
-  let _modelTab = "cloud";
-
-  async function renderModels(el) {
-    const tab = (k, ico, nhan) =>
-      `<button class="mtab${_modelTab === k ? " act" : ""}" data-mtab="${k}" type="button">` +
-      ic(ico) + " " + esc(nhan) + "</button>";
-    el.innerHTML =
-      '<div class="mtabs">' +
-        tab("cloud", "globe", t("models.tab_cloud")) +
-        tab("local", "cpu", t("models.tab_local")) +
-      '</div><div class="mtab-pane" id="mTabPane"></div>';
-    el.querySelectorAll(".mtab").forEach((b) => {
-      b.onclick = () => { _modelTab = b.dataset.mtab; renderModels(el); };
-    });
-    const pane = el.querySelector("#mTabPane");
-    if (_modelTab === "local") await renderModelsLocalTab(pane);
-    else await renderModelsCloudTab(pane);
-  }
-
-  // ===== Tab Local Model (Ollama chạy trên máy) =====
-  // HAI trạng thái chứ không ba như bản demo. Demo có "đang cài Ollama" vì nó giả định VMOS
-  // tự chạy được lệnh cài trên máy người dùng - chỉ đúng khi VMOS chạy native. Bản Docker/VPS
-  // không có quyền, cũng không có đường, chạy lệnh trên máy vật lý của người ta. Nên ở đây
-  // chỉ còn: CHƯA NỐI (hiện lệnh cài để người dùng tự chạy trong terminal máy thật) và ĐÃ NỐI.
-  const OL_LENH = {
-    linux: "curl -fsSL https://ollama.com/install.sh | sh",
-    mac: "brew install ollama   # hoặc tải bản .dmg ở ollama.com/download",
-    windows: "winget install Ollama.Ollama",
-  };
-  // Bản Docker cần NHIỀU HƠN một lệnh cài. Bản 0.55.0 chỉ nói "cài trên máy thật rồi điền địa
-  // chỉ", và chủ repo dán ngay lệnh đó vào terminal của VMOS (02/09) - dễ hiểu, vì nút copy
-  // nằm ngay cạnh mà app thì có sẵn một cái terminal. Nhưng kể cả cài đúng chỗ vẫn còn hai bức
-  // tường nữa: Ollama mặc định chỉ nghe 127.0.0.1 nên container không với tới, và không ai
-  // đoán được phải điền địa chỉ cầu nối Docker. Thiếu một trong hai là "không nối được" mà
-  // không hiểu vì sao.
-  // Gắn vào ĐÚNG địa chỉ cầu nối Docker chứ không phải 0.0.0.0: chỉ container trên máy này gọi
-  // được, nên không cần bước tường lửa nào nữa. Vụ thật 02/09: Ollama trên VPS đã chạy sẵn,
-  // thiếu đúng bước này; mà hướng dẫn cũ bảo mở 0.0.0.0 rồi bật ufw - VPS đó ufw đang tắt,
-  // bật mù là có thể tự khoá luôn SSH. Dò không ra cổng thì mới rơi về 0.0.0.0, kèm cảnh báo.
-  // Ghi bằng file override thay vì lệnh sửa unit của systemd (mở trình soạn thảo, không dán được).
-  function olLenhNghe(st) {
-    const host = (st && st.docker_gateway ? st.docker_gateway : "0.0.0.0") + ":11434";
-    return "sudo mkdir -p /etc/systemd/system/ollama.service.d\n" +
-      "printf '[Service]\\nEnvironment=\"OLLAMA_HOST=" + host + "\"\\n' | sudo tee /etc/systemd/system/ollama.service.d/override.conf\n" +
-      "sudo systemctl daemon-reload && sudo systemctl restart ollama";
-  }
-  // (Hằng OL_DIA_CHI_DOCKER = "http://172.17.0.1:11434" ĐÃ BỎ.) 172.17.0.1 là cổng của mạng
-  // bridge MẶC ĐỊNH, chỉ đúng với `docker run` trần. VMOS cài bằng compose thì nằm trên mạng
-  // riêng của project (172.18.x trở đi), nên con số đó SAI với gần như mọi bản cài - điền
-  // đúng theo hướng dẫn vẫn không nối được. Nay server dò cổng thật và trả về `goi_y_endpoint`.
-
-  const OL_LENH_TIM_CONG = "docker exec javis ip route | grep default";
-
-  function olGb(n) { return (Math.round((n || 0) * 10) / 10) + " GB"; }
-
-  async function renderModelsLocalTab(el) {
-    el.innerHTML = `<div class="cview-placeholder"><div class="ph-ico">${ic("loader", { cls: "ic-xl ic-spin" })}</div><div>${esc(t("common.loading"))}</div></div>`;
-    let st = {};
-    try { st = await (await fetch("/ollama-local/status")).json(); } catch (e) { st = {}; }
-    if (!st.reachable) return olVeChuaNoi(el, st);
-    return olVeDaNoi(el, st);
-  }
-
-  function olVeChuaNoi(el, st) {
-    const lenh = OL_LENH[st.host_platform] || OL_LENH.linux;
-    // Docker/VPS: máy chạy VMOS KHÔNG phải máy người dùng, nên câu hướng dẫn phải khác hẳn -
-    // bảo họ chạy lệnh "trên máy này" là bảo họ cài Ollama vào trong container.
-    const xa = st.deploy_mode === "docker";
-    const lenhNghe = olLenhNghe(st);
-    el.innerHTML =
-      '<div class="gcard ol-empty">' +
-        '<div class="ol-empty-ico">' + ic("cpu", { cls: "ic-xl" }) + "</div>" +
-        '<div class="ol-empty-title">' + esc(t("ol.title")) + "</div>" +
-        '<div class="ol-empty-desc">' + esc(t("ol.desc")) + "</div>" +
-        (xa ? '<div class="ol-note">' + ic("info") + "<span>" + esc(t("ol.note_docker")) + "</span></div>"
-            : '<div class="ol-note">' + ic("info") + "<span>" + esc(t("ol.note_native")) + "</span></div>") +
-        (xa
-          ? '<div class="ol-note ol-warn">' + ic("triangle-alert") + "<span>" + esc(t("ol.dk_cham")) + "</span></div>" +
-            '<div class="ol-step">' + esc(t("ol.dk_title")) + "</div>" +
-            '<div class="ol-buoc">1. ' + esc(t("ol.dk_b1")) + "</div>" +
-            '<div class="ol-buoc">2. ' + esc(t("ol.dk_b2")) + "</div>" +
-            '<div class="ol-cmd"><code>' + esc(lenh) + "</code>" +
-              '<button class="gcard-btn ol-copy" type="button">' + ic("copy") + " " + esc(t("common.copy")) + "</button></div>" +
-            '<div class="ol-buoc">3. ' + esc(t("ol.dk_b3")) + "</div>" +
-            '<div class="ol-cmd"><code>' + esc(lenhNghe) + "</code>" +
-              '<button class="gcard-btn ol-copy2" type="button">' + ic("copy") + " " + esc(t("common.copy")) + "</button></div>" +
-            '<div class="ol-note ol-warn">' + ic("shield") + "<span>" + esc(t("ol.dk_canh_bao")) + "</span></div>" +
-            '<div class="ol-step">' + esc(t("ol.dk_b4")) + "</div>"
-          : '<div class="ol-step">1. ' + esc(t("ol.step_install")) + "</div>" +
-            '<div class="ol-cmd"><code>' + esc(lenh) + "</code>" +
-              '<button class="gcard-btn ol-copy" type="button">' + ic("copy") + " " + esc(t("common.copy")) + "</button></div>" +
-            '<div class="ol-step">2. ' + esc(t("ol.step_endpoint")) + "</div>") +
-        // ĐIỀN SẴN chứ không để trong placeholder. Chủ repo báo 02/09: "ghi điền địa chỉ này
-        // mà không biết là địa chỉ nào" - đúng, vì chữ xám trong ô nhập trông như gợi ý chứ
-        // không như một giá trị, lại còn bị ô hẹp cắt cụt giữa chừng. Dò ra được thì điền
-        // thẳng vào: người dùng chỉ việc bấm Kết nối.
-        '<div class="ol-row">' +
-          '<input class="ol-in ol-ep" placeholder="Ví dụ: http://127.0.0.1:11434"' +
-            (st.goi_y_endpoint ? ' value="' + esc(st.goi_y_endpoint) + '"' : "") + ">" +
-          '<button class="gcard-btn primary ol-noi" type="button">' + esc(t("ol.connect")) + "</button>" +
-        "</div>" +
-        // Dò không ra cổng (mạng Docker lạ, hoặc chạy --network=host) thì nói thẳng là phải
-        // tự tìm, kèm đúng một lệnh tìm. Im lặng để ô trống là đẩy người dùng vào ngõ cụt.
-        (xa && !st.goi_y_endpoint
-          ? '<div class="ol-note ol-warn">' + ic("triangle-alert") + "<span>" +
-            esc(t("ol.dk_khong_do_duoc")) + "</span></div>" +
-            '<div class="ol-cmd"><code>' + esc(OL_LENH_TIM_CONG) + "</code>" +
-              '<button class="gcard-btn ol-copy3" type="button">' + ic("copy") + " " +
-              esc(t("common.copy")) + "</button></div>"
-          : "") +
-        (st.error ? '<div class="ol-err">' + ic("triangle-alert") + "<span>" + esc(st.error) + "</span></div>" : "") +
-        // Đã lưu địa chỉ mà vẫn không nối được thì từ trong container VMOS không phân biệt
-        // nổi "chưa cài" với "đã chạy nhưng chỉ nghe 127.0.0.1". Máy chủ thì phân biệt được
-        // bằng đúng một lệnh - đưa lệnh đó và cách đọc kết quả, thay vì để người dùng đoán.
-        (st.error && xa ? '<div class="ol-note">' + ic("terminal") + "<span>" + esc(t("ol.dk_chan_doan")) + "</span></div>" : "") +
-      "</div>";
-    const cop3 = el.querySelector(".ol-copy3");
-    if (cop3) cop3.onclick = () => {
-      try { navigator.clipboard.writeText(OL_LENH_TIM_CONG); } catch (e) {}
-    };
-    const cop = el.querySelector(".ol-copy2");
-    if (cop) cop.onclick = () => {
-      try { navigator.clipboard.writeText(lenhNghe); } catch (e) {}
-    };
-    const inp = el.querySelector(".ol-ep");
-    const noi = async () => {
-      const v = (inp.value || inp.placeholder || "").trim();
-      if (!v) return;
-      const b = el.querySelector(".ol-noi");
-      b.disabled = true; b.textContent = t("ol.connecting");
-      const fd = new FormData(); fd.append("endpoint", v);
-      let r = {};
-      try { r = await (await fetch("/ollama-local/endpoint", { method: "POST", body: fd })).json(); }
-      catch (e) { r = { error: String(e) }; }
-      if (r.reachable) {
-        // Nối được rồi mới cảnh báo: Ollama không có mật khẩu, nên một địa chỉ công khai
-        // nghĩa là cả Internet gọi được model đó. Nói lúc này thì người dùng còn nhớ mình
-        // vừa gõ gì; nói trong đoạn hướng dẫn phía trên thì ai cũng lướt qua.
-        if (r.canh_bao_cong_khai) alert(t("ol.canh_bao_cong_khai"));
-        return renderModelsLocalTab(el);
-      }
-      b.disabled = false; b.textContent = t("ol.connect");
-      alert((r.error || t("ol.err_connect")));
-      // Địa chỉ đã được lưu dù chưa nối được; vẽ lại để /status trả lỗi kèm dòng chẩn đoán.
-      renderModelsLocalTab(el);
-    };
-    el.querySelector(".ol-noi").onclick = noi;
-    inp.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); noi(); } };
-    el.querySelector(".ol-copy").onclick = () => {
-      try { navigator.clipboard.writeText(lenh); } catch (e) {}
+      if (r.ok) res.innerHTML = `${OK_ICON} ${(r.moved || []).length ? esc(window.t("cs.ov_mig_moved")) + " " + esc(r.moved.join(", ")) : esc(window.t("cs.ov_mig_nothing"))}` + ((r.skipped || []).length ? `<br><span class="dim">${esc(window.t("cs.ov_mig_skipped"))} ${esc(r.skipped.join("; "))}</span>` : "");
+      else res.innerHTML = WARN_ICON + " " + esc(window.t("app.err_cap")) + ": " + esc(r.error || window.t("cs.ov_unknown"));
+      mig.disabled = false; mig.textContent = window.t("cs.ov_migrate_btn");
     };
   }
 
-  async function olVeDaNoi(el, st) {
-    el.innerHTML =
-      '<div class="gcard ol-conn">' +
-        '<span class="ol-dot on"></span>' +
-        '<div class="grow"><div class="ol-conn-name">' + esc(t("ol.connected")) + "</div>" +
-          '<div class="ol-conn-ep">' + esc(st.endpoint) + "</div></div>" +
-        '<button class="gcard-btn ol-doi" type="button">' + esc(t("ol.change_ep")) + "</button>" +
-      "</div>" +
-      '<div class="ol-sect" id="olSpecs"></div>' +
-      '<div class="ol-sect" id="olRec"></div>' +
-      '<div class="ol-sect" id="olInst"></div>' +
-      '<div class="ol-sect" id="olSearch"></div>';
-    el.querySelector(".ol-doi").onclick = async () => {
-      if (!confirm(t("ol.confirm_change"))) return;
-      const fd = new FormData(); fd.append("endpoint", "");
-      try { await fetch("/ollama-local/endpoint", { method: "POST", body: fd }); } catch (e) {}
-      renderModelsLocalTab(el);
-    };
-    await Promise.all([olVeSpecs(el), olVeGoiY(el), olVeDaCai(el)]);
-    olVeTimKiem(el);
-  }
-
-  async function olVeSpecs(el) {
-    const host = el.querySelector("#olSpecs");
-    let d = {};
-    try { d = await (await fetch("/ollama-local/specs")).json(); } catch (e) { return; }
-    const sp = d.specs || {};
-    const tu = sp.source === "auto";
-    const chip = (ico, nhan) => '<span class="ol-chip">' + ic(ico) + esc(nhan) + "</span>";
-    let than = "";
-    if (sp.source === "unknown") {
-      // Không đoán bừa: nói thẳng là chưa biết, và vì sao lại chưa biết được.
-      than = '<div class="ol-note">' + ic("triangle-alert") + "<span>" + esc(t("ol.specs_unknown")) + "</span></div>";
-    } else {
-      than = '<div class="ol-chips">' +
-        chip("cpu", t("ol.ram") + ": " + olGb(sp.ram_gb)) +
-        (sp.has_gpu ? chip("zap", "GPU" + (sp.vram_gb ? " " + olGb(sp.vram_gb) : "")) 
-                    : chip("circle", t("ol.no_gpu"))) +
-        chip(tu ? "circle-check" : "pencil", tu ? t("ol.specs_auto") : t("ol.specs_manual")) +
-        "</div>";
-    }
-    host.innerHTML = '<h3 class="ol-h">' + ic("cpu") + " " + esc(t("ol.specs_title")) + "</h3>" + than +
-      '<div class="ol-row ol-specs-form">' +
-        '<input class="ol-in ol-ram" type="number" min="0" step="1" placeholder="' + esc(t("ol.ram_ph")) + '" value="' + (sp.ram_gb || "") + '">' +
-        '<input class="ol-in ol-vram" type="number" min="0" step="1" placeholder="' + esc(t("ol.vram_ph")) + '" value="' + (sp.vram_gb || "") + '">' +
-        '<button class="gcard-btn ol-luu-specs" type="button">' + esc(t("ol.save_specs")) + "</button>" +
-      "</div>" +
-      '<div class="ol-hint">' + esc(t("ol.specs_hint")) + "</div>";
-    host.querySelector(".ol-luu-specs").onclick = async () => {
-      const ram = parseFloat(host.querySelector(".ol-ram").value || "0");
-      const vram = parseFloat(host.querySelector(".ol-vram").value || "0");
-      const fd = new FormData();
-      fd.append("ram_gb", ram); fd.append("vram_gb", vram);
-      fd.append("has_gpu", vram > 0 ? "1" : "0");
-      try { await fetch("/ollama-local/specs", { method: "POST", body: fd }); } catch (e) {}
-      await olVeSpecs(el);
-      await olVeGoiY(el);           // gợi ý ăn theo cấu hình, đổi specs mà không vẽ lại là nói dối
-    };
-  }
-
-  function olTheModel(m, ctx) {
-    const nut = m.installed
-      ? '<span class="ol-done">' + ic("circle-check") + " " + esc(t("ol.installed")) + "</span>"
-      : '<button class="gcard-btn primary ol-tai" type="button" data-model="' + esc(m.name) + '">' +
-        ic("download") + " " + esc(t("ol.pull")) + "</button>";
-    return '<div class="ol-card" data-model="' + esc(m.name) + '">' +
-      '<div class="ol-card-top"><span class="ol-card-name">' + esc(m.name) + "</span>" +
-        '<span class="ol-card-size">' + olGb(m.size_gb) + "</span></div>" +
-      '<div class="ol-card-desc">' + esc(m.description || "") + "</div>" +
-      (m.note ? '<div class="ol-card-note">' + esc(m.note) + "</div>" : "") +
-      '<div class="ol-tags">' + (m.tags || []).map(x => '<span class="ol-tag">' + esc(x) + "</span>").join("") + "</div>" +
-      '<div class="ol-card-act">' + nut + "</div>" +
-      "</div>";
-  }
-
-  function olNoiNutTai(host, xong) {
-    host.querySelectorAll(".ol-tai").forEach((b) => {
-      b.onclick = () => olTai(b, xong);
-    });
-  }
-
-  /** Tải một model, đổ tiến độ ngay trên thẻ đó. Huỷ = đóng luồng; Ollama tự tiếp tục từ chỗ
-   *  dở ở lần tải sau nên không mất phần đã tải, và không có gì phải dọn. */
-  function olTai(btn, xong) {
-    const the = btn.closest(".ol-card") || btn.parentElement;
-    const model = btn.dataset.model;
-    const act = btn.parentElement;
-    act.innerHTML =
-      '<div class="ol-prog"><div class="ol-prog-track"><div class="ol-prog-fill"></div></div>' +
-      '<div class="ol-prog-lbl"><span class="ol-prog-txt">' + esc(t("ol.pulling")) + "</span>" +
-      '<button class="gcard-btn ol-huy" type="button">' + esc(t("ol.cancel")) + "</button></div></div>";
-    const fill = act.querySelector(".ol-prog-fill");
-    const txt = act.querySelector(".ol-prog-txt");
-    const ctrl = new AbortController();
-    act.querySelector(".ol-huy").onclick = () => { ctrl.abort(); };
-
-    const fd = new FormData(); fd.append("model", model);
-    fetch("/ollama-local/pull", { method: "POST", body: fd, signal: ctrl.signal })
-      .then(async (r) => {
-        const reader = r.body.getReader();
-        const dec = new TextDecoder();
-        let dem = "";
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          dem += dec.decode(value, { stream: true });
-          const dong = dem.split("\n");
-          dem = dong.pop();
-          for (const d of dong) {
-            if (!d.startsWith("data: ")) continue;
-            let mo = {};
-            try { mo = JSON.parse(d.slice(6)); } catch (e) { continue; }
-            if (mo.status === "__done__") continue;
-            if (mo.status === "error") { txt.textContent = mo.error || t("ol.err_pull"); continue; }
-            if (mo.total) {
-              const pc = Math.round((mo.completed || 0) / mo.total * 100);
-              fill.style.width = pc + "%";
-              txt.textContent = t("ol.pulling") + " " + pc + "%";
-            } else if (mo.status) {
-              txt.textContent = mo.status;
-            }
-          }
-        }
-        if (typeof xong === "function") xong();
-      })
-      .catch(() => {
-        // Huỷ tay cũng rơi vào đây. Trả thẻ về nút Tải: người dùng bấm lại là Ollama tiếp tục
-        // từ chỗ dở, không tải lại từ đầu.
-        act.innerHTML = '<button class="gcard-btn primary ol-tai" type="button" data-model="' +
-          esc(model) + '">' + ic("download") + " " + esc(t("ol.pull")) + "</button>";
-        olNoiNutTai(act, xong);
-      });
-  }
-
-  async function olVeGoiY(el) {
-    const host = el.querySelector("#olRec");
-    if (!host) return;
-    let d = {};
-    try { d = await (await fetch("/ollama-local/recommended")).json(); } catch (e) { return; }
-    const ds = d.models || [];
-    host.innerHTML = '<h3 class="ol-h">' + ic("sparkles") + " " + esc(t("ol.rec_title")) +
-      '<span class="ol-h-sub">' + esc(t("ol.rec_sub")) + "</span></h3>" +
-      (ds.length ? '<div class="ol-grid">' + ds.map(m => olTheModel(m)).join("") + "</div>"
-                 : '<div class="ol-empty-line">' + esc(t("ol.rec_none")) + "</div>") +
-      (d.catalog_source === "builtin"
-        ? '<div class="ol-hint">' + esc(t("ol.catalog_builtin")) + "</div>" : "");
-    olNoiNutTai(host, () => { olVeGoiY(el); olVeDaCai(el); });
-  }
-
-  async function olVeDaCai(el, vuaDat) {
-    const host = el.querySelector("#olInst");
-    if (!host) return;
-    let d = {};
-    try { d = await (await fetch("/ollama-local/installed")).json(); } catch (e) { return; }
-    const ds = d.models || [];
-    // Tải model về xong mà vẫn phải mò sang tab Cloud, bấm Đặt Main Model, tìm nhà Ollama
-    // trong danh sách dài mới chọn được nó - là tính năng nửa vời. Đặt ngay tại đây.
-    let main = {};
-    try { main = ((await freshSettings()).model || {}).main || {}; } catch (e) {}
-    const laChinh = (ten) => main.provider === "ollama-local" && main.model === ten;
-    // Model embedding sinh vector cho tìm kiếm, KHÔNG sinh được câu trả lời, nên không có nút
-    // đặt làm model chính. Câu trả lời đến từ SERVER (nó hỏi thẳng Ollama qua /api/show);
-    // phép thử theo tên dưới đây chỉ là lưới đỡ khi server cũ chưa trả trường đó, và nó sai
-    // cả hai chiều - `all-minilm`, `bge-m3` là model embedding mà tên không có chữ "embed".
-    const chatDuoc = (m) => (m && typeof m.chat_duoc === "boolean")
-      ? m.chat_duoc : !/embed/i.test((m && m.name) || "");
-    host.innerHTML = '<h3 class="ol-h">' + ic("database") + " " + esc(t("ol.inst_title")) +
-      '<span class="ol-h-sub">' + ds.length + "</span></h3>" +
-      (vuaDat ? '<div class="ol-hint ol-ok">' + esc(t("ol.set_main_ok", { ten: vuaDat })) + "</div>" : "") +
-      (ds.length ? '<div class="ol-list">' + ds.map(m =>
-          '<div class="ol-row-item">' +
-            '<span class="ol-row-ico">' + ic("cpu") + "</span>" +
-            '<span class="grow"><span class="ol-row-name">' + esc(m.name) +
-              (laChinh(m.name) ? '<span class="ol-badge ol-badge-main">' + esc(t("ol.is_main")) + "</span>" : "") +
-              (m.loaded ? '<span class="ol-badge">' + esc(t("ol.loaded")) + "</span>" : "") + "</span>" +
-              '<span class="ol-row-meta">' + olGb(m.size_gb) + "</span></span>" +
-            // 02/09: chủ repo hỏi "sao có 2 model mà chỉ 1 dùng được". Bản cũ chỉ LẶNG LẼ
-            // bỏ nút đi, nên không có cách nào biết vì sao ngoài việc đi hỏi. Nói ra.
-            (!chatDuoc(m)
-              ? '<span class="ol-row-note">' + ic("info") + " " + esc(t("ol.embed_note")) + "</span>"
-              : (laChinh(m.name) ? ""
-                 : '<button class="gcard-btn primary ol-main" type="button" data-model="' + esc(m.name) + '">' +
-                     ic("star") + " " + esc(t("ol.use_main")) + "</button>")) +
-            '<button class="gcard-btn ol-go" type="button" data-model="' + esc(m.name) + '">' +
-              ic("trash-2") + " " + esc(t("ol.remove")) + "</button>" +
-          "</div>").join("") + "</div>"
-        : '<div class="ol-empty-line">' + esc(t("ol.inst_none")) + "</div>");
-    host.querySelectorAll(".ol-main").forEach((b) => {
-      b.onclick = async () => {
-        b.disabled = true;
-        await saveSetting("model", { main: { provider: "ollama-local", model: b.dataset.model } });
-        olVeDaCai(el, b.dataset.model);
-      };
-    });
-    host.querySelectorAll(".ol-go").forEach((b) => {
-      b.onclick = async () => {
-        if (!confirm(t("ol.confirm_remove", { ten: b.dataset.model }))) return;
-        const fd = new FormData(); fd.append("model", b.dataset.model);
-        try { await fetch("/ollama-local/delete", { method: "POST", body: fd }); } catch (e) {}
-        olVeDaCai(el); olVeGoiY(el);
-      };
-    });
-  }
-
-  function olVeTimKiem(el) {
-    const host = el.querySelector("#olSearch");
-    if (!host) return;
-    const chip = (k, nhan) => '<button class="ol-fchip" data-cap="' + k + '" type="button">' + esc(nhan) + "</button>";
-    host.innerHTML = '<h3 class="ol-h">' + ic("search") + " " + esc(t("ol.find_title")) + "</h3>" +
-      '<div class="ol-row"><input class="ol-in ol-q" placeholder="' + esc(t("ol.find_ph")) + '"></div>' +
-      '<div class="ol-chips ol-filters">' + chip("", t("ol.cap_all")) + chip("tools", "tools") +
-        chip("thinking", "thinking") + chip("vision", "vision") + chip("embedding", "embedding") + "</div>" +
-      '<div class="ol-grid ol-kq"></div>';
-    const kq = host.querySelector(".ol-kq");
-    const o = host.querySelector(".ol-q");
-    let cap = "";
-    let timer = null;
-    const chay = async () => {
-      const p = new URLSearchParams({ q: o.value.trim(), capability: cap });
-      let d = {};
-      try { d = await (await fetch("/ollama-local/search?" + p)).json(); } catch (e) { return; }
-      const ds = d.models || [];
-      kq.innerHTML = ds.length ? ds.map(m => olTheModel(m)).join("")
-                               : '<div class="ol-empty-line">' + esc(t("ol.find_none")) + "</div>";
-      olNoiNutTai(kq, () => { olVeDaCai(el); chay(); });
-    };
-    o.oninput = () => { clearTimeout(timer); timer = setTimeout(chay, 300); };
-    host.querySelectorAll(".ol-fchip").forEach((b) => {
-      b.onclick = () => {
-        cap = b.dataset.cap;
-        host.querySelectorAll(".ol-fchip").forEach(x => x.classList.toggle("on", x === b));
-        chay();
-      };
-    });
-    host.querySelector('.ol-fchip[data-cap=""]').classList.add("on");
-    chay();
-  }
-
-  async function renderModelsCloudTab(el) {
-    el.innerHTML = `<div class="cview-placeholder"><div class="ph-ico">${ic("loader", { cls: "ic-xl ic-spin" })}</div><div>${esc(t("common.loading"))}</div></div>`;
-    const s = await freshSettings();
-    const m = s.model || {};
-    const providers = m.providers || [];
-    const main = m.main || {};
-    // Đã kết nối xếp LÊN ĐẦU, chưa kết nối dồn xuống dưới; trong mỗi nhóm giữ nguyên thứ tự
-    // gốc của PROVIDER_DEFS (sort có tiebreak theo chỉ số nên ổn định, không phụ thuộc engine).
-    // Phải hỏi /claude/status mới biết Claude Code có đăng nhập thật không: nó không có
-    // key_field nên server luôn trả configured=true, tin theo đó là Claude chưa đăng nhập vẫn
-    // nằm chễm chệ trên cùng. Một request cục bộ, rẻ.
-    let claudeOn = false;
-    try { claudeOn = !!(await (await fetch("/claude/status")).json()).connected; } catch (e) {}
-    // kind "cli" nay có ba bộ não (Claude Code, Grok Build, Antigravity). Chỉ Claude mới phải
-    // hỏi /claude/status; hai cái kia đã có `configured` thật từ server (đọc file đăng nhập).
-    const provOn = (p) => (p.id === "anthropic-cli" ? claudeOn : !!p.configured);
-    const provList = providers.map((p, i) => ({ p, i }))
-      .sort((a, b) => (provOn(b.p) - provOn(a.p)) || (a.i - b.i))
-      .map(x => x.p);
-    const onList = provList.filter(provOn);
-    const offList = provList.filter(p => !provOn(p));
-    const mainP = providers.find(p => p.id === main.provider) || {};
-    const auxCfg = m.auxiliary || {};
-    const aux = auxCfg.model || "";
-    const auxProv = auxCfg.provider || "anthropic-cli";
-    const rsCfg = m.research || {};
-    const rs = rsCfg.model || "";
-    const rsProv = rsCfg.provider || "";
-    const rsPinned = !!rsProv;
-    // Việc nền chạy được trên MỌI provider đã đấu, không riêng Claude. Nhưng OpenRouter một
-    // mình đã vài trăm model, phơi hết ra thành chip thì tràn trang và không tìm nổi - nên ở
-    // đây chỉ hiện LỰA CHỌN HIỆN TẠI, còn việc chọn giao cho openModelPicker (có ô lọc, có
-    // cột provider, tự nạp model live) - đúng cái đang dùng cho model chính ngay phía trên.
-    const auxProvDef = providers.find(p => p.id === auxProv) || {};
-    const auxReady = auxProv === "anthropic-cli" || auxProvDef.configured;
-    const rsProvDef = providers.find(p => p.id === rsProv) || {};
-    const rsReady = !rsPinned || rsProv === "anthropic-cli" || !!rsProvDef.configured;
-    // Model RIÊNG cho Telegram. provider rỗng = theo model chính (mặc định). Ghim thì đổi
-    // model trên web không kéo Telegram theo - chủ repo đổi model liên tục để thử, mỗi lần
-    // thử là điện thoại của cả nhà bị kéo theo (02/09).
-    const tgCfg = m.telegram || {};
-    const tgPinned = !!tgCfg.provider;
-    const tgProv = tgCfg.provider || main.provider;
-    const tgModel = tgPinned ? (tgCfg.model || "") : (main.model || "");
-    const tgProvDef = providers.find(p => p.id === tgProv) || {};
-    const tgReady = !tgPinned || tgProv === "anthropic-cli" || tgProvDef.configured;
-    const reasoning = m.reasoning || "off";
-    // Thang này phải KHỚP engine.REASONING_LEVELS bên server và EFFORT trong model-picker.js.
-    // Mỗi nấc kèm một dòng RẤT ngắn nói nó đánh đổi gì - đủ để chọn, không phải đọc bài.
-    const REASON = [["off", t("models.r_off"), t("models.r_off_d")], ["low", t("models.r_low"), t("models.r_low_d")],
-                    ["medium", t("models.r_med"), t("models.r_med_d")], ["high", t("models.r_high"), t("models.r_high_d")],
-                    ["xhigh", t("models.r_xhigh"), t("models.r_xhigh_d")], ["ultra", t("models.r_ultra"), t("models.r_ultra_d")]];
-    const reasonChips = REASON.map(([v, l, d]) =>
-      `<button class="seg-btn ${reasoning === v ? "sel" : ""}" data-reason="${v}" title="${esc(d)}">` +
-      `<span class="seg-lb">${esc(l)}</span><span class="seg-d">${esc(d)}</span></button>`).join("");
-
-    const KEYFIELD = { "openrouter": "openrouter_key", "anthropic-api": "anthropic_api_key", "openai": "openai_api_key", "gemini": "gemini_api_key", "groq": "groq_api_key", "deepseek": "deepseek_api_key", "ollama": "ollama_key", "copilot-cli": "copilot_github_token" };
-    const provHead = (p, on, kindLabel, statusText) => `
-        <div class="prov-head">
-          <span class="prov-shield ${on ? "on" : ""}">${_shield(on)}</span>
-          <div class="prov-info">
-            <div class="prov-name">${esc(p.label)} <span class="prov-kind">${kindLabel}</span></div>
-            <div class="prov-status ${on ? "on" : ""}">${statusText}</div>
-          </div>
-          ${p.is_main ? '<span class="prov-badge">MAIN</span>' : ""}
-        </div>`;
-    const cliSetup = (p, ten) => {
-      if (p.cli_found) return "";
-      if (p.tu_cai === "installing") {
-        return `<div class="prov-steps"><div>${ic("loader", { cls: "ic-spin" })} ${esc(t("models.cli_auto_installing", { ten }))}</div></div>`;
-      }
-      const head = p.tu_cai === "failed" ? t("models.cli_auto_failed", { ten }) : t("models.cli_install");
-      return `<div class="prov-steps"><div>${esc(head)}<br><code>${esc(p.cai_lenh || "")}</code></div></div>`;
-    };
-    const provCard = (p) => {
-      const on = p.configured;
-      // Máy thiếu binary CLI thì nói TẠI ĐÂY, đừng để user đăng nhập xanh rồi vào chat mới
-      // vỡ (báo cáo 16/08: người mới cài "kết nối được nhưng không sử dụng được").
-      // cli_found === false mới cảnh báo - undefined nghĩa là thẻ không thuộc diện kiểm.
-      const cliWarn = (ten) => p.cli_found === false
-        ? `<div class="prov-note warn">${WARN_ICON} <b>${esc(t("models.cli_missing"))} <code>${ten}</code></b>
-             - ${on ? esc(t("models.cli_missing2")) + " " : ""}${esc(t("models.cli_missing3"))}
-             <code>${esc(p.cai_lenh || "")}</code> ${esc(t("models.cli_missing4"))}</div>`
-        : "";
-      if (p.kind === "oauth") {
-        const st = on
-          ? t("models.st_connected") + (p.plan ? " · " + esc(p.plan) : "") + " · " + p.models.length + " model"
-          : t("models.st_not_connected") + " · " + p.models.length + " model";
-        return `<div class="prov-card ${p.is_main ? "main" : ""}">
-          ${provHead(p, on, "Device code", st)}
-          ${cliWarn("codex")}
-          <div class="prov-action" style="flex-wrap:wrap">
-            ${on
-              ? `<button class="gcard-btn ghost" data-oauth-disc="1">${esc(t("models.disconnect"))}</button>`
-              : `<button class="gcard-btn" data-oauth-login="1">${esc(t("models.login_gpt"))}</button>
-                 <button class="gcard-btn ghost" data-oauth-browser="1">${esc(t("models.via_browser"))}</button>`}
-            <span id="oauthMsg" class="gcard-meta" style="margin-left:10px;flex:1;min-width:220px"></span>
-          </div>
-        </div>`;
-      }
-      if (p.id === "grok-cli") {
-        // Bộ não thứ 11. Đây là thẻ CLI DUY NHẤT có nút "Đăng nhập" thật sự bấm được trên VPS:
-        // `grok login --device-auth` in ra một link và một mã rồi tự đứng hỏi máy chủ, nên
-        // VMOS chỉ cần bóc link + mã đưa lên đây, không phải giả lập terminal như bản `agy`
-        // 0.30-0.32.1 từng thử (và tắc trên Windows vì không có pseudo-terminal).
-        const dn = p.dang_nhap || {};
-        const st = on
-          ? t("models.st_logged_in") + (p.account ? " · " + esc(p.account) : "")
-            + (p.plan ? " · " + esc(p.plan) : "") + " · " + p.models.length + " model"
-          : (p.cli_found ? t("models.st_cli_no_login") : t("models.st_no_cli", { ten: "Grok Build CLI" }));
-        return `<div class="prov-card ${p.is_main ? "main" : ""}">
-          ${provHead(p, on, "MCP/skill", st)}
-          <div class="prov-note">${esc(t("models.grok_note"))}</div>
-          ${cliWarn("grok")}
-          ${cliSetup(p, "Grok Build")}
-          <div id="grokBox" class="prov-steps" style="display:none"></div>
-          <div class="prov-action" style="flex-wrap:wrap">
-            ${on
-              ? `<button class="gcard-btn ghost" data-grokcheck="1">${esc(t("qs.recheck"))}</button>
-                 <button class="gcard-btn ghost" data-grokdisc="1">${esc(t("models.disconnect"))}</button>`
-              : `<button class="gcard-btn" data-groklogin="1">${esc(t("auth.submit"))}</button>
-                 <button class="gcard-btn ghost" data-grokcheck="1">${esc(t("qs.recheck"))}</button>`}
-            <span id="grokMsg" class="gcard-meta" style="margin-left:10px;flex:1;min-width:200px">${on ? "" : esc(p.auth_error || "")}</span>
-          </div>
-        </div>`;
-      }
-      if (p.id === "antigravity-cli") {
-        // Bộ não thứ 10. Không có nút "Đăng nhập" ở đây và đó là quyết định có lý do: đăng nhập
-        // của `agy` là một giao diện bàn phím trong terminal, token thì nằm trong keyring hệ
-        // điều hành chứ không phải file. Bản 0.30-0.32.1 có thử lái luồng đó qua một terminal
-        // giả - chạy được trên Linux nhưng trên trang hiện ra một ô terminal bấm không ăn, còn
-        // Windows không có pseudo-terminal nên luôn tắc. Người dùng `agy` vốn là dân code, gõ
-        // một lệnh nhanh hơn hẳn. Nên thẻ này chỉ đưa đúng lệnh cần gõ.
-        const dn = p.dang_nhap || {};
-        const st = on
-          ? t("models.st_logged_in") + (p.auth_method ? " · " + esc(p.auth_method) : "")
-            + " · " + p.models.length + " model"
-          : (p.cli_found ? t("models.st_cli_no_login") : t("models.st_no_cli", { ten: "Antigravity CLI" }));
-        return `<div class="prov-card ${p.is_main ? "main" : ""}">
-          ${provHead(p, on, "MCP/skill", st)}
-          <div class="prov-note">${esc(t("models.agy_note"))}</div>
-          ${cliSetup(p, "Antigravity CLI")}
-          ${on ? "" : `<div class="prov-steps">
-            <div><b>${esc(t("models.agy_login"))}</b> <code>${esc(dn.dang_nhap || "agy")}</code></div>
-            <div>${esc(dn.ghi_chu || "")}</div>
-            ${dn.cuu_ho ? `<div class="gcard-meta">${esc(dn.cuu_ho)}</div>` : ""}
-            <div>${esc(t("models.agy_done"))}</div>
-          </div>`}
-          <div class="prov-action" style="flex-wrap:wrap">
-            <button class="gcard-btn ghost" data-agycheck="1">${esc(t("qs.recheck"))}</button>
-            <span id="agyMsg" class="gcard-meta" style="margin-left:10px;flex:1;min-width:200px">${on ? "" : esc(p.auth_error || "")}</span>
-          </div>
-        </div>`;
-      }
-      if (p.id === "copilot-cli") {
-        // Hai lối như Antigravity (gói) + thẻ API (dán token): `copilot login` hoặc PAT.
-        const dn = p.dang_nhap || {};
-        const tokOn = !!(p.token_set || (m.copilot_github_token_set));
-        const masked = (m.copilot_github_token || "").slice(-4);
-        const st = on
-          ? t("models.st_connected") + (p.auth_method ? " · " + esc(p.auth_method) : "")
-            + " · " + p.models.length + " model"
-          : (p.cli_found ? t("models.st_cli_no_login") : t("models.st_no_cli", { ten: "GitHub Copilot CLI" }));
-        return `<div class="prov-card ${p.is_main ? "main" : ""}">
-          ${provHead(p, on, "MCP/skill", st)}
-          <div class="prov-note">Giống Antigravity: dùng <b>gói Copilot</b> qua binary <code>copilot</code>,
-            hoặc dán <b>token GitHub</b> (fine-grained PAT, quyền Copilot Requests) ngay dưới.</div>
-          ${p.cli_found ? "" : `<div class="prov-steps">
-            <div>Cài: <code>${esc(p.cai_lenh || "npm install -g @github/copilot")}</code></div>
-            ${dn.cai_shell ? `<div>Hoặc: <code>${esc(dn.cai_shell)}</code></div>` : ""}
-          </div>`}
-          <div class="prov-steps">
-            <div><b>Lối 1 - gói:</b> trên máy chạy VMOS gõ <code>${esc(dn.dang_nhap || "copilot login")}</code> rồi bấm Kiểm tra lại.</div>
-            <div><b>Lối 2 - token:</b> tạo fine-grained PAT (resource owner = tài khoản cá nhân, quyền Account → Copilot Requests), dán vào ô dưới.</div>
-            ${dn.ghi_chu ? `<div class="dim">${esc(dn.ghi_chu)}</div>` : ""}
-          </div>
-          <div class="prov-action" style="flex-wrap:wrap">
-            <input class="js-input" id="pk-copilot-cli" type="password"
-              placeholder="${tokOn ? "Đổi token (•••" + esc(masked) + ")" : "Dán GitHub token (github_pat_…)"}"
-              style="flex:1;min-width:180px;margin:0">
-            <button class="gcard-btn" data-pk="copilot-cli">${tokOn ? "Đổi token" : "Kết nối"}</button>
-            ${tokOn ? `<button class="gcard-btn ghost" data-disc="copilot-cli">Ngắt</button>` : ""}
-            <button class="gcard-btn ghost" data-copilotcheck="1">Kiểm tra lại</button>
-            <span id="copilotMsg" class="gcard-meta" style="margin-left:10px;flex:1;min-width:140px">${on ? "" : esc(p.auth_error || "")}</span>
-          </div>
-        </div>`;
-      }
-      if (p.id === "gemini-cli") {
-        // Gemini CLI: đăng nhập bằng tài khoản Google, KHÔNG cần mua API key. Không có nút
-        // "Đăng nhập" ở đây là cố ý - luồng đăng nhập của nó là giao diện bàn phím trong
-        // terminal rồi mở trình duyệt, không có cờ headless nào để bọc cho tử tế. Dựng một
-        // cái nút chỉ chạy được trên máy có màn hình thì trên VPS nó là nút chết.
-        const st = on
-          ? "● Đã đăng nhập Google" + (p.account ? " · " + esc(p.account) : "")
-            + (p.auth_method ? " · " + esc(p.auth_method) : "") + " · " + p.models.length + " model"
-          : (p.cli_found ? t("models.st_cli_no_login") : t("models.st_no_cli", { ten: "Gemini CLI" }));
-        return `<div class="prov-card ${p.is_main ? "main" : ""}">
-          ${provHead(p, on, "MCP/skill", st)}
-          <div class="prov-note warn"><b>Google đã ngắt đường cá nhân từ 18/06/2026</b>
-            (<code>IneligibleTierError</code>). Dùng <b>Antigravity CLI</b>, OpenRouter hoặc Gemini API.</div>
-          ${p.cli_found ? "" : `<div class="prov-steps">
-            <div>Cài: <code>npm install -g @google/gemini-cli</code></div>
-          </div>`}
-          <div class="prov-action" style="flex-wrap:wrap">
-            ${on
-              ? (p.auth_by_javis ? `<button class="gcard-btn ghost" data-glogout="1">Ngắt</button>` : "")
-              : `<button class="gcard-btn" data-glogin="1">Đăng nhập Google</button>`}
-            <button class="gcard-btn ghost" data-gcheck="1">Kiểm tra lại</button>
-            <span id="gcliMsg" class="gcard-meta" style="margin-left:10px;flex:1;min-width:140px">${on ? "" : esc(p.auth_error || "")}</span>
-          </div>
-          <div id="gcliLogin"></div>
-        </div>`;
-      }
-      if (p.kind === "cli") {   // Claude Code - trạng thái + login/logout nạp động qua /claude/status
-        // Ô chọn nguồn xác thực. Cả hai lựa chọn giữ NGUYÊN năng lực (Bash, WebFetch, MCP, nối
-        // phiên cũ); khác nhau ở chỗ ai trả tiền và ai chịu rủi ro. VMOS cố ý không tắt cứng
-        // đường subscription - chủ máy tự cân, nhưng phải cân khi đã BIẾT, nên có cảnh báo.
-        const byKey = p.auth_mode === "api_key";
-        return `<div class="prov-card prov-card-sm ${p.is_main ? "main" : ""}">
-          <div class="prov-head">
-            <span class="prov-shield on">${_shield(true)}</span>
-            <div class="prov-info">
-              <div class="prov-name">${esc(p.label)} <span class="prov-kind">MCP/skill</span></div>
-              <div class="prov-status" id="cliStatus">${esc(t("models.checking"))}</div>
-            </div>
-            ${p.is_main ? '<span class="prov-badge">MAIN</span>' : ""}
-          </div>
-          ${cliWarn("claude")}
-          <div class="prov-action" id="cliAction"></div>
-          <div class="prov-auth">
-            <div class="prov-auth-title">${esc(t("models.auth_title"))}</div>
-            <div class="prov-auth-note">${esc(t("models.auth_note"))}</div>
-            <label class="prov-auth-opt"><input type="radio" name="claudeAuth" value="subscription" ${byKey ? "" : "checked"}>
-              <span><b>${esc(t("models.auth_sub"))}</b> ${esc(t("models.auth_sub_d"))}</span></label>
-            <label class="prov-auth-opt"><input type="radio" name="claudeAuth" value="api_key" ${byKey ? "checked" : ""}>
-              <span><b>${esc(t("models.auth_key"))}</b> ${esc(t("models.auth_key_d"))}
-              ${p.auth_api_key_set ? "" : ` <i>${esc(t("models.auth_key_none"))}</i>`}</span></label>
-            ${p.auth_warning ? `<div class="prov-auth-warn">${WARN_ICON} ${esc(p.auth_warning)}</div>` : ""}
-          </div>
-        </div>`;
-      }
-      const masked = (m[KEYFIELD[p.id]] || "").slice(-4);
-      return `<div class="prov-card ${p.is_main ? "main" : ""}">
-        ${provHead(p, on, p.kind === "cli" ? "MCP/skill" : "MCP VMOS", (on ? t("models.st_connected") : t("models.st_not_connected")) + " · " + p.models.length + " model")}
-        ${p.needs_key
-          ? `<div class="prov-action"><input class="js-input" id="pk-${p.id}" type="password" placeholder="${on ? esc(t("models.key_change_ph", { duoi: masked })) : esc(t("models.key_ph"))}"><button class="gcard-btn" data-pk="${p.id}">${on ? esc(t("models.key_change")) : esc(t("models.connect"))}</button>${on ? `<button class="gcard-btn ghost" data-disc="${p.id}">${esc(t("models.disconnect"))}</button>` : ""}</div>`
-          : `<div class="prov-note">${esc(t("models.no_key_note"))}</div>`}
-      </div>`;
-    };
-
-    const tab = (_modelsTab === "off" && offList.length) || (!onList.length && offList.length)
-      ? "off"
-      : "on";
-    _modelsTab = tab;
-    const mainCap = mainP.id === "gemini-cli" ? "Gemini CLI · MCP + skill + lệnh máy"
-      : mainP.id === "antigravity-cli" ? "Antigravity CLI · MCP + skill + lệnh máy"
-      : mainP.id === "copilot-cli" ? "GitHub Copilot CLI · MCP + skill + lệnh máy"
-      : mainP.kind === "cli" ? "Claude Code · MCP + skill + lệnh máy"
-      : mainP.kind === "oauth" ? "Codex · MCP + skill + lệnh máy"
-      : mainP.kind === "api" ? t("models.main_api") : "";
-
-    el.innerHTML = `
-      <div class="md-page">
-        <header class="jx-page-head">
-          <div><h2 class="jx-page-title">Models</h2>
-          <p class="jx-page-lead">Ba lớp model: <b>chính</b> (chat), <b>nghiên cứu</b> (workflow / Studio), <b>việc nền</b> (loop · Kanban · nhắc). Kết nối nhà cung cấp ở tab bên dưới.</p></div>
-        </header>
-        <div id="modelOrderHost"></div>
-        <div class="jx-split-2 md-top-grid">
-          <section class="cview-section jx-pane">
-            <h3>Model chính</h3>
-            <div class="gcard current md-main-card">
-              <div class="gcard-top"><span class="gcard-name">${esc(main.model || "-")}</span><span class="gcard-tag">${esc(mainP.label || main.provider || "")}</span></div>
-              <div class="gcard-meta">${esc(mainCap)}</div>
-              <button class="gcard-btn" id="mdChange">Đổi model ▾</button>
-            </div>
-            <div class="gcard aux-card md-aux-card" style="margin-top:10px">
-              <div class="gcard-meta" style="margin:0 0 6px"><b>${esc(t("models.h_research"))}</b> · ${esc(t("models.h_research_sub"))}</div>
-              <div class="aux-now" style="margin-top:0">
-                <div class="aux-now-txt">
-                  <div class="aux-now-model">${rsPinned ? esc(rs || "-") : esc(t("models.rs_follow"))}</div>
-                  <div class="aux-now-prov">${rsPinned ? esc(rsProvDef.label || rsProv) : esc(t("models.rs_follow_sub"))}</div>
-                </div>
-                <div class="aux-now-act">
-                  ${rsPinned ? `<button class="gcard-btn ghost" id="rsReset">${esc(t("models.rs_reset"))}</button>` : ""}
-                  <button class="gcard-btn" id="rsChange">${esc(rsPinned ? t("models.change_model") : t("models.rs_pin"))}</button>
-                </div>
-              </div>
-              ${rsReady ? "" : `<div class="aux-note warn">${WARN_ICON} ${esc(t("models.rs_warn"))}</div>`}
-              <div class="aux-note" style="margin-top:8px">${esc(t("models.rs_note"))}</div>
-            </div>
-            <div class="gcard aux-card md-aux-card" style="margin-top:10px">
-              <div class="gcard-meta" style="margin:0 0 6px"><b>${esc(t("models.h_aux"))}</b> · ${esc(t("models.h_aux_sub"))}</div>
-              <div class="aux-now" style="margin-top:0">
-                <div class="aux-now-txt">
-                  <div class="aux-now-model">${aux ? esc(aux) : esc(t("models.aux_default"))}</div>
-                  <div class="aux-now-prov">${aux ? esc(auxProvDef.label || auxProv) : esc(t("models.aux_default_sub"))}</div>
-                </div>
-                <div class="aux-now-act">
-                  ${aux ? `<button class="gcard-btn ghost" id="auxReset">${esc(t("models.aux_reset"))}</button>` : ""}
-                  <button class="gcard-btn" id="auxChange">Đổi ▾</button>
-                </div>
-              </div>
-              ${auxReady ? "" : `<div class="aux-note warn">${WARN_ICON} ${esc(t("models.aux_warn"))}</div>`}
-            </div>
-            <div class="gcard aux-card" style="margin-top:10px" id="tgCard">
-              <div class="gcard-meta" style="margin:0 0 6px"><b>${esc(t("models.h_tg"))}</b> · ${esc(t("models.h_tg_sub"))}</div>
-              <div class="aux-now" style="margin-top:0">
-                <div class="aux-now-txt">
-                  <div class="aux-now-model">${tgPinned ? esc(tgModel || "-") : esc(t("models.tg_follow"))}</div>
-                  <div class="aux-now-prov">${tgPinned ? esc(tgProvDef.label || tgProv) : esc(t("models.tg_follow_sub"))}</div>
-                </div>
-                <div class="aux-now-act">
-                  ${tgPinned ? `<button class="gcard-btn ghost" id="tgReset">${esc(t("models.tg_reset"))}</button>` : ""}
-                  <button class="gcard-btn" id="tgChange">${esc(tgPinned ? t("models.change_model") : t("models.tg_pin"))}</button>
-                </div>
-              </div>
-              ${tgReady ? "" : `<div class="aux-note warn">${WARN_ICON} ${esc(t("models.tg_warn"))}</div>`}
-            </div>
-          </section>
-          <section class="cview-section jx-pane">
-            <h3>Độ sâu suy nghĩ</h3>
-            <div class="gcard aux-card">
-              <div class="gcard-meta">${esc(t("models.reason_meta"))}</div>
-              <div class="seg">${reasonChips}</div>
-              <div class="aux-note">${esc(t("models.reason_note"))}</div>
-            </div>
-          </section>
-        </div>
-        <div class="jx-tabs" role="tablist" aria-label="Providers">
-          <button type="button" class="jx-tab${tab === "on" ? " on" : ""}" role="tab" data-mtab="on"
-            aria-selected="${tab === "on"}">${ic("check")} Đã kết nối <span class="jx-tab-n">${onList.length}</span></button>
-          <button type="button" class="jx-tab${tab === "off" ? " on" : ""}" role="tab" data-mtab="off"
-            aria-selected="${tab === "off"}">${ic("plug")} Chưa kết nối <span class="jx-tab-n">${offList.length}</span></button>
-        </div>
-        <section class="cview-section md-pane${tab === "on" ? " on" : ""}" id="mdPaneOn" role="tabpanel"${tab === "on" ? "" : " hidden"}>
-          <div class="prov-grid">${onList.length ? onList.map(provCard).join("") : '<div class="mp-empty jx-empty">Chưa có provider nào sẵn sàng. Mở tab <b>Chưa kết nối</b> để đăng nhập / dán key.</div>'}</div>
-        </section>
-        <section class="cview-section md-pane${tab === "off" ? " on" : ""}" id="mdPaneOff" role="tabpanel"${tab === "off" ? "" : " hidden"}>
-          <div class="prov-grid">${offList.length ? offList.map(provCard).join("") : '<div class="mp-empty jx-empty">Tất cả provider đã kết nối.</div>'}</div>
-        </section>
-      </div>`;
-
-    const setMTab = (name) => {
-      _modelsTab = name === "off" ? "off" : "on";
-      const onP = el.querySelector("#mdPaneOn");
-      const offP = el.querySelector("#mdPaneOff");
-      el.querySelectorAll(".jx-tab[data-mtab]").forEach(t => {
-        const on = t.dataset.mtab === _modelsTab;
-        t.classList.toggle("on", on);
-        t.setAttribute("aria-selected", on ? "true" : "false");
-      });
-      if (onP) { onP.hidden = _modelsTab !== "on"; onP.classList.toggle("on", _modelsTab === "on"); }
-      if (offP) { offP.hidden = _modelsTab !== "off"; offP.classList.toggle("on", _modelsTab === "off"); }
-    };
-    el.querySelectorAll("[data-mtab]").forEach(b => b.onclick = () => setMTab(b.dataset.mtab));
-
-    const chg = document.getElementById("mdChange");
-    if (window.JavisModelOrder) window.JavisModelOrder.mount(document.getElementById("modelOrderHost"));
-    if (chg) chg.onclick = () => openModelPicker(provList, main, () => renderModelsCloudTab(el));
-    // Nguồn xác thực của gói Claude Code. Vẽ lại cả trang sau khi lưu vì cảnh báo phụ thuộc
-    // cả lựa chọn này LẪN model việc nền - chỉ server mới ghép được hai thứ đó.
-    el.querySelectorAll('input[name="claudeAuth"]').forEach((r) => {
-      r.onchange = async () => {
-        if (!r.checked) return;
-        await saveSetting("model", { claude_auth: r.value });
-        renderModelsCloudTab(el);
-      };
-    });
-    const auxChg = document.getElementById("auxChange");
-    if (auxChg) auxChg.onclick = () => openModelPicker(provList, { provider: auxProv, model: aux }, () => renderModelsCloudTab(el), {
-      title: t("models.aux_title"),
-      note: t("models.aux_note2"),
-      save: (prov, mod) => saveSetting("model", { auxiliary: { provider: prov, model: mod } }),
-    });
-    const auxRst = document.getElementById("auxReset");
-    if (auxRst) auxRst.onclick = async () => {
-      await saveSetting("model", { auxiliary: { provider: "anthropic-cli", model: "" } });
-      renderModelsCloudTab(el);
-    };
-    const rsChg = document.getElementById("rsChange");
-    if (rsChg) rsChg.onclick = () => openModelPicker(provList, {
-      provider: rsPinned ? rsProv : (auxProv || main.provider),
-      model: rsPinned ? rs : (aux || main.model || ""),
-    }, () => renderModelsCloudTab(el), {
-      title: t("models.rs_title"),
-      note: t("models.rs_note2"),
-      save: (prov, mod) => saveSetting("model", { research: { provider: prov, model: mod } }),
-    });
-    const rsRst = document.getElementById("rsReset");
-    if (rsRst) rsRst.onclick = async () => {
-      await saveSetting("model", { research: { provider: "", model: "" } });
-      renderModelsCloudTab(el);
-    };
-    const tgChg = document.getElementById("tgChange");
-    if (tgChg) tgChg.onclick = () => openModelPicker(provList, { provider: tgProv, model: tgModel }, () => renderModelsCloudTab(el), {
-      title: t("models.tg_title"),
-      note: t("models.tg_note2"),
-      save: (prov, mod) => saveSetting("model", { telegram: { provider: prov, model: mod } }),
-    });
-    const tgRst = document.getElementById("tgReset");
-    if (tgRst) tgRst.onclick = async () => {
-      await saveSetting("model", { telegram: { provider: "", model: "" } });
-      renderModelsCloudTab(el);
-    };
-    el.querySelectorAll("[data-reason]").forEach(b => b.onclick = async () => {
-      await saveSetting("model", { reasoning: b.dataset.reason });
-      renderModelsCloudTab(el);
-    });
-    el.querySelectorAll(".gcard-btn[data-pk]").forEach(b => {
-      b.onclick = async () => {
-        const pid = b.dataset.pk;
-        const inp = document.getElementById("pk-" + pid);
-        const val = (inp && inp.value || "").trim();
-        if (!val) { if (inp) inp.focus(); return; }
-        b.disabled = true; b.textContent = t("settings.saving");
-        _modelsTab = "on";
-        await saveSetting("model", { [KEYFIELD[pid]]: val });
-        renderModelsCloudTab(el);
-      };
-    });
-    el.querySelectorAll(".gcard-btn[data-disc]").forEach(b => {
-      b.onclick = async () => {
-        b.disabled = true; b.textContent = t("models.disconnecting");
-        await saveSetting("model", { clear_key: b.dataset.disc });
-        renderModelsCloudTab(el);
-      };
-    });
-    const ol = el.querySelector("[data-oauth-login]");
-    if (ol) ol.onclick = () => startOauthLogin(el);
-    const ob = el.querySelector("[data-oauth-browser]");
-    if (ob) ob.onclick = () => startOauthBrowser(el);
-    const gl = el.querySelector("[data-glogin]");
-    if (gl) gl.onclick = () => startGeminiLogin(el);
-    const glo = el.querySelector("[data-glogout]");
-    if (glo) glo.onclick = async () => {
-      if (!confirm("Ngắt tài khoản Google khỏi VMOS?")) return;
-      glo.disabled = true; glo.textContent = t("models.disconnecting");
-      try { await fetch("/gemini-cli/logout", { method: "POST" }); } catch (e) {}
-      _daHoiModel.delete("gemini-cli");
-      renderModelsCloudTab(el);
-    };
-    const gk = el.querySelector("[data-gcheck]");
-    if (gk) gk.onclick = async () => {
-      const msg = el.querySelector("#gcliMsg");
-      gk.disabled = true; const cu = gk.textContent; gk.textContent = t("models.trying");
-      if (msg) msg.textContent = t("models.testing");
-      let r = null;
-      try { r = await (await fetch("/gemini-cli/check", { method: "POST" })).json(); }
-      catch (e) { r = { ok: false, error: t("common.net_err") }; }
-      gk.disabled = false; gk.textContent = cu;
-      if (r && r.ok) {
-        if (msg) msg.innerHTML = OK_ICON + " " + esc(t("models.works"));
-        _daHoiModel.delete("gemini-cli");
-        _modelsTab = "on";
-        setTimeout(() => renderModelsCloudTab(el), 700);
-      } else if (msg) msg.innerHTML = Icons.warn((r && r.error) || t("models.not_works"));
-    };
-    const agk = el.querySelector("[data-agycheck]");
-    if (agk) agk.onclick = async () => {
-      const msg = el.querySelector("#agyMsg");
-      agk.disabled = true; const cu2 = agk.textContent; agk.textContent = t("models.trying");
-      if (msg) msg.textContent = t("models.testing");
-      let r = null;
-      // Gửi kèm brain đang mở: phần `mcp` của câu trả lời soi cấu hình theo ĐÚNG brain đó
-      // (header X-VMOS-Vault khoá tool file/lịch vào một brain), nên hỏi trống là soi nhầm.
-      const _br = window.currentBrainPath ? currentBrainPath() : "brain";
-      try { r = await (await fetch(`/antigravity/check?brain=${encodeURIComponent(_br)}`,
-                                   { method: "POST" })).json(); }
-      catch (e) { r = { ok: false, error: t("common.net_err") }; }
-      agk.disabled = false; agk.textContent = cu2;
-      // Nói RIÊNG chuyện tool của VMOS. "Chat được" và "gọi được tool của VMOS" là hai
-      // chuyện khác nhau, và suốt các bản 0.30-0.42 cái thứ hai luôn hỏng trong khi cái thứ
-      // nhất vẫn xanh - nên thẻ này chỉ báo "Dùng được" là báo thiếu đúng chỗ đau.
-      const mcpTxt = (r && r.mcp)
-        ? (r.mcp.ok ? " · " + esc(t("models.mcp_ok"))
-           : (r.mcp.hub_bat === false ? " · " + esc(t("models.mcp_off"))
-              : " · <b>" + esc(t("models.mcp_fail")) + "</b>"))
-        : "";
-      if (r && r.ok) {
-        if (msg) msg.innerHTML = OK_ICON + " " + esc(t("models.works")) + mcpTxt;
-        _daHoiModel.delete("antigravity-cli");
-        _modelsTab = "on";
-        setTimeout(() => renderModelsCloudTab(el), 700);
-      } else if (msg) msg.innerHTML = Icons.warn((r && r.error) || t("models.not_works")) + mcpTxt;
-    };
-    const cpk = el.querySelector("[data-copilotcheck]");
-    if (cpk) cpk.onclick = async () => {
-      const msg = el.querySelector("#copilotMsg");
-      cpk.disabled = true; const cu3 = cpk.textContent; cpk.textContent = t("models.trying");
-      if (msg) msg.textContent = t("models.testing");
-      let r = null;
-      try { r = await (await fetch("/copilot/check", { method: "POST" })).json(); }
-      catch (e) { r = { ok: false, error: t("common.net_err") }; }
-      cpk.disabled = false; cpk.textContent = cu3;
-      if (r && r.ok) {
-        if (msg) msg.innerHTML = OK_ICON + " " + esc(t("models.works"));
-        _daHoiModel.delete("copilot-cli");
-        _modelsTab = "on";
-        setTimeout(() => renderModelsCloudTab(el), 700);
-      } else if (msg) msg.innerHTML = Icons.warn((r && r.error) || t("models.not_works"));
-    };
-    // ---- Grok Build CLI: đăng nhập device code ngay trên trang ----
-    const gkl = el.querySelector("[data-groklogin]");
-    if (gkl) gkl.onclick = async () => {
-      const msg = el.querySelector("#grokMsg"), box = el.querySelector("#grokBox");
-      gkl.disabled = true; const cu = gkl.textContent; gkl.textContent = t("models.opening");
-      if (msg) msg.textContent = t("models.grok_ask");
-      let r = null;
-      try { r = await (await fetch("/grok/login-start", { method: "POST" })).json(); }
-      catch (e) { r = { ok: false, error: t("common.net_err") }; }
-      gkl.disabled = false; gkl.textContent = cu;
-      if (!r || !r.ok) { if (msg) msg.innerHTML = Icons.warn((r && r.error) || t("models.cant_open")); return; }
-      if (r.xong) { renderModelsCloudTab(el); return; }
-      // Link + mã hiện ra để người dùng mở trên MÁY CỦA HỌ - đây là cả lý do tồn tại của
-      // đường device code: máy chạy VMOS (VPS) không cần có trình duyệt.
-      if (box) {
-        box.style.display = "";
-        box.innerHTML = `<div>${esc(t("models.grok_open"))}<br><a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.url)}</a></div>`
-          + (r.code ? `<div>${esc(t("models.grok_code"))} <code>${esc(r.code)}</code></div>` : "")
-          + `<div>${esc(t("models.grok_back"))}</div>`;
-      }
-      if (msg) msg.textContent = t("models.wait_browser");
-      // Vẽ lại phần "CLI đang nói gì" dưới link. Bản 0.50.0 chỉ có một dòng "đang chờ" quay
-      // mãi, nên người dùng xác nhận xong trên accounts.x.ai mà thẻ vẫn im thì không ai biết
-      // `grok login` đang kẹt ở đâu - đúng lỗi báo ngày 28/08/2026.
-      const veLog = (d, xong) => {
-        if (!box || !d || !d.nhat_ky || !d.nhat_ky.length) return;
-        const dong = d.nhat_ky.filter(x => !/^\[/.test(x));
-        const cuoi = dong.length ? dong[dong.length - 1] : "";
-        let h = box.querySelector("#grokLog");
-        if (!h) {
-          h = document.createElement("div");
-          h.id = "grokLog"; h.className = "gcard-meta"; h.style.marginTop = "6px";
-          box.appendChild(h);
-        }
-        h.innerHTML = xong
-          ? `${esc(t("models.grok_log"))}<br><code style="white-space:pre-wrap">${esc(d.nhat_ky.slice(-8).join("\n"))}</code>`
-          : (cuoi ? `Grok CLI: <code>${esc(cuoi.slice(0, 160))}</code>` : "");
-      };
-      // Hỏi lại tới khi CLI báo xong. Trần 5 phút cho khớp vòng device code của xAI; hết giờ
-      // thì nói thẳng là hết giờ chứ không quay mãi.
-      const han = Date.now() + 300000;
-      const quay = async () => {
-        let d = null;
-        try { d = await (await fetch("/grok/login-poll")).json(); } catch (e) {}
-        if (d && d.connected) { _daHoiModel.delete("grok-cli"); renderModelsCloudTab(el); return; }
-        if (Date.now() > han) {
-          if (msg) msg.innerHTML = Icons.warn(t("models.timeout_login"));
-          veLog(d, true);
-          return;
-        }
-        if (d && !d.dang_cho) {
-          if (msg) msg.innerHTML = Icons.warn(d.error || t("models.login_incomplete"));
-          veLog(d, true);
-          return;
-        }
-        veLog(d, false);
-        setTimeout(quay, 2000);
-      };
-      setTimeout(quay, 2000);
-    };
-    const gkd = el.querySelector("[data-grokdisc]");
-    if (gkd) gkd.onclick = async () => {
-      gkd.disabled = true; gkd.textContent = t("models.disconnecting");
-      try { await fetch("/grok/logout", { method: "POST" }); } catch (e) {}
-      _daHoiModel.delete("grok-cli");
-      renderModelsCloudTab(el);
-    };
-    const gkc = el.querySelector("[data-grokcheck]");
-    if (gkc) gkc.onclick = async () => {
-      const msg = el.querySelector("#grokMsg");
-      gkc.disabled = true; const cu3 = gkc.textContent; gkc.textContent = t("models.trying");
-      if (msg) msg.textContent = t("models.testing");
-      let r = null;
-      // Gửi kèm brain đang mở, cùng lý do với nút của `agy`: phần `mcp` soi cấu hình theo
-      // ĐÚNG brain đó, hỏi trống là soi nhầm chỗ.
-      const _br2 = window.currentBrainPath ? currentBrainPath() : "brain";
-      try { r = await (await fetch(`/grok/check?brain=${encodeURIComponent(_br2)}`,
-                                   { method: "POST" })).json(); }
-      catch (e) { r = { ok: false, error: t("common.net_err") }; }
-      gkc.disabled = false; gkc.textContent = cu3;
-      // Nói RIÊNG chuyện tool của VMOS: "chat được" và "gọi được tool của VMOS" là hai
-      // chuyện khác nhau, và cái thứ hai mới là chỗ đã ba lần hỏng câm với `agy`.
-      const mcpTxt2 = (r && r.mcp)
-        ? (r.mcp.co_javis ? " · " + esc(t("models.mcp_ok"))
-           : (r.mcp.hub_bat === false ? " · " + esc(t("models.mcp_off"))
-              : " · <b>" + esc(t("models.mcp_fail")) + "</b>"))
-        : "";
-      if (r && r.ok) {
-        if (msg) msg.innerHTML = OK_ICON + " " + esc(t("models.works")) + mcpTxt2;
-        _daHoiModel.delete("grok-cli");
-        setTimeout(() => renderModelsCloudTab(el), 700);
-      } else if (msg) {
-        msg.innerHTML = Icons.warn((r && r.error) || t("models.not_works")) + mcpTxt2;
-        // Chưa dùng được thì hiện luôn chỗ VMOS đã nhìn: binary nào, thư mục nào, trong đó
-        // có file gì. Chỉ TÊN file và TÊN khoá - giá trị trong auth.json là token thật.
-        const cd = r && r.chan_doan, box2 = el.querySelector("#grokBox");
-        if (cd && box2) {
-          box2.style.display = "";
-          const fs = (cd.files || []).map(x => x.ten).join(", ") || t("models.diag_empty");
-          box2.innerHTML = `<div class="gcard-meta">${esc(t("models.diag_intro"))}<br>`
-            + `binary <code>${esc(cd.cli_path || t("models.diag_missing"))}</code><br>`
-            + `${esc(t("models.diag_dir"))} <code>${esc(cd.home || "")}</code> - ${esc(cd.home_ton_tai ? t("models.diag_yes") : t("models.diag_no_have"))}<br>`
-            + `${esc(t("models.diag_files"))} <code>${esc(fs)}</code><br>`
-            + `${esc(t("models.diag_token"))} <b>${esc(cd.co_token ? t("models.diag_yes") : t("models.diag_no"))}</b>`
-            + (cd.khoa_cap_cao && cd.khoa_cap_cao.length
-               ? `<br>${esc(t("models.diag_keys"))} <code>${esc(cd.khoa_cap_cao.slice(0, 20).join(", "))}</code>` : "")
-            + (cd.nhat_ky && cd.nhat_ky.length
-               ? `<br>${esc(t("models.diag_last"))}<br><code style="white-space:pre-wrap">${esc(cd.nhat_ky.slice(-8).join("\n"))}</code>` : "")
-            + `</div>`;
-        }
-      }
-    };
-    const od = el.querySelector("[data-oauth-disc]");
-    if (od) od.onclick = async () => {
-      od.disabled = true; od.textContent = t("models.disconnecting");
-      try { await fetch("/oauth/openai/disconnect", { method: "POST" }); } catch (e) {}
-      _daHoiModel.delete("openai-oauth");
-      renderModelsCloudTab(el);
-    };
-    refreshClaudeCard(el);   // nạp trạng thái đăng nhập Claude Code (bất đồng bộ)
-    hoiModelConNo(el, provList);   // thẻ "0 model" của provider đã kết nối: hỏi danh sách thật
-  }
-
-  // Provider nào ĐÃ kết nối mà thẻ vẫn hiện "0 model" thì đi hỏi danh sách thật ngay tại đây.
-  //
-  // Vì sao cần: con số trên thẻ đọc từ `model.catalog` trong settings, mà catalog chỉ được ghi
-  // SAU một lần lấy live thành công. ChatGPT không có catalog mặc định (danh sách model do
-  // Codex quyết, VMOS cố ý không ghim version), nên trên máy mới đăng nhập xong là thẻ hiện
-  // "● Đã kết nối · 0 model" và nằm im như vậy cho tới khi ai đó mở hộp chọn model - trông y
-  // hệt đăng nhập hỏng. Máy cũ không thấy lỗi này chỉ vì catalog đã có sẵn từ lần trước.
-  const _daHoiModel = new Set();   // hỏi HỤT thì thôi, không quay vòng vô tận
-  async function hoiModelConNo(el, provList) {
-    const rong = (provList || []).filter(p => p.configured && !(p.models || []).length
-                                              && !_daHoiModel.has(p.id));
-    if (!rong.length) return;
-    let coThem = false;
-    for (const p of rong) {
-      _daHoiModel.add(p.id);
-      try {
-        const r = await (await fetch("/provider/models?provider=" + encodeURIComponent(p.id) + "&refresh=1")).json();
-        // `live` = vừa lấy được thật và server đã ghi vào catalog → vẽ lại là con số đúng.
-        if (r && r.live && r.models && r.models.length) coThem = true;
-        else if (r && r.error) {
-          const box = el.querySelector("#oauthMsg");
-          if (box && p.kind === "oauth" && !box.textContent.trim()) box.innerHTML = Icons.warn(r.error);
-        }
-      } catch (e) {}
-    }
-    if (coThem && el.isConnected) renderModelsCloudTab(el);
-  }
-
-  // ---- Card Claude Code: status + login/logout (giống OpenAI OAuth) ----
-  async function refreshClaudeCard(el, ep) {
-    const st = el.querySelector("#cliStatus"), act = el.querySelector("#cliAction");
-    if (!st || !act) return;
-    let d;
-    try { d = await (await fetch("/claude/status" + (ep ? "?refresh=1" : ""))).json(); }
-    catch (e) { st.textContent = t("models.cant_check"); return; }
-    // KHÔNG hỏi được KHÁC hẳn "chưa đăng nhập", và trước bản này hai thứ đó vẽ y như nhau: một
-    // lần hết giờ (hay gặp lúc đổi Main Model, khi trang cùng lúc gọi mấy tiến trình con) là
-    // thẻ bày ra nút Đăng nhập, người dùng tưởng mất tài khoản rồi đi nối lại - trong khi
-    // chẳng có gì mất cả (chủ repo báo 2026-08-13). Chưa biết thì nói là chưa biết.
-    if (!d.connected && d.unknown) {
-      st.className = "prov-status";
-      st.textContent = t("models.st_unknown") + (d.error ? " · " + d.error : "");
-      act.innerHTML = `
-        <button class="gcard-btn ghost" id="cliRecheck">${esc(t("models.recheck"))}</button>
-        <button class="gcard-btn ghost" id="cliLogin">${esc(t("models.login_claude"))}</button>
-        <span id="cliMsg" class="gcard-meta" style="margin-left:10px;flex:1"></span>
-        <div class="prov-note" style="margin-top:8px;line-height:1.6">
-          ${esc(t("models.cli_unk1"))} <b>${esc(t("models.cli_unk2"))}</b>
-          ${esc(t("models.cli_unk3"))}
-        </div>`;
-      el.querySelector("#cliRecheck").onclick = () => refreshClaudeCard(el, true);
-      el.querySelector("#cliLogin").onclick = () => startClaudeLogin(el);
-      return;
-    }
-    if (d.connected) {
-      st.className = "prov-status on";
-      st.textContent = t("models.st_connected") + (d.email ? " · " + d.email : "") + (d.plan ? " · " + d.plan : "")
-        + (d.stale ? " · " + t("models.st_stale") : "");
-      act.innerHTML = `<button class="gcard-btn ghost" id="cliLogout">${esc(t("models.disconnect"))}</button>`;
-      el.querySelector("#cliLogout").onclick = async () => {
-        const b = el.querySelector("#cliLogout"); b.disabled = true; b.textContent = t("models.disconnecting");
-        try { await fetch("/claude/logout", { method: "POST" }); } catch (e) {}
-        refreshClaudeCard(el);
-      };
-    } else {
-      st.className = "prov-status";
-      st.textContent = d.error ? "○ " + esc(d.error) : t("models.st_no_login");
-      act.innerHTML = `
-        <button class="gcard-btn" id="cliLogin">${esc(t("models.login_claude"))}</button>
-        <button class="gcard-btn ghost" id="cliRecheck">${esc(t("models.recheck"))}</button>
-        <span id="cliMsg" class="gcard-meta" style="margin-left:10px;flex:1"></span>
-        <div class="prov-note" style="margin-top:8px;line-height:1.6">
-          ${esc(t("models.cli_login_note"))} <code>claude auth login --claudeai</code>
-        </div>`;
-      el.querySelector("#cliLogin").onclick = () => startClaudeLogin(el);
-      el.querySelector("#cliRecheck").onclick = () => refreshClaudeCard(el, true);
-    }
-  }
-
-  async function startClaudeLogin(el) {
-    const act = el.querySelector("#cliAction");
-    const msg = el.querySelector("#cliMsg");
-    if (msg) msg.textContent = t("models.getting_link");
-    let r;
-    try { r = await (await fetch("/claude/login-start", { method: "POST" })).json(); }
-    catch (e) { if (msg) msg.textContent = t("common.net_err"); return; }
-    if (!r.ok) { if (msg) msg.innerHTML = Icons.warn(r.error || t("models.cant_start")); return; }
-    if (act) act.innerHTML = `
-      <div class="prov-note" style="line-height:1.7">
-        <b>1)</b> ${esc(t("models.cli_s1"))}<br>
-        <a href="${esc(safeHref(r.url))}" target="_blank" rel="noopener" style="color:var(--link-ink);word-break:break-all">${esc(r.url || t("models.no_link"))}</a><br>
-        <b>2)</b> ${esc(t("models.cli_s2"))}
-        <div style="margin-top:6px;display:flex;gap:8px;max-width:520px">
-          <input class="js-input" id="cliCode" placeholder="${esc(t("models.code_ph"))}" style="flex:1">
-          <button class="gcard-btn" id="cliCodeBtn">${esc(t("models.code_send"))}</button>
-        </div>
-        <span id="cliMsg2" class="gcard-meta"></span>
-      </div>`;
-    const m2 = el.querySelector("#cliMsg2");
-    let stopped = false;
-    const t0 = Date.now();
-    const poll = async () => {   // tự hoàn tất (một số luồng không cần dán code)
-      if (stopped) return;
-      if (Date.now() - t0 > 5 * 60 * 1000) { if (m2) m2.textContent = t("models.timeout_retry"); return; }
-      let d; try { d = await (await fetch("/claude/status")).json(); } catch (e) { setTimeout(poll, 3000); return; }
-      if (d.connected) { stopped = true; refreshClaudeCard(el); return; }
-      setTimeout(poll, 3000);
-    };
-    setTimeout(poll, 3000);
-    const cb = el.querySelector("#cliCodeBtn");
-    if (cb) cb.onclick = async () => {
-      const code = (el.querySelector("#cliCode").value || "").trim();
-      if (m2) m2.textContent = t("models.confirming");
-      const fd = new FormData(); fd.append("code", code);
-      let rr;
-      try { rr = await (await fetch("/claude/login-code", { method: "POST", body: fd })).json(); }
-      catch (e) { if (m2) m2.textContent = t("common.net_err"); return; }
-      if (rr.ok) { stopped = true; refreshClaudeCard(el); }
-      else if (m2) m2.innerHTML = Icons.warn(rr.error || t("models.code_wrong"));
-    };
-  }
-
-  // ---- ChatGPT OAuth device-code: lấy mã → mở link → poll tới khi kết nối ----
-  async function startOauthLogin(el) {
-    const msg = el.querySelector("#oauthMsg");
-    if (msg) msg.textContent = t("models.initing");
-    let d;
-    try { d = await (await fetch("/oauth/openai/start", { method: "POST" })).json(); }
-    catch (e) { if (msg) msg.textContent = t("models.server_err"); return; }
-    if (d.error) { if (msg) msg.textContent = t("models.err") + " " + d.error; return; }
-    try { window.open(d.verification_uri, "_blank"); } catch (e) {}
-    if (msg) msg.innerHTML = `${esc(t("models.oauth_open"))} <a href="${esc(safeHref(d.verification_uri))}" target="_blank">${esc(d.verification_uri)}</a> ${esc(t("models.oauth_enter"))} <b style="font-size:1.15em;letter-spacing:1px">${esc(d.user_code)}</b> <span style="opacity:.6">${esc(t("models.oauth_wait"))}</span>`;
-    const iv = Math.max(2, (d.interval || 5)) * 1000;
-    const t0 = Date.now();
-    const poll = async () => {
-      if (Date.now() - t0 > 16 * 60 * 1000) { if (msg) msg.textContent = t("models.expired"); return; }
-      let p;
-      try { p = await (await fetch("/oauth/openai/poll", { method: "POST" })).json(); }
-      catch (e) { setTimeout(poll, iv); return; }
-      if (p.status === "connected") {
-        if (msg) msg.innerHTML = CHECK_ICON + " " + esc(t("models.oauth_done"));
-        _daHoiModel.delete("openai-oauth");   // vừa đăng nhập xong: cho phép hỏi lại danh sách
-        renderModelsCloudTab(el); return;
-      }
-      if (p.status === "error") { if (msg) msg.textContent = t("models.err") + " " + (p.error || ""); return; }
-      setTimeout(poll, iv);
-    };
-    setTimeout(poll, iv);
-  }
-
-  // ---- ChatGPT OAuth qua trình duyệt: mở link → user dán lại URL callback → đổi token ----
-  async function startOauthBrowser(el) {
-    const msg = el.querySelector("#oauthMsg");
-    if (msg) msg.textContent = t("models.initing");
-    let d;
-    try { d = await (await fetch("/oauth/openai/browser/start", { method: "POST" })).json(); }
-    catch (e) { if (msg) msg.textContent = t("models.server_err"); return; }
-    if (d.error) { if (msg) msg.textContent = t("models.err") + " " + d.error; return; }
-    if (!d.authorize_url) { if (msg) msg.textContent = t("models.no_feature"); return; }
-    try { window.open(d.authorize_url, "_blank"); } catch (e) {}
-    if (msg) msg.innerHTML =
-      `${esc(t("models.br_1"))} <a href="${esc(safeHref(d.authorize_url))}" target="_blank">${esc(t("models.br_link"))}</a>. `
-      + `${esc(t("models.br_2"))}`
-      + `<div style="display:flex;gap:6px;margin-top:6px">`
-      + `<input id="oauthCb" class="js-input" placeholder="${esc(t("models.cb_ph"))}" style="flex:1;min-width:180px">`
-      + `<button class="gcard-btn" id="oauthCbBtn">${esc(t("models.confirm"))}</button></div>`
-      + `<div id="oauthCbMsg" class="gcard-meta" style="margin-top:4px;opacity:.75"></div>`;
-    const btn = el.querySelector("#oauthCbBtn");
-    if (btn) btn.onclick = async () => {
-      const cb = (el.querySelector("#oauthCb").value || "").trim();
-      const m2 = el.querySelector("#oauthCbMsg");
-      if (!cb) { if (m2) m2.textContent = t("models.cb_first"); return; }
-      btn.disabled = true; if (m2) m2.textContent = t("models.confirming");
-      let p;
-      try {
-        p = await (await fetch("/oauth/openai/browser/finish", {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ callback: cb }),
-        })).json();
-      } catch (e) { if (m2) m2.textContent = t("common.net_err"); btn.disabled = false; return; }
-      if (p.status === "connected") {
-        if (msg) msg.innerHTML = CHECK_ICON + " " + esc(t("models.oauth_done"));
-        _daHoiModel.delete("openai-oauth");
-        renderModelsCloudTab(el); return;
-      }
-      if (m2) m2.innerHTML = Icons.warn(p.error || t("models.not_yet"));
-      btn.disabled = false;
-    };
-  }
-
-  // ---- Picker model (kiểu Hermes SET MAIN MODEL) ----
-  function openModelPicker(providers, main, onDone, opts) {
-    // opts (tuỳ chọn) để dùng lại hộp này cho MODEL VIỆC NỀN, không chỉ model chính:
-    //   {title, note, save(provider, model)}. Thiếu opts = hành vi cũ (đổi model chính).
-    opts = opts || {};
-    const SAVE = opts.save || ((prov, mod) => saveSetting("model", { main: { provider: prov, model: mod } }));
-    let filterQ = "";   // giữ chữ đang lọc qua mỗi lần vẽ lại (bấm provider là draw() dựng lại DOM)
-    let modal = document.getElementById("modelPicker");
-    if (!modal) { modal = document.createElement("div"); modal.id = "modelPicker"; modal.className = "mp-overlay"; document.body.appendChild(modal); }
-    let selProv = main.provider || (providers[0] && providers[0].id);
-    // "đang chọn" phải so với main truyền vào, KHÔNG dùng p.is_main: is_main do server tính cho
-    // MODEL CHÍNH, nên ở chế độ model việc nền nó sẽ đánh dấu nhầm nhà cung cấp của model chính.
-    let selModel = (selProv === main.provider) ? (main.model || null) : null;
-    const liveCache = {};      // pid -> {models:[], live:bool} - model load động từ API provider
-    let loadingProv = null;
-
-    const modelsFor = (pid) => (liveCache[pid] && liveCache[pid].models) || (providers.find(x => x.id === pid) || {}).models || [];
-    const tagFor = (pid) => {
-      if (loadingProv === pid && !liveCache[pid]) return " · " + t("models.mp_loading_tag");
-      if (!liveCache[pid]) return "";
-      return liveCache[pid].live ? " · live" : " · catalog";
-    };
-
-    async function ensureModels(pid) {
-      if (liveCache[pid]) { draw(); return; }
-      loadingProv = pid; draw();
-      let res = null;
-      try {
-        const force = pid === "openai-oauth" ? "&refresh=1" : "";
-        res = await (await fetch("/provider/models?provider=" + encodeURIComponent(pid) + force)).json();
-      } catch (e) {}
-      const stat = (providers.find(x => x.id === pid) || {}).models || [];
-      liveCache[pid] = (res && res.models && res.models.length)
-        ? { models: res.models, live: !!res.live }
-        // Rỗng thì GIỮ LẠI lý do server nói. Trước đây nuốt mất nên hộp chọn chỉ còn một câu
-        // chung chung "chưa kết nối hoặc không có model", đọc xong vẫn không biết phải làm gì.
-        : { models: stat, live: false, error: (res && res.error) || "" };
-      if (loadingProv === pid) loadingProv = null;
-      if (pid === selProv) {   // model đang chọn không còn trong list mới → reset
-        const ms = liveCache[pid].models;
-        if (!selModel || ms.indexOf(selModel) < 0)
-          selModel = (pid === main.provider && ms.indexOf(main.model) >= 0) ? main.model : (ms[0] || null);
-      }
-      draw();
-    }
-
-    const draw = () => {
-      const models = modelsFor(selProv);
-      modal.innerHTML = `
-        <div class="mp-box">
-          <div class="mp-head">
-            <div><div class="mp-title">${esc(opts.title || "SET MAIN MODEL")}</div><div class="mp-sub">${esc(t("models.mp_current"))} ${esc(main.model || t("models.mp_default"))} · ${esc(main.provider || "")}</div></div>
-            <button class="mp-x" data-act="close">${X_ICON}</button>
-          </div>
-          <input class="mp-filter" placeholder="${esc(t("models.mp_filter"))}" value="${esc(filterQ)}">
-          <div class="mp-body">
-            <div class="mp-provs">${providers.map(p => `
-              <button class="mp-prov ${p.id === selProv ? "active" : ""}" data-prov="${p.id}">
-                <div class="mp-prov-l">${esc(p.label)}</div>
-                <div class="mp-prov-c">${esc(p.id)}${p.id === main.provider ? " · " + esc(t("models.mp_using")) : ""}${esc(tagFor(p.id))}${p.configured ? "" : " · " + WARN_ICON + " " + esc(t("models.mp_need_conn"))}</div>
-              </button>`).join("")}</div>
-            <div class="mp-models">${models.length ? models.map(mod => `
-              <button class="mp-model ${mod === selModel ? "sel" : ""}" data-mod="${esc(mod)}">${esc(mod)}${(selProv === main.provider && mod === main.model) ? ` <span class="mp-cur">${esc(t("models.mp_using"))}</span>` : ""}</button>`).join("")
-                : (loadingProv === selProv ? '<div class="mp-empty">' + esc(t("models.mp_loading")) + '</div>'
-                    : '<div class="mp-empty">' + esc((liveCache[selProv] && liveCache[selProv].error)
-                        || t("models.mp_empty")) + '</div>')}</div>
-          </div>
-          <div class="mp-foot">
-            <span class="mp-note">${esc(opts.note || t("models.mp_note"))}</span>
-            <div><button class="mp-btn" data-act="close">${esc(t("common.cancel"))}</button><button class="mp-btn primary" data-act="switch" ${selModel ? "" : "disabled"}>${esc(opts.title ? t("models.mp_pick") : "Switch")}</button></div>
-          </div>
-        </div>`;
-      modal.querySelectorAll(".mp-prov").forEach(b => b.onclick = () => {
-        selProv = b.dataset.prov;
-        const ms = modelsFor(selProv);
-        selModel = (selProv === main.provider && ms.indexOf(main.model) >= 0) ? main.model : (liveCache[selProv] ? (ms[0] || null) : null);
-        ensureModels(selProv);
-      });
-      modal.querySelectorAll(".mp-model").forEach(b => b.onclick = () => { selModel = b.dataset.mod; draw(); });
-      modal.querySelectorAll('[data-act="close"]').forEach(b => b.onclick = () => modal.classList.remove("open"));
-      const applyFilter = () => {
-        const q = filterQ.toLowerCase();
-        modal.querySelectorAll(".mp-prov,.mp-model").forEach(x => { x.style.display = (!q || x.textContent.toLowerCase().includes(q)) ? "" : "none"; });
-      };
-      modal.querySelector(".mp-filter").oninput = (e) => { filterQ = e.target.value || ""; applyFilter(); };
-      applyFilter();   // đổi provider xong vẫn giữ nguyên chữ đang lọc, khỏi gõ lại
-      const sw = modal.querySelector('[data-act="switch"]');
-      if (sw) sw.onclick = async () => {
-        if (!selModel) return;
-        sw.disabled = true; sw.textContent = t("settings.saving");
-        await SAVE(selProv, selModel);
-        modal.classList.remove("open");
-        if (onDone) onDone();
-      };
-    };
-    ensureModels(selProv);
-    modal.classList.add("open");
-  }
-
-  // ---- Trang MCP - quản lý server công cụ ngoài cho engine Claude Code ----
-  async function postJson(url, obj, timeoutMs) {
-    // Hạn chờ: request treo (vd server bận vòng lặp sự kiện) phải nổi lên thành lỗi đọc
-    // được, chứ không để nút bấm chìm mãi. 0 = không giới hạn (giữ hành vi cũ cho chỗ khác).
-    const ctl = timeoutMs ? new AbortController() : null;
-    const timer = ctl ? setTimeout(() => ctl.abort(), timeoutMs) : null;
-    try {
-      const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" },
-                                   body: JSON.stringify(obj || {}), signal: ctl ? ctl.signal : undefined });
-      const raw = await r.text();
-      let data = null;
-      try { data = raw ? JSON.parse(raw) : {}; }
-      catch (_) {
-        const snip = (raw || "").replace(/\s+/g, " ").slice(0, 160);
-        return { ok: false, error: "Máy chủ trả lỗi (" + r.status + ")"
-          + (snip ? ": " + snip : "") };
-      }
-      if (data && typeof data === "object" && data.ok === undefined && !r.ok) {
-        data.ok = false;
-        data.error = data.error || ("HTTP " + r.status);
-      }
-      return data || { ok: false, error: "Phản hồi trống" };
-    } catch (e) {
-      return { ok: false, error: (ctl && e && e.name === "AbortError")
-        ? t("common.timeout", { s: Math.round(timeoutMs / 1000) })
-        : String(e) };
-    } finally { if (timer) clearTimeout(timer); }
-  }
-  function parseKV(text, sep) {
-    const o = {};
-    (text || "").split("\n").forEach(line => {
-      line = line.trim(); if (!line) return;
-      let i = line.indexOf(sep); if (i < 0 && sep === ":") i = line.indexOf("=");
-      if (i < 0) return;
-      const k = line.slice(0, i).trim(), v = line.slice(i + 1).trim();
-      if (k) o[k] = v;
-    });
-    return o;
-  }
-  // ==== Trang Kết nối: kho connector + đa tài khoản (qua MCP hub) ====
+  // 2026-12-14: the Models page and the Apps page left this file for console-models.js and console-apps.js (lazy groups
+  // "models" and "apps"), so opening the app no longer reads their code. What stays here is what other pages use too:
+  // the permission labels and the connector icon that connect-accounts.js draws its rows with, postJson, and the shared
+  // connection dialog, which backup-link.js, github-connect.js, messenger-connect.js and oauth-paste.js open from their
+  // own pages.
   const PERM_META = {
-    readonly: { label: "Chỉ đọc", color: "var(--link-ink)" },
-    safe: { label: "Ghi nháp", color: "var(--warn-ink)" },
-    full: { label: "Toàn quyền", color: "var(--red)" },
+    readonly: { key: "cs.cn_perm_readonly", color: "var(--link-ink)" },
+    safe: { key: "cs.cn_perm_safe", color: "var(--warn-ink)" },
+    full: { key: "cs.cn_perm_full", color: "var(--red)" },
   };
-  // Nhãn cách đăng nhập bằng tiếng người - dân thường không cần biết OAuth là gì
-  // "none" = connector KHÔNG cần thông tin đăng nhập nào (vd Shopify: endpoint công khai,
-  // chỉ cần biết địa chỉ cửa hàng). Nhãn phải nói đúng chuyện đó, đừng để user đi tìm key.
-  const AUTH_BADGE = { apikey: "Dán key", qr: "Quét QR", oauth: "Đăng nhập tài khoản", none: "Không cần key" };
-  let _connPoll = null;
-  let _connTab = "live";   // "live" | "catalog" - giữ tab khi render lại
-
-  function closeConnModal() {
-    const m = document.getElementById("connectModal");
-    if (m) m.classList.remove("open");
-    if (_connPoll) { clearInterval(_connPoll); _connPoll = null; }
-  }
-  function connModal(html, maxw) {
-    let m = document.getElementById("connectModal");
-    if (!m) { m = document.createElement("div"); m.id = "connectModal"; m.className = "mp-overlay"; document.body.appendChild(m); }
-    // Mặc định ~2× bản cũ (520): đủ chỗ đọc guide / kết quả test, không cắt chữ ở footer.
-    const w = maxw || 1040;
-    m.innerHTML = '<div class="mp-box connect-mp-box" style="max-width:' + w + 'px;width:min(' + w + 'px,96vw)">' + html + '</div>';
-    m.classList.add("open");
-    m.querySelectorAll('[data-act="close"]').forEach(b => b.onclick = closeConnModal);
-    m.onclick = (e) => { if (e.target === m) closeConnModal(); };
-    return m;
-  }
-  function mHead(title) {
-    return '<div class="mp-head"><div class="mp-title">' + title + '</div><button class="mp-x" data-act="close">' + X_ICON + '</button></div>';
-  }
-  function permChip(p) {
-    const m = PERM_META[p] || PERM_META.full;
-    return '<span class="perm-chip" style="color:' + m.color + ';border-color:' + m.color + '55">' + m.label + '</span>';
-  }
   function iconInner(con) {
     // Trường icon của connector có 3 dạng, xử lý theo thứ tự:
     //   URL/đường dẫn ảnh (logo hãng) → <img>
@@ -5037,1215 +3043,569 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
     }
     return Icons.has(src) ? ic(src) : esc(src);
   }
-  function connChip(c) {
-    return '<button class="conn-chip' + (c.enabled ? "" : " off") + '" data-conn="' + c.id + '">'
-      + '<span class="cdot' + (c.enabled ? " on" : "") + '">●</span> ' + esc(c.label || c.name || "?")
-      + (c.is_default ? ' <span class="cstar">' + ic("star", { cls: "ic-fill" }) + '</span>' : "") + " " + permChip(c.perm) + '</button>';
+  async function postJson(url, obj, timeoutMs) {
+    // Hạn chờ: request treo (vd server bận vòng lặp sự kiện) phải nổi lên thành lỗi đọc
+    // được, chứ không để nút bấm chìm mãi. 0 = không giới hạn (giữ hành vi cũ cho chỗ khác).
+    const ctl = timeoutMs ? new AbortController() : null;
+    const timer = ctl ? setTimeout(() => ctl.abort(), timeoutMs) : null;
+    try {
+      const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" },
+                                   body: JSON.stringify(obj || {}), signal: ctl ? ctl.signal : undefined });
+      return await r.json();
+    } catch (e) {
+      return { ok: false, error: (ctl && e && e.name === "AbortError")
+        ? t("common.timeout", { s: Math.round(timeoutMs / 1000) })
+        : String(e) };
+    } finally { if (timer) clearTimeout(timer); }
+  }
+  let _connPoll = null;
+  let _qrCancel = null;
+  function closeConnModal() {
+    const m = document.getElementById("connectModal");
+    // Gỡ luôn tay bắt "bấm ra ngoài": node này dùng lại cho mọi hộp của trang, để sót handler
+    // của lượt trước là hộp sau vừa mở đã tự đóng vì cú bấm còn đang nổi bọt lên.
+    if (m) { m.classList.remove("open"); m.onclick = null; }
+    if (_connPoll) { clearInterval(_connPoll); _connPoll = null; }
+    // A QR sign-in still waiting when the box closes is stopped, so its helper process does not wait out the timeout.
+    if (_qrCancel) { const stop = _qrCancel; _qrCancel = null; try { stop(); } catch (e) {} }
+  }
+  // `pkm=true`: dùng vỏ hộp thoại MỘT CỘT đã dựng sẵn cho trang Kho (xem khối .pkm trong
+  // console.css). `.mp-box` mặc định là lưới hai cột của bộ chọn model; nhồi một màn hình đọc
+  // từ trên xuống vào cái lưới ấy chính là thứ làm hộp "Xoá kết nối" trông vụn (chủ repo báo
+  // 21/09: "margin padding không phù hợp, bản thiết kế trước không được áp dụng").
+  function connModal(html, maxw, pkm) {
+    let m = document.getElementById("connectModal");
+    if (!m) { m = document.createElement("div"); m.id = "connectModal"; document.body.appendChild(m); }
+    // Gán lại CẢ className: hộp thường mở sau một hộp pkm mà còn dính lớp cũ thì nó vẫn nằm
+    // sát đáy màn hình theo kiểu tờ trượt.
+    m.className = "mp-overlay open" + (pkm ? " pkm-lop" : "");
+    // Hộp pkm tự khai bề ngang trong CSS (kèm biến thể tờ trượt trên điện thoại), nên KHÔNG
+    // nhét max-width nội tuyến đè lên: style nội tuyến thắng cả media query, và hộp sẽ kẹt ở
+    // bề ngang máy tính ngay trên màn hình điện thoại.
+    m.innerHTML = '<div class="mp-box' + (pkm ? " pkm" : "")
+      // min() with 94vw: a plain inline max-width replaced the stylesheet's 94vw, so on a phone the box grew past the screen.
+      + (pkm ? '"' : '" style="max-width:min(' + (maxw || 520) + 'px, 94vw)"') + '>'
+      + (pkm ? '<div class="pkm-nam"></div>' : "") + html + '</div>';
+    m.querySelectorAll('[data-act="close"]').forEach(b => b.onclick = closeConnModal);
+    // Bấm ra NGOÀI hộp là đóng - nhưng CHỈ ở biến thể pkm. Đóng luôn an toàn về mặt hậu quả
+    // (không hộp nào ở đây coi "đóng" là đồng ý), cái mất là CHỮ ĐANG GÕ: mấy hộp thường của
+    // khối này là nơi dán khoá API và token, gõ dở rồi bấm trượt ra nền mà mất sạch thì tệ
+    // hơn hẳn việc phải với tay lên nút X. Hộp pkm không có ô nhập nào ngoài ô gõ lại tên để
+    // xác nhận xoá, gõ lại mất hai giây.
+    m.onclick = pkm ? (e) => { if (e.target === m) closeConnModal(); } : null;
+    return m;
+  }
+  function mHead(title) {
+    return '<div class="mp-head"><div class="mp-title">' + title + '</div><button class="mp-x" data-act="close">' + X_ICON + '</button></div>';
+  }
+  // Shared from the start, not only once the Apps page has been opened: the brain backup box on the
+  // Self-learning page (backup-link.js) opens the GitHub sign-in and its repo picker in this same dialog.
+  window.JavisConnModal = { open: connModal, head: mHead, close: closeConnModal };
+
+  // ---- Trang Kênh Admin (0.85.0): mỗi kênh một tab ----
+  // Admin channels: the OWNER talks to Javis from a chat app, with dashboard rights. Bots answering CUSTOMERS live on
+  // the Chatbot page (the two were confused once). Every tab, one shape, fixing what tripped people before:
+  //   - an On/Off SWITCH at the top acting at once (the old tick needed Save, next to a "Save & enable" button);
+  //   - the status (coloured label + the next thing to do) right under the channel name;
+  //   - two numbered steps, 1. Connect, 2. Who may use it; Save at the END, saying what it does.
+  // One column, buttons last: a settings page must read on a phone.
+  const ADMIN_CH = [
+    { key: "telegram", set: "telegram", api: "/telegram", title: "Telegram",
+      fields: [["token", true, "123456:ABC..."]], allowKey: "chat_id", queue: true },
+    { key: "zalo", set: "zalo_bot", api: "/zalo-bot", title: "Zalo",
+      fields: [["token", true, "123456789:abc-xyz"]], allowKey: "chat_id", queue: true },
+    { key: "lark", set: "lark", api: "/lark", title: "Lark / Feishu", tab: "Lark", guide: "lark",
+      fields: [["domain", "select", ["lark", "feishu"]], ["app_id", false, "cli_a1b2c3..."], ["app_secret", true, ""]],
+      allowKey: "allow", queue: true },
+    { key: "discord", set: "discord", api: "/discord", title: "Discord", guide: "discord",
+      fields: [["bot_token", true, "MTIz..."]], allowKey: "allow", queue: true },
+    { key: "slack", set: "slack", api: "/slack", title: "Slack", guide: "slack",
+      fields: [["bot_token", true, "xoxb-..."], ["app_token", true, "xapp-..."]], allowKey: "allow", queue: true },
+    { key: "whatsapp", set: "whatsapp", api: "/whatsapp", title: "WhatsApp", guide: "whatsapp",
+      fields: [["phone_number_id", false, "123456789012345"], ["access_token", true, "EAA..."], ["app_secret", true, ""]],
+      allowKey: "allow", queue: true, webhook: true },
+  ];
+  // Hướng dẫn mở đúng bản theo ngôn ngữ giao diện: tiếng Việt ở docs/, mọi thứ tiếng khác ở docs/en/.
+  const DOC_GUIDE = { slack: "29-slack-whatsapp.md", whatsapp: "29-slack-whatsapp.md",
+                      discord: "30-discord-lark.md", lark: "30-discord-lark.md" };
+  const docGuideUrl = (k) => "https://git.javisos.com/javis-os/blob/docs/"
+    + ((window.JavisI18n && window.JavisI18n.lang() === "vi") ? "" : "en/") + DOC_GUIDE[k];
+  const ACH_TAB_KEY = "javis.adminChannelTab";
+  // Khoá viết rõ từng cái (không ghép chuỗi) để bộ soát i18n thấy được khoá nào đang dùng.
+  const ACH_PILL = { setup: "ach.pill_setup", off: "ach.pill_off", run: "ach.pill_run",
+                     start: "ach.pill_start", err: "ach.pill_err", stop: "ach.pill_stop" };
+
+  // Trạng thái chung từ bốn hình dạng endpoint khác nhau (Telegram, Zalo, kênh OwnerChannel).
+  function achState(def, d) {
+    d = d || {};
+    const configured = (def.key === "telegram" || def.key === "zalo") ? !!d.token_set : !!d.configured;
+    let state = "stop";
+    if (!configured) state = "setup";
+    else if (!d.enabled) state = "off";
+    else if (d.status === "polling") state = "run";
+    else if (d.status === "starting") state = "start";
+    else if (d.status === "error" || d.status === "conflict") state = "err";
+    return { state, configured, on: !!d.enabled, ids: d.chat_ids || d.allow_ids || [], d };
   }
 
-  // ── Sức khoẻ kết nối (khối A): tô chấm màu chip theo /connect/health + nút Kết nối lại ──
-  // `checked_at` là giây kiểu Unix (`connect_health.py` dùng `time.time()`).
-  //
-  // Hàm này thay `zlAgo` - một cái tên còn sót lại từ module Zalo đã gỡ, KHÔNG hề được định
-  // nghĩa ở đâu. Nó ném ReferenceError ngay giữa vòng tô chấm, mà `forEach` thì không bắt lỗi,
-  // nên mọi kết nối SAU cái đầu tiên có `checked_at` đều không được tô - và vòng làm mới 60
-  // giây lại ném thêm một lần nữa. Hỏng lặng lẽ: chấm cứ xám, không ai biết vì sao.
-  function _lucNao(ts) {
-    const s = Math.max(0, Math.floor(Date.now() / 1000 - Number(ts || 0)));
-    if (s < 60) return "vừa xong";
-    if (s < 3600) return Math.floor(s / 60) + " phút trước";
-    if (s < 86400) return Math.floor(s / 3600) + " giờ trước";
-    return Math.floor(s / 86400) + " ngày trước";
+  // Một câu nói việc cần làm tiếp, theo trạng thái. Trả HTML (có icon).
+  function achLine(def, st) {
+    const d = st.d;
+    const tr = (k, p) => esc(window.t(k, p));
+    let line;
+    if (st.state === "setup") line = ic("circle", { cls: "ic-dim" }) + " " + tr("ach.st_setup_line");
+    else if (st.state === "off") line = ic("circle", { cls: "ic-dim" }) + " " + tr("ach.st_off_line");
+    else if (st.state === "start") line = ic("loader", { cls: "ic-spin" }) + " " + tr("cs.ch_st_starting");
+    else if (st.state === "err") {
+      line = WARN_ICON + " " + (d.status === "conflict"
+        ? "409: " + esc(d.last_error || window.t("cs.ch_tg_st_conflict")) + " " + tr("cs.ch_tg_st_conflict2")
+        : tr("cs.ch_st_boterr") + " " + esc(d.last_error || ""));
+    } else if (st.state === "run") {
+      const n = st.ids.length;
+      // An empty list admits nobody on every owner channel, Telegram too since 2026-12-15.
+      const who = n ? tr("cs.ch_n_ids", { count: n }) : tr("cs.ch_zl_st_noallow");
+      line = ic("circle", { cls: "ic-fill ic-ok" }) + " " + tr("ach.st_run_line")
+        + (d.bot_name ? " (" + esc(d.bot_name) + ")" : "") + " - " + who + ".";
+    } else line = ic("circle", { cls: "ic-dim" }) + " " + tr("cs.ch_st_stopped");
+    // Lỗi danh tính thường CHÍNH LÀ lỗi bot (token sai): chỉ thêm dòng khi nó nói điều khác.
+    if (d.loi_danh_tinh && d.loi_danh_tinh !== d.last_error) line += "<br>" + WARN_ICON + " " + esc(d.loi_danh_tinh);
+    else if (st.state !== "err" && d.last_error && st.on) line += "<br>" + WARN_ICON + " " + esc(d.last_error);
+    return line;
   }
 
-  let _healthTimer = null;
-  async function refreshConnHealth(el, conns, byId) {
-    if (!document.body.contains(el)) { clearInterval(_healthTimer); _healthTimer = null; return; }
-    let h = {};
-    try { h = (await (await fetch("/connect/health")).json()).health || {}; } catch (e) { return; }
-    el.querySelectorAll(".conn-chip[data-conn]").forEach(chip => {
-      const dot = chip.querySelector(".cdot");
-      if (!dot) return;
-      if (chip.classList.contains("off")) { chip.title = "Đang tắt tạm"; return; }
-      const rec = h[chip.dataset.conn];
-      dot.classList.remove("hok", "herr", "hunk");
-      if (!rec) { dot.classList.add("hunk"); chip.title = "Chưa kiểm tra - vòng check nền sẽ tự chạy"; return; }
-      const when = rec.checked_at ? " · kiểm tra " + _lucNao(rec.checked_at) : "";
-      if (rec.ok) {
-        dot.classList.add("hok");
-        chip.title = "Hoạt động bình thường (" + (rec.tools || 0) + " công cụ)" + when;
-      } else {
-        dot.classList.add("herr");
-        chip.title = (rec.message || "Lỗi") + when;
-      }
-    });
-    // Connection chết vì HẾT PHIÊN ĐĂNG NHẬP → nút sửa ngay trên card, khỏi mò vào menu
-    el.querySelectorAll(".conn-fix").forEach(b => b.remove());
-    (conns || []).forEach(c => {
-      const rec = h[c.id];
-      if (!rec || rec.ok || rec.kind !== "auth" || !c.enabled) return;
-      const chip = el.querySelector('.conn-chip[data-conn="' + c.id + '"]');
-      if (!chip) return;
-      const fix = document.createElement("button");
-      fix.className = "conn-chip conn-fix";
-      fix.innerHTML = ic("repeat") + " Kết nối lại " + esc(c.label || "");
-      fix.onclick = () => reconnectAccount(el, c, byId[c.connector_id]);
-      chip.after(fix);
-    });
+  async function achFetch(def) {
+    try { return await (await fetch(def.api + "/status")).json(); } catch (e) { return null; }
   }
 
-  // Kết nối lại GIỮ NGUYÊN connection (id, label, quyền, deny) - không xoá tạo lại.
-  async function reconnectAccount(el, c, con) {
-    if ((c.auth || "") === "oauth" || (con && con.auth_type === "oauth")) {
-      // Google OAuth: token cũ khiến màn đăng nhập không hiện ô tick quyền mới - xoá trước.
-      await postJson("/connect/relogin", { id: c.id });
-      const r = await postJson("/connect/oauth/start", { id: c.id });
-      if (!r || r.ok === false) { alert("Không mở được đăng nhập: " + ((r && r.error) || "lỗi")); return; }
-      window.open(r.url, "_blank");
-      return;
-    }
-    openReKey(el, c, con);
-  }
-  function openReKey(el, c, con) {
-    const flds = (con && con.fields) || [];
-    const rows = flds.map(f =>
-      '<label class="mcp-lb">' + esc(f.label || f.key)
-      + '<input class="js-input" data-rk="' + esc(f.key) + '" placeholder="Để trống = giữ giá trị cũ"'
-      + ((/secret|password|token|key/i.test(f.key)) ? ' type="password"' : "") + '></label>').join("");
-    const m = connModal(mHead("KẾT NỐI LẠI: " + esc(c.label || ""))
-      + '<div class="conn-form"><div class="mp-note">Dán key/thông tin MỚI cho tài khoản này. Ô để trống sẽ giữ nguyên giá trị cũ.</div>'
-      + (rows || '<div class="mp-note">Kết nối này không có trường key để thay - dùng menu Test để kiểm tra.</div>')
-      + '<div class="mp-note" id="rkErr" style="color:var(--red)"></div></div>'
-      + '<div class="mp-foot"><button class="mp-btn" data-act="close">Huỷ</button>'
-      + (rows ? '<button class="mp-btn primary" id="rkGo">Lưu và kiểm tra</button>' : "") + '</div>');
-    const go = m.querySelector("#rkGo");
-    if (go) go.onclick = async () => {
-      const fields = {};
-      m.querySelectorAll("[data-rk]").forEach(i => { if (i.value.trim()) fields[i.dataset.rk] = i.value.trim(); });
-      if (!Object.keys(fields).length) { m.querySelector("#rkErr").textContent = "Chưa nhập giá trị mới nào."; return; }
-      go.disabled = true; go.textContent = "Đang kiểm tra…";
-      await postJson("/connect/update", { id: c.id, fields: fields });
-      const r = await postJson("/connect/health/check", { id: c.id });
-      if (r && r.ok) { closeConnModal(); _connTab = "live"; renderConnect(el); return; }
-      go.disabled = false; go.textContent = "Lưu và kiểm tra";
-      m.querySelector("#rkErr").innerHTML = Icons.warn((r && r.message) || "Vẫn chưa kết nối được.");
-    };
-  }
-  function connectorCard(con, conns) {
-    const nOn = conns.filter(c => c.enabled).length;
-    const chips = conns.map(connChip).join("")
-      + '<button class="conn-chip add" data-addacc="' + esc(con.id) + '" title="Thêm tài khoản">＋</button>';
-    return '<div class="prov-card conn-card conn-card-sm gx-orbit">'
-      + '<div class="prov-head conn-head-sm"><span class="conn-ico">' + iconInner(con) + '</span>'
-      + '<div class="prov-info"><div class="prov-name">' + esc(con.name || con.id)
-      + ' <span class="gx-count">' + nOn + '/' + conns.length + '</span></div>'
-      + '<div class="prov-status conn-status-sm">Bấm tài khoản để Test · quyền · xoá</div>'
-      + '</div></div>'
-      + '<div class="conn-accounts">' + chips + '</div>'
-      + '</div>';
-  }
-
-  // ── Nhóm connector (khối B): mọi dịch vụ Google gom về MỘT card, bấm vào chọn dịch vụ ──
-  const GROUP_META = {
-    google: { name: "Google", icon: '<span class="gico">G</span>', category: "Văn phòng",
-              desc: "Lịch, Gmail, Chat, Tasks, Drive/Docs, Sheets, Keep - chọn dịch vụ cần đấu, các dịch vụ dùng chung được một key đăng nhập." },
-  };
-  function catSolo(cat) { return cat.filter(c => !c.group); }
-  function groupCards(cat, conns) {
-    const byGroup = {};
-    cat.forEach(c => { if (c.group) (byGroup[c.group] = byGroup[c.group] || []).push(c); });
-    return Object.keys(byGroup).map(g => {
-      const meta = GROUP_META[g] || { name: g, icon: ic("plug"), category: "Khác", desc: "" };
-      const ids = byGroup[g].map(c => c.id);
-      const nConn = (conns || []).filter(x => ids.includes(x.connector_id)).length;
-      return '<div class="cat-card cat-card-sm gx-node" data-cat="' + esc(meta.category) + '">'
-        + '<div class="cat-top"><div class="cat-ico">' + meta.icon + '</div>'
-        + '<div class="cat-name">' + esc(meta.name) + ' <span class="prov-kind">' + byGroup[g].length + ' dịch vụ</span>'
-        + (nConn ? ' <span class="prov-kind" style="color:var(--green)">đã nối ' + nConn + '</span>' : "") + '</div></div>'
-        + '<div class="cat-desc">' + esc(meta.desc) + '</div>'
-        + '<div class="cat-actions"><button class="gcard-btn gx-gate" data-groupopen="' + esc(g) + '">Chọn dịch vụ</button></div>'
-        + '</div>';
-    }).join("");
-  }
-  function openGroupPicker(el, g, items, ctx, isFirst) {
-    const meta = GROUP_META[g] || { name: g };
-    const rows = items.map(c => {
-      const acc = (ctx.conns || []).filter(x => x.connector_id === c.id);
-      const badge = c.auth_type === "oauth" ? "Đăng nhập " + esc(meta.name)
-        : (c.auth_type === "qr" ? "Quét QR" : "Dán key");
-      const short = (c.name || c.id).replace(/^Google\s+/, "");
-      return '<button class="conn-menu-btn gp-row" data-gp="' + esc(c.id) + '">'
-        + '<span class="gp-ico">' + iconInner(c) + '</span>'
-        + '<span class="gp-main"><span class="gp-name">' + esc(short)
-        + (c.status === "beta" ? ' <span class="prov-kind" style="color:var(--warn-ink)">beta</span>' : "")
-        + (acc.length ? ' <span class="prov-kind" style="color:var(--green)">đã nối ' + acc.length + '</span>' : "")
-        + '</span><span class="mp-note">' + esc(c.group_line || c.description || "") + '</span></span>'
-        + '<span class="prov-kind">' + badge + '</span></button>';
-    }).join("");
-    const m = connModal(mHead(esc(meta.name.toUpperCase()) + " - CHỌN DỊCH VỤ")
-      + '<div class="conn-menu">' + rows + '</div>'
-      + '<div class="mp-foot"><span class="mp-note">Tạo key một lần, các dịch vụ sau bấm "Dùng lại key" là xong.</span>'
-      + '<button class="mp-btn" data-act="close">Đóng</button></div>', 560);
-    m.querySelectorAll("[data-gp]").forEach(b => b.onclick = () => {
-      const con = items.find(x => x.id === b.dataset.gp);
-      closeConnModal();
-      openAddFlow(el, con, isFirst, ctx);
-    });
-  }
-
-  function catalogCard(con) {
-    const soon = con.status === "soon";
-    const badge = '<span class="prov-kind">' + (AUTH_BADGE[con.auth_type] || con.auth_type || "") + '</span>'
-      + (con.status === "beta" ? ' <span class="prov-kind" style="color:var(--warn-ink)">beta</span>' : "")
-      + (soon ? ' <span class="prov-kind">sắp có</span>' : "");
-    // Nút gỡ: dọn kho cho gọn. KHÔNG xoá file trong system/ (cây code read-only trên Docker,
-    // và git pull sẽ mọc lại) - chỉ ghi vào STATE_DIR/core-off.json, nên cài lại được.
-    // Thẻ "Tự thêm (nâng cao)" không có nút này: nó là lối vào, không phải một dịch vụ.
-    const nutGo = con.id === "custom" ? ""
-      : '<button class="cat-x" data-coreoff="' + esc(con.id) + '" title="Gỡ khỏi kho">'
-        + ic("x") + '</button>';
-    return '<div class="cat-card cat-card-sm' + (soon ? " soon" : "") + '" data-cat="' + esc(con.category || "Khác") + '">'
-      + nutGo
-      + '<div class="cat-top"><div class="cat-ico">' + iconInner(con) + '</div>'
-      + '<div class="cat-name">' + esc(con.name) + ' ' + badge + '</div></div>'
-      + '<div class="cat-desc">' + esc(con.description || "") + '</div>'
-      + '<div class="cat-actions">'
-      + (soon
-        ? '<button class="gcard-btn" disabled style="opacity:.5">Sắp có</button>'
-          + (con.guide_url ? ' <a class="cat-doc" href="' + esc(safeHref(con.guide_url)) + '" target="_blank" rel="noopener">docs ↗</a>' : "")
-        : '<button class="gcard-btn" data-connect="' + esc(con.id) + '">Kết nối</button>'
-          + (con.guide_url ? ' <a class="cat-doc" href="' + esc(safeHref(con.guide_url))
-              + '" target="_blank" rel="noopener">Hướng dẫn</a>' : ""))
-      + '</div></div>';
-  }
-
-  function openAddFlow(el, con, isFirst, ctx) {
-    if (!con) return;
-    if (con.id === "custom") return openMcpForm(el);
-    if (con.auth_type === "qr") return openQrFlow(el, con, isFirst);
-    if (con.auth_type === "oauth") return openOauthFlow(el, con, ctx);
-    openApikeyFlow(el, con, isFirst, ctx);
-  }
-
-  // Ô đăng nhập của connector. `default` điền SẴN vào ô: có connector đòi một giá trị kỹ
-  // thuật mà người thường không thể tự biết (vd URL hồ sơ agent UCP của Shopify) - để trống
-  // thì họ đứng hình, mà ghi cứng trong code thì hết đổi được. Điền sẵn + cho sửa là vừa.
-  function fieldsHtml(con, rows) {
-    return (con.fields || []).map(f =>
-      '<label class="mcp-lb">' + esc(f.label || f.key)
-      + (f.multiline
-        ? '<textarea class="js-input" data-f="' + esc(f.key) + '" rows="' + rows + '" placeholder="' + esc(f.placeholder || "") + '">' + esc(f.default || "") + '</textarea>'
-        : '<input class="js-input" data-f="' + esc(f.key) + '" placeholder="' + esc(f.placeholder || "") + '" value="' + esc(f.default || "") + '">')
-      + '</label>').join("");
-  }
-
-  function openApikeyFlow(el, con, isFirst, ctx) {
-    const hasSteps = con.steps && con.steps.length;
-    const fields = fieldsHtml(con, 5);
-    const m = connModal(mHead("KẾT NỐI " + esc((con.name || "").toUpperCase()))
-      + '<div class="conn-form">'
-      // Cảnh báo rủi ro phải hiện NGAY LÚC QUYẾT ĐỊNH, không đợi tới hộp thoại đổi quyền.
-      + (con.risk ? '<div class="conn-risk">' + WARN_ICON + ' ' + esc(con.risk) + '</div>' : "")
-      // Có steps thì wizard từng bước THAY guide tường chữ (guide giữ làm fallback catalog cũ)
-      + (hasSteps ? stepsHtml(con)
-        : (con.guide ? '<div class="conn-guide">' + esc(con.guide) + (con.guide_url ? ' <a href="' + esc(safeHref(con.guide_url)) + '" target="_blank" rel="noopener">Hướng dẫn ↗</a>' : "") + '</div>' : ""))
-      + oauthWizard(con)   // nút mở trang ngoài (vd "Tạo App Password") khi catalog khai auth.setup.links
-      + reuseHtml(reuseDonors(con, ctx))
-      + jsonDropHtml(con)
-      + fields
-      + '<label class="mcp-lb">Tên gợi nhớ (tuỳ chọn - bỏ trống sẽ tự lấy tên tài khoản/shop)<input class="js-input" id="cLabel"></label>'
-      + '</div>'
-      + '<div class="mp-foot"><span class="mp-note" id="cErr"></span><div><button class="mp-btn" data-act="close">Huỷ</button><button class="mp-btn primary" id="cGo">Kết nối</button></div></div>');
-    wireWizCommon(m); wireJsonDrop(m); wireReuse(m);
-    m.querySelector("#cGo").onclick = async () => {
-      const fieldsVal = {};
-      m.querySelectorAll("[data-f]").forEach(inp => { fieldsVal[inp.dataset.f] = inp.value.trim(); });
-      const missing = missingField(m, con);
-      const err = m.querySelector("#cErr"), go = m.querySelector("#cGo");
-      if (missing) { err.textContent = "Thiếu: " + missing; return; }
-      go.disabled = true; go.textContent = "Đang kiểm tra key…"; err.textContent = "";
-      const r = await postJson("/connect/add", { connector_id: con.id, fields: fieldsVal,
-        label: m.querySelector("#cLabel").value.trim(), reuse_from: m._reuseFrom || "",
-        force: !!m._forceAdd });
-      if (!r.ok) {
-        err.textContent = r.error || "Lỗi";
-        // can_force = server chặn có lý do (vd connector cần trình duyệt trên máy chạy VMOS
-        // mà đang mở qua domain public - issue #112). Bấm lần nữa là xác nhận vẫn muốn đấu.
-        if (r.can_force) { m._forceAdd = true; go.textContent = "Tôi hiểu, vẫn kết nối"; }
-        else { go.textContent = "Kết nối"; }
-        go.disabled = false; return;
-      }
-      m.querySelector(".conn-form").innerHTML = '<div class="conn-ok">' + CHECK_ICON + ' Đã kết nối: <b>' + esc(r.label || con.name) + '</b> (' + (r.tools || 0) + ' công cụ)'
-        + (isFirst ? '<div class="conn-hint">Sang trang VMOS hỏi thử: "Hôm nay bán được bao nhiêu?"</div>' : "") + '</div>';
-      go.style.display = "none";
-      setTimeout(() => { closeConnModal(); _connTab = "live"; renderConnect(el); }, 1600);
-    };
-  }
-
-  function openQrFlow(el, con, isFirst) {
-    const risk = con.risk ? '<div class="conn-risk">' + WARN_ICON + ' ' + esc(con.risk) + '</div>' : "";
-    const guide = con.guide
-      ? '<div class="conn-guide">' + esc(con.guide)
-        + (con.guide_url ? ' <a href="' + esc(safeHref(con.guide_url))
-          + '" target="_blank" rel="noopener">Xem hướng dẫn đầy đủ trên GitHub ↗</a>' : "")
-        + '</div>'
-      : "";
-    const m = connModal(mHead("KẾT NỐI " + esc((con.name || "").toUpperCase()))
-      + '<div class="conn-form">' + risk + guide
-      + '<label class="mcp-lb">Tên gợi nhớ (tuỳ chọn)<input class="js-input" id="qLabel"></label>'
-      + '<button class="mp-btn primary" id="qGo">' + (con.risk ? "Tôi hiểu rủi ro, hiện mã QR" : "Hiện mã QR") + '</button>'
-      + '<div id="qrZone"></div></div>'
-      + '<div class="mp-foot"><span class="mp-note" id="qErr"></span><button class="mp-btn" data-act="close">Đóng</button></div>');
-    m.querySelector("#qGo").onclick = async () => {
-      const err = m.querySelector("#qErr");
-      err.textContent = "";
-      const r = await postJson("/connect/zalo/start", { label: m.querySelector("#qLabel").value.trim() });
-      if (!r.ok) { err.textContent = r.error || "Lỗi"; return; }
-      m.querySelector("#qGo").style.display = "none";
-      const zone = m.querySelector("#qrZone");
-      zone.innerHTML = '<div class="mp-note" style="margin-top:8px">Đang khởi động… (lần đầu hơi lâu do phải tải công cụ)</div>';
-      _connPoll = setInterval(async () => {
-        let st;
-        try { st = await (await fetch("/connect/zalo/status?sid=" + encodeURIComponent(r.sid))).json(); } catch (e) { return; }
-        if (st.state === "qr" && st.qr) {
-          zone.innerHTML = '<img class="qr-img" src="' + st.qr + '"><div class="mp-note">Mở Zalo trên điện thoại > biểu tượng QR góc trên > quét mã này</div>';
-        } else if (st.state === "done") {
-          clearInterval(_connPoll); _connPoll = null;
-          zone.innerHTML = '<div class="conn-ok">' + CHECK_ICON + ' Đã đăng nhập: <b>' + esc(st.label || "Zalo") + '</b>'
-            + (isFirst ? '<div class="conn-hint">Sang trang VMOS nhắn thử: "Đọc tin nhắn Zalo mới nhất"</div>' : "") + '</div>';
-          setTimeout(() => { closeConnModal(); _connTab = "live"; renderConnect(el); }, 1800);
-        } else if (st.state === "error") {
-          clearInterval(_connPoll); _connPoll = null;
-          zone.innerHTML = "";
-          err.textContent = st.error || "Lỗi đăng nhập";
-          m.querySelector("#qGo").style.display = "";
-        }
-      }, 1500);
-    };
-  }
-
-  // Wizard cài đặt cho connector tự-tạo-app (Facebook/Meta): nút mở thẳng trang Developer
-  // + ô Redirect URI kèm nút sao chép. Chỉ hiện khi connector khai auth.setup trong catalog.
-  function oauthWizard(con) {
-    // Có steps (wizard từng bước) thì steps thay hẳn khối setup links cũ
-    if (con.steps && con.steps.length) return "";
-    const s = con.setup || {};
-    const hasLinks = Array.isArray(s.links) && s.links.length;
-    if (!hasLinks && !s.redirect) return "";
-    let h = '<div class="conn-wizard">';
-    if (hasLinks) {
-      h += '<div class="wiz-links">' + s.links.map(l =>
-        '<button type="button" class="mp-btn wiz-open" data-url="' + esc(l.url) + '">' + esc(l.label) + ' ↗</button>'
-      ).join("") + '</div>';
-    }
-    if (s.redirect) {
-      h += '<label class="mcp-lb">Redirect URI - dán vào ô "URI chuyển hướng OAuth hợp lệ" (menu trái: Đăng nhập bằng Facebook &gt; Cài đặt)'
-        + '<div class="wiz-copy"><input class="js-input" id="wizRedirect" readonly value="' + esc(_redirectUri()) + '">'
-        + '<button type="button" class="mp-btn wiz-copy-btn" id="wizCopy">Sao chép</button></div></label>';
-    }
-    return h + '</div>';
-  }
-
-  // ── Khối B: wizard từng bước + kéo thả JSON + dùng lại key (nhóm Google) ──
-  function _redirectUri() {
-    // Theo ĐÚNG địa chỉ đang mở: VPS có tên miền thì ra https://<tên-miền>/... (trước đây
-    // ghi cứng localhost nên người chạy Hostinger dán vào là hỏng). Riêng 127.0.0.1 ép về
-    // localhost vì Meta chỉ miễn HTTP cho host 'localhost'.
-    return location.origin.replace("://127.0.0.1", "://localhost") + "/connect/oauth/callback";
-  }
-  function redirectCopyBox() {
-    const uri = _redirectUri();
-    return '<div class="wiz-copy"><input class="js-input" readonly value="' + esc(uri) + '">'
-      + '<button type="button" class="mp-btn wiz-copy-btn">Sao chép</button></div>';
-  }
-  // Ô sao chép TÊN MIỀN trần (không https, không /) - cho ô "Miền ứng dụng"
-  // (App Domains) của Facebook. Cũng động theo địa chỉ đang mở như redirect.
-  function domainCopyBox() {
-    const host = location.hostname === "127.0.0.1" ? "localhost" : location.hostname;
-    return '<div class="wiz-copy"><input class="js-input" readonly value="' + esc(host) + '">'
-      + '<button type="button" class="mp-btn wiz-copy-btn">Sao chép</button></div>';
-  }
-  function stepsHtml(con) {
-    const st = con.steps || [];
-    if (!st.length) return "";
-    return '<ol class="conn-steps">' + st.map(s =>
-      '<li>' + esc(s.text)
-      + (s.link ? ' <button type="button" class="mp-btn wiz-open step-link" data-url="' + esc(s.link) + '">' + esc(s.link_label || "Mở trang") + ' ↗</button>' : "")
-      + (s.copy === "redirect" ? redirectCopyBox() : s.copy === "domain" ? domainCopyBox() : "")
-      + '</li>').join("") + '</ol>';
-  }
-  function wireWizCommon(m) {
-    m.querySelectorAll(".wiz-open").forEach(b => { b.onclick = () => window.open(b.dataset.url, "_blank", "noopener"); });
-    m.querySelectorAll(".wiz-copy-btn").forEach(btn => btn.onclick = async () => {
-      const inp = btn.parentElement.querySelector("input");
-      if (!inp) return;
-      try { await navigator.clipboard.writeText(inp.value); }
-      catch (e) { inp.select(); try { document.execCommand("copy"); } catch (_) {} }
-      btn.innerHTML = "Đã chép " + CHECK_ICON;
-      setTimeout(() => { btn.textContent = "Sao chép"; }, 1400);
-    });
-  }
-  function hasClientFields(con) {
-    const ks = (con.fields || []).map(f => f.key);
-    return ks.includes("client_id") && ks.includes("client_secret");
-  }
-  function jsonDropHtml(con) {
-    // CHỈ nhóm Google: Facebook/Meta cũng đặt tên field client_id/client_secret (nhãn App ID)
-    // nhưng không hề có file JSON để tải - từng mọc nhầm ô "tải từ Google" sang form Facebook.
-    if (!hasClientFields(con) || con.group !== "google") return "";
-    return '<div class="json-drop" id="jsonDrop"><span id="jdMsg">' + ic("file-code") + ' Kéo thả file JSON client tải từ Google vào đây (hoặc bấm chọn file) - tự điền Client ID + Secret</span>'
-      + '<input type="file" accept=".json,application/json" style="display:none"></div>';
-  }
-  function wireJsonDrop(m) {
-    const z = m.querySelector("#jsonDrop");
-    if (!z) return;
-    const file = z.querySelector('input[type="file"]');
-    const msg = z.querySelector("#jdMsg");
-    const fill = (txt) => {
-      let c = null;
-      try { const d = JSON.parse(txt); c = d.web || d.installed || d; } catch (e) {}
-      if (!c || !c.client_id) {
-        z.classList.remove("ok"); z.classList.add("bad");
-        msg.innerHTML = WARN_ICON + " File này không phải JSON client của Google - tải đúng file từ trang Credentials.";
-        return;
-      }
-      const idI = m.querySelector('[data-f="client_id"]'), scI = m.querySelector('[data-f="client_secret"]');
-      if (idI) idI.value = c.client_id || "";
-      if (scI) scI.value = c.client_secret || "";
-      z.classList.remove("bad"); z.classList.add("ok");
-      msg.innerHTML = CHECK_ICON + " Đã điền key từ file (" + (c.client_id || "").slice(0, 28) + "…)"
-        + (c.client_secret ? "" : " - file thiếu client_secret, dán tay ô Secret");
-    };
-    z.onclick = () => file.click();
-    file.onchange = () => { if (file.files[0]) file.files[0].text().then(fill); };
-    z.ondragover = (e) => { e.preventDefault(); z.classList.add("over"); };
-    z.ondragleave = () => z.classList.remove("over");
-    z.ondrop = (e) => {
-      e.preventDefault(); z.classList.remove("over");
-      const f = e.dataTransfer.files && e.dataTransfer.files[0];
-      if (f) f.text().then(fill);
-    };
-  }
-  function reuseDonors(con, ctx) {
-    if (!ctx || !con.group || !hasClientFields(con)) return [];
-    return (ctx.conns || []).filter(x => {
-      const cc = (ctx.byId || {})[x.connector_id] || {};
-      return cc.group === con.group && hasClientFields(cc);
-    });
-  }
-  function reuseHtml(donors) {
-    if (!donors.length) return "";
-    return '<div class="reuse-row"><span class="mp-note">Đã có key Google ở tài khoản khác - dùng lại, khỏi tạo mới:</span>'
-      + '<select class="js-input" id="reuseSel">' + donors.map(d =>
-        '<option value="' + esc(d.id) + '">' + esc(d.label || d.id) + '</option>').join("") + '</select>'
-      + '<button type="button" class="mp-btn" id="reuseBtn">Dùng lại key này</button></div>';
-  }
-  function wireReuse(m) {
-    const btn = m.querySelector("#reuseBtn");
-    if (!btn) return;
-    btn.onclick = () => {
-      m._reuseFrom = m.querySelector("#reuseSel").value;
-      ["client_id", "client_secret"].forEach(k => {
-        const i = m.querySelector('[data-f="' + k + '"]');
-        if (i) { i.value = ""; i.placeholder = "Dùng lại key của tài khoản đã chọn"; i.disabled = true; }
-      });
-      btn.innerHTML = CHECK_ICON + " Sẽ dùng lại key"; btn.disabled = true;
-    };
-  }
-  // Field client_id/secret coi như ĐÃ CÓ khi user chọn dùng lại key
-  function missingField(m, con) {
-    let missing = "";
-    m.querySelectorAll("[data-f]").forEach(inp => {
-      const k = inp.dataset.f, v = inp.value.trim();
-      const fd = (con.fields || []).find(x => x.key === k) || {};
-      const reused = m._reuseFrom && (k === "client_id" || k === "client_secret");
-      if (!v && !fd.optional && !reused) missing = fd.label || k;
-    });
-    return missing;
-  }
-
-  function openOauthFlow(el, con, ctx) {
-    // Provider không tự đăng ký client (vd Google) khai sẵn fields client_id/secret user tự tạo.
-    // Có ô multiline (vd google-ads cho dán sẵn file ADC làm đường lui) nên render y như luồng
-    // apikey, đừng ép hết thành input 1 dòng.
-    const hasSteps = con.steps && con.steps.length;
-    const fields = fieldsHtml(con, 4);
-    const m = connModal(mHead("KẾT NỐI " + esc((con.name || "").toUpperCase()))
-      + '<div class="conn-form">'
-      // Cảnh báo rủi ro phải hiện NGAY LÚC QUYẾT ĐỊNH, không đợi tới hộp thoại đổi quyền.
-      + (con.risk ? '<div class="conn-risk">' + WARN_ICON + ' ' + esc(con.risk) + '</div>' : "")
-      + (hasSteps ? stepsHtml(con)
-        : '<div class="conn-guide">' + esc(con.guide || "Đăng nhập bằng tài khoản của nhà cung cấp.")
-          + (con.guide_url ? ' <a href="' + esc(safeHref(con.guide_url)) + '" target="_blank" rel="noopener">Hướng dẫn ↗</a>' : "") + '</div>')
-      + oauthWizard(con)
-      + reuseHtml(reuseDonors(con, ctx))
-      + jsonDropHtml(con)
-      + fields
-      + '<button class="mp-btn primary" id="oGo">' + (fields ? "Lưu & mở trang đăng nhập" : "Mở trang đăng nhập") + '</button></div>'
-      + '<div class="mp-foot"><span class="mp-note" id="oErr"></span><button class="mp-btn" data-act="close">Đóng</button></div>');
-    wireWizCommon(m); wireJsonDrop(m); wireReuse(m);
-    m.querySelector("#oGo").onclick = async () => {
-      const err = m.querySelector("#oErr"), go = m.querySelector("#oGo");
-      const fieldsVal = {};
-      m.querySelectorAll("[data-f]").forEach(inp => { fieldsVal[inp.dataset.f] = inp.value.trim(); });
-      const missing = missingField(m, con);
-      if (missing) { err.textContent = "Thiếu: " + missing; return; }
-      go.disabled = true; err.textContent = "";
-      const r = await postJson("/connect/oauth/start", { connector_id: con.id, fields: fieldsVal,
-        reuse_from: m._reuseFrom || "" });
-      go.disabled = false;
-      if (!r.ok) { err.textContent = r.error || "Lỗi"; return; }
-      window.open(r.url, "_blank");
-      err.textContent = "Hoàn tất đăng nhập ở tab mới, xong quay lại bấm Làm mới trang này.";
-    };
-  }
-
-  function openPermPicker(el, c, con) {
-    const DESC = { readonly: "chỉ xem số liệu, không đụng dữ liệu thật", safe: "được ghi nháp, CHẶN hành động tiền/đơn/gửi tin", full: "thao tác THẬT: tạo đơn, gửi tin, publish…" };
-    const opts = ["readonly", "safe", "full"].map(p =>
-      '<button class="conn-menu-btn" data-p="' + p + '">' + permChip(p) + ' <span class="mp-note">' + DESC[p] + '</span></button>').join("");
-    const m = connModal(mHead("QUYỀN: " + esc(c.label || "")) + '<div class="conn-menu">' + opts + '</div>'
-      + '<div class="mp-foot"><button class="mp-btn" data-act="close">Huỷ</button></div>');
-    m.querySelectorAll("[data-p]").forEach(b => b.onclick = async () => {
-      const p = b.dataset.p;
-      if (p === "full") return openFullAck(el, c, con);
-      await postJson("/connect/update", { id: c.id, perm: p });
-      closeConnModal(); renderConnect(el);
-    });
-  }
-  function openFullAck(el, c, con) {
-    const text = (con && con.risk) ? con.risk
-      : "Mức này cho phép VMOS thao tác THẬT ra ngoài qua kết nối này: tạo đơn, gửi tin, chạy quảng cáo, publish… Hành động có thể KHÔNG hoàn tác được.";
-    const m = connModal(mHead(WARN_ICON + " BẬT TOÀN QUYỀN")
-      + '<div class="conn-form"><div class="conn-risk">' + esc(text) + '</div>'
-      + '<label style="display:flex;gap:8px;align-items:center;cursor:pointer;font-size:14px"><input type="checkbox" id="ackChk"> Tôi hiểu rủi ro và tự chịu trách nhiệm</label></div>'
-      + '<div class="mp-foot"><button class="mp-btn" data-act="close">Huỷ</button><button class="mp-btn primary" id="ackGo" disabled>Bật Toàn quyền</button></div>');
-    m.querySelector("#ackChk").onchange = (e) => { m.querySelector("#ackGo").disabled = !e.target.checked; };
-    m.querySelector("#ackGo").onclick = async () => {
-      await postJson("/connect/update", { id: c.id, perm: "full" });
-      closeConnModal(); renderConnect(el);
-    };
-  }
-
-  function openAccountMenu(el, c, con) {
-    const m = connModal(mHead(esc(c.label || "Tài khoản"))
-      + '<div class="conn-menu">'
-      + '<button class="conn-menu-btn" data-m="test">' + ic("rotate-cw") + ' Test kết nối</button>'
-      + '<button class="conn-menu-btn" data-m="rekey">' + ic("repeat") + ' Kết nối lại (đăng nhập / đổi key)</button>'
-      + '<button class="conn-menu-btn" data-m="default"' + (c.is_default ? " disabled" : "") + '>' + ic("star") + ' Đặt làm mặc định</button>'
-      + '<button class="conn-menu-btn" data-m="rename">' + ic("pencil") + ' Đổi tên</button>'
-      + '<button class="conn-menu-btn" data-m="perm">' + ic("shield") + ' Đổi quyền (' + ((PERM_META[c.perm] || {}).label || c.perm) + ')</button>'
-      + '<button class="conn-menu-btn" data-m="deny">' + ic("ban") + ' Chặn tool cụ thể' + ((c.deny_tools || []).length ? " (" + c.deny_tools.length + ")" : "") + '</button>'
-      + (con && (con.cred_dir || (con.auth_type === "oauth" && /google/.test(con.id || "")))
-          ? '<button class="conn-menu-btn" data-m="relogin">' + ic("key")
-          + ' Đăng nhập lại Google (xoá quyền cũ)</button>' : "")
-      + '<button class="conn-menu-btn" data-m="audit">' + ic("scroll") + ' Nhật ký gọi tool</button>'
-      + '<button class="conn-menu-btn" data-m="toggle">' + (c.enabled ? "○ Tắt tạm" : "● Bật lại") + '</button>'
-      + '<button class="conn-menu-btn danger" data-m="del">' + ic("trash-2") + ' Xoá kết nối</button>'
-      + '</div>'
-      + '<div class="conn-result" id="cmNote" role="status" aria-live="polite"></div>'
-      + '<div class="mp-foot"><button class="mp-btn" data-act="close">Đóng</button></div>');
-    const note = m.querySelector("#cmNote");
-    const setNote = (html, kind) => {
-      note.classList.remove("ok", "bad", "busy");
-      if (kind) note.classList.add(kind);
-      note.innerHTML = html || "";
-    };
-    m.querySelectorAll("[data-m]").forEach(b => b.onclick = async () => {
-      const act = b.dataset.m;
-      if (act === "test") {
-        setNote("Đang test kết nối…", "busy");
-        const r = await postJson("/connect/test", { id: c.id });
-        if (r.ok) {
-          setNote(CHECK_ICON + " OK - " + (r.tools || 0) + " công cụ"
-            + (r.label ? " (" + esc(r.label) + ")" : "")
-            + (r.detail ? "<br>" + esc(String(r.detail)) : "")
-            + (r.message ? "<br>" + esc(String(r.message)) : ""), "ok");
-        } else {
-          setNote(WARN_ICON + " " + esc(r.error || r.message || "Lỗi test kết nối"), "bad");
-        }
-      } else if (act === "rekey") {
-        closeConnModal(); reconnectAccount(el, c, con);
-      } else if (act === "default") {
-        await postJson("/connect/default", { id: c.id }); closeConnModal(); renderConnect(el);
-      } else if (act === "rename") {
-        const v = prompt("Tên mới:", c.label || ""); if (v === null) return;
-        await postJson("/connect/update", { id: c.id, label: v.trim() }); closeConnModal(); renderConnect(el);
-      } else if (act === "perm") {
-        openPermPicker(el, c, con);
-      } else if (act === "deny") {
-        const v = prompt("Tên tool cần CHẶN riêng cho kết nối này, cách nhau dấu phẩy.\nVD: pos_order, pos_transaction\n(Để trống = bỏ chặn)", (c.deny_tools || []).join(", "));
-        if (v === null) return;
-        await postJson("/connect/update", { id: c.id, deny_tools: v.split(",").map(x => x.trim()).filter(Boolean) });
-        closeConnModal(); renderConnect(el);
-      } else if (act === "relogin") {
-        // Nguồn tự giữ token ngoài VMOS (workspace-mcp): nút Kết nối lại chỉ lưu key chứ không
-        // đụng được token, nên token cấp thiếu quyền là thiếu mãi. Đây là đường duy nhất bắt nó
-        // hỏi lại quyền.
-        if (!confirm('Xoá đăng nhập Google của "' + (c.label || "") + '"?\n\n'
-          + 'Kết nối giữ nguyên. Lần sau nhờ VMOS làm việc với nguồn này, trình duyệt trên MÁY '
-          + 'CHẠY VMOS sẽ mở để bạn cấp lại quyền - nhớ tick hết các ô.')) return;
-        setNote("Đang xoá phiên đăng nhập…", "busy");
-        const r = await postJson("/connect/relogin", { id: c.id });
-        setNote((r && r.ok ? CHECK_ICON : WARN_ICON) + " " + esc((r && (r.message || r.error)) || "Lỗi"),
-          (r && r.ok) ? "ok" : "bad");
-      } else if (act === "audit") {
-        openAuditModal(c);
-      } else if (act === "toggle") {
-        await postJson("/connect/toggle", { id: c.id }); closeConnModal(); renderConnect(el);
-      } else if (act === "del") {
-        closeConnModal(); openPurgeModal(el, c);
-      }
-    });
-  }
-
-  function _dungLuong(b) {
-    b = Number(b || 0);
-    if (!b) return "";
-    if (b < 1024) return b + " B";
-    if (b < 1024 * 1024) return Math.round(b / 1024) + " KB";
-    return (b / 1024 / 1024).toFixed(1) + " MB";
-  }
-
-  async function openPurgeModal(el, c) {
-    // Hộp này VẼ TỪ /connect/purge-plan chứ không tự liệt kê. Lý do: danh sách "sẽ mất những
-    // gì" viết tay trong JS thì sau vài tháng nó lệch khỏi việc server thật sự làm, mà lệch
-    // theo hướng nguy hiểm - người dùng đọc thấy ít hơn thực tế. Server đi một vòng quét thật
-    // rồi trả về đúng cái nó sắp xoá.
-    let d;
-    connModal(mHead("XOÁ KẾT NỐI") + '<div class="mp-body" id="pgBody">Đang kiểm tra…</div>');
-    try { d = await (await fetch("/connect/purge-plan?id=" + encodeURIComponent(c.id))).json(); }
-    catch (e) { d = { ok: false, error: String(e) }; }
-    const body = document.getElementById("pgBody");
-    if (!body) return;
-    if (!d || !d.ok) {
-      body.innerHTML = WARN_ICON + " " + esc((d && d.error) || "Không đọc được kết nối.");
-      return;
-    }
-    if (d.busy) {
-      body.innerHTML = WARN_ICON + ' Kết nối đang chạy dở một việc. Chờ nó xong rồi xoá, '
-        + 'vì dừng giữa chừng có thể cắt ngang một việc thật đang gửi đi.';
-      return;
-    }
-
-    const muc = (d.items || []).map(function (i) {
-      const co = _dungLuong(i.bytes);
-      return '<li>' + esc(i.label) + (i.n > 1 ? ' <b>x' + i.n + '</b>' : "")
-        + (co ? ' <span style="opacity:.6">(' + co + ')</span>' : "")
-        + (i.note ? '<br><span style="opacity:.6;font-size:.9em">' + esc(i.note) + '</span>' : "")
-        + '</li>';
-    }).join("");
-
-    // Cảnh báo lấy từ CATALOG (trường purge_warning), không viết cứng ở đây: mất phiên quét QR
-    // là tính chất của connector, nên nó phải đi cùng connector chứ không nằm trong giao diện.
-    const nang = !!d.warning;
-    body.innerHTML =
-      '<p>Sắp xoá <b>' + esc(d.label) + '</b> (' + esc(d.connector_name || "") + ').</p>'
-      + (nang ? '<div class="conn-guide" style="border-left:3px solid var(--warn,#e0a33e);padding-left:10px">'
-                + WARN_ICON + ' ' + esc(d.warning) + '</div>' : "")
-      + '<p style="margin-top:10px">Những thứ sẽ mất:</p><ul style="margin:6px 0 0 18px">' + muc + '</ul>'
-      + '<label style="display:block;margin-top:12px"><input type="checkbox" id="pgAudit"> '
-      + 'Xoá luôn nhật ký gọi tool <span style="opacity:.6">(mặc định giữ lại, chỉ bỏ tên hiển thị)</span></label>'
-      + (nang ? '<label style="display:block;margin-top:8px">Gõ đúng <b>' + esc(d.label)
-                + '</b> để xoá hẳn ngay:<br>'
-                + '<input class="mp-input" id="pgName" placeholder="Gõ lại tên kết nối"></label>' : "")
-      + '<div class="mp-foot" style="margin-top:14px"><span class="mp-note" id="pgNote"></span>'
-      + '<button class="mp-btn" data-act="close">Huỷ</button>'
-      + '<button class="mp-btn primary" id="pgTrash">'
-      + (nang ? 'Chuyển vào thùng rác 30 ngày' : 'Xoá kết nối') + '</button>'
-      + (nang ? '<button class="mp-btn danger" id="pgHard">Xoá hẳn ngay</button>' : "")
-      + '</div>';
-
-    const note = document.getElementById("pgNote");
-    async function chay(hard) {
-      note.textContent = "Đang xoá…";
-      const r = await postJson("/connect/delete", {
-        id: c.id, hard: !!hard,
-        purge_audit: !!(document.getElementById("pgAudit") || {}).checked
-      });
-      if (!r || !r.ok) {
-        note.innerHTML = WARN_ICON + " " + esc((r && r.error) || "Lỗi");
-        return;
-      }
-      closeConnModal();
-      renderConnect(el);
-    }
-    const nutTrash = document.getElementById("pgTrash");
-    if (nutTrash) nutTrash.onclick = () => chay(false);
-    const nutHard = document.getElementById("pgHard");
-    if (nutHard) nutHard.onclick = () => {
-      const v = (document.getElementById("pgName") || {}).value || "";
-      if (v.trim() !== (d.label || "").trim()) {
-        note.innerHTML = WARN_ICON + " Gõ đúng tên kết nối thì mới xoá hẳn được.";
-        return;
-      }
-      chay(true);
-    };
-  }
-
-  async function openAuditModal(c) {
-    const m = connModal(mHead("NHẬT KÝ: " + esc(c.label || "")) + '<div class="conn-audit" id="audBody">Đang tải…</div>'
-      + '<div class="mp-foot"><button class="mp-btn" data-act="close">Đóng</button></div>', 640);
-    let d;
-    try { d = await (await fetch("/connect/audit?limit=80&id=" + encodeURIComponent(c.id))).json(); } catch (e) { d = { entries: [] }; }
-    const rows = (d.entries || []).map(e =>
-      '<div class="aud-row' + (e.ok ? "" : " bad") + '"><span class="aud-ts">' + esc((e.ts || "").replace("T", " ")) + '</span> '
-      + esc(e.tool || "") + ' <span class="mp-note">' + esc(e.mode || "") + "/" + esc(e.cls || "") + " · " + (e.ms || 0) + "ms</span>"
-      + (e.ok ? "" : '<div class="aud-err">' + esc(e.err || "") + '</div>') + '</div>').join("");
-    m.querySelector("#audBody").innerHTML = rows || '<div class="mp-note">Chưa có lượt gọi nào.</div>';
-  }
-  function ambientCard(s, kind) {   // MCP sẵn trong CLI (Claude Code / Codex) - chỉ hiển thị
-    const ok = s.connected;
-    const detail = s.url || s.command || "";
-    return `<div class="prov-card conn-card conn-card-sm" style="opacity:.92">
-      <div class="prov-head conn-head-sm">
-        <span class="prov-shield ${ok ? "on" : ""}">${_shield(ok)}</span>
-        <div class="prov-info">
-          <div class="prov-name">${esc(s.name)} <span class="prov-kind">${esc(kind || "claude code")}</span></div>
-          <div class="prov-status conn-status-sm ${ok ? "on" : ""}">${ok ? ic("circle", { cls: "ic-fill ic-ok" }) + " " : WARN_ICON + " "}${esc(s.status)}${detail ? " · " + esc(detail) : ""}</div>
-        </div>
-      </div>
-    </div>`;
-  }
-  // Tab đang mở của trang Kết nối. Để NGOÀI renderConnect vì trang tự vẽ lại sau mỗi lần
-  // đấu, ngắt hay gỡ dịch vụ - giữ trong hàm thì mỗi thao tác lại quăng người dùng về tab đầu.
-  let _mcpTab = "danoi";
-
-  async function renderConnect(el) {
-    el.innerHTML = `<div class="cview-placeholder"><div class="ph-ico">${ic("loader", { cls: "ic-xl ic-spin" })}</div><div>${esc(t("common.loading"))}</div></div>`;
-    let d;
-    try { d = await (await fetch("/connect/catalog")).json(); } catch (e) { el.innerHTML = placeholder("mcp", "Không tải được."); return; }
-    const cat = d.catalog || [];
-    const conns = d.connections || [];
-    const byId = {};
-    cat.forEach(c => byId[c.id] = c);
-    byId.custom = { id: "custom", name: "Tự thêm (nâng cao)", icon: "star", category: "Khác",
-                    description: "Server MCP tự khai URL/lệnh/header - dành cho người rành kỹ thuật.", auth_type: "apikey" };
-    const st = await freshSettings();
-    const main = (st.model && st.model.main) || {};
-    const provs = (st.model && st.model.providers) || [];
-    // MỌI provider VMOS hỗ trợ đều gọi được kho Kết nối: CLI (Claude, Codex, Antigravity,
-    // Gemini) đi native hoặc hub; provider API đi qua vòng gọi tool + hub. Antigravity/Gemini
-    // CLI từng rơi vào nhánh vàng vì thiếu ở đây dù server đã gắn hub (_apply_antigravity_hub).
-    const MCP_PROVIDERS = ["anthropic-cli", "openrouter", "openai", "anthropic-api", "gemini", "groq", "ollama", "deepseek", "ollama-local"];
-    const mainLabel = (provs.find(p => p.id === main.provider) || {}).label || main.provider || "-";
-    let warn = "";
-    if (main.provider === "openai-oauth") {
-      warn = `<div class="gx-alert gx-alert-ok"><div class="gcard-meta" style="opacity:1">${CHECK_ICON} <b>ChatGPT (gói subscription)</b> chạy qua <b>Codex CLI</b> - VMOS tự đẩy kho Kết nối sang Codex qua hub, nên vẫn dùng được đầy đủ.</div></div>`;
-    } else if (main.provider === "antigravity-cli") {
-      warn = `<div class="gx-alert gx-alert-ok"><div class="gcard-meta" style="opacity:1">${CHECK_ICON} <b>Antigravity CLI</b> (<code>agy</code>) dùng được kho Kết nối qua <b>MCP VMOS</b> + skill + lệnh máy. Không có WebSearch sẵn như Claude Code - tra web phải qua MCP đã đấu (vd Search Console cho SEO site của bạn).</div></div>`;
-    } else if (main.provider === "copilot-cli") {
-      warn = `<div class="gx-alert gx-alert-ok"><div class="gcard-meta" style="opacity:1">${CHECK_ICON} <b>GitHub Copilot CLI</b> dùng gói Copilot qua binary <code>copilot</code> - kho Kết nối qua <b>MCP VMOS</b> + skill + lệnh máy (không dán API key).</div></div>`;
-    } else if (main.provider === "gemini-cli") {
-      warn = `<div class="gx-alert gx-alert-ok"><div class="gcard-meta" style="opacity:1">${CHECK_ICON} <b>Gemini CLI</b> dùng được kho Kết nối qua <b>MCP VMOS</b> + skill + lệnh máy. Google đã ngắt hạng cá nhân 18/06/2026 - nên dùng <b>Antigravity CLI</b> nếu còn lỗi đăng nhập.</div></div>`;
-    } else if (!MCP_PROVIDERS.includes(main.provider)) {
-      warn = `<div class="gx-alert gx-alert-warn"><div class="gcard-meta" style="opacity:1">${WARN_ICON} Main Model đang là <b>${esc(mainLabel)}</b> - chưa hỗ trợ gọi công cụ. Đổi ở trang <b>Models</b>.</div></div>`;
-    } else if (main.provider !== "anthropic-cli") {
-      warn = `<div class="gx-alert gx-alert-ok"><div class="gcard-meta" style="opacity:1">${CHECK_ICON} <b>${esc(mainLabel)}</b> dùng được kho Kết nối qua <b>MCP VMOS</b> (vòng gọi tool + hub), kèm tool file trong brain và skill - không phải chat suông.</div></div>`;
-    }
-    const groups = {};
-    conns.forEach(c => { const k = c.connector_id || "custom"; (groups[k] = groups[k] || []).push(c); });
-    const connectedHtml = Object.keys(groups).map(cid =>
-      connectorCard(byId[cid] || { id: cid, name: cid, icon: "plug" }, groups[cid])).join("");
-    const cats = Array.from(new Set(cat.map(c => c.category || "Khác")));
-    const removed = d.removed || [];
-    const orphans = d.orphans || [];
-    // Kết nối mất khuôn thì `mcp_store.resolved` từ chối dựng dial spec, tức nó IM. Phải nói ra
-    // thay vì để người dùng ngồi đoán vì sao một nguồn đang có mà VMOS bảo không có.
-    //
-    // Hai nguyên nhân, hai lối thoát khác hẳn nhau - trộn làm một là đẩy người dùng đi sai
-    // đường ở đúng lúc họ đang hoảng:
-    //   `co_trong_kho`  người dùng vừa tự gỡ dịch vụ đó → cài lại ở khu "Đã gỡ" ngay dưới.
-    //   không có        dịch vụ đã DỌN RA VMOS Store (0.55.36 dọn 16 cái) → cài lại từ kho.
-    //
-    // Câu cũ ở nhánh thứ hai xui người dùng nâng cấp app hoặc bỏ kết nối đi. Từ 0.55.36 nó
-    // vừa sai vừa nguy hiểm: nâng cấp không mọc lại dịch vụ nữa, còn bỏ kết nối là vứt luôn
-    // credential họ đã đấu - trong khi thứ họ cần chỉ là bấm cài một gói.
-    const moCoiKho = orphans.filter(o => !o.co_trong_kho);
-    const banMoCoi = orphans.length
-      ? '<div class="conn-guide" style="border-left:3px solid var(--warn,#e0a33e);padding-left:10px;margin-bottom:12px">'
-        + WARN_ICON + ' <b>' + orphans.length + ' kết nối đang dừng vì thiếu dịch vụ trong kho:</b> '
-        + orphans.map(o => esc(o.label)).join(", ") + '. '
-        + (orphans.some(o => o.co_trong_kho)
-            ? 'Cài lại dịch vụ ở khu "Đã gỡ" bên dưới là chúng chạy lại. ' : "")
-        + (moCoiKho.length
-            ? 'Những dịch vụ này đã dọn ra VMOS Store để nhận bản mới mà không cần cập nhật app. '
-              + 'Cài lại là kết nối cũ chạy tiếp, không phải đăng nhập lại.'
-              // Nút xếp NGANG và chỉ rộng bằng chữ. `.gcard-btn` mặc định chiếm trọn hàng, nên
-              // để trần thì hai ba nút thành hai ba dải to đùng chồng lên nhau, trông như lỗi.
-              + '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px">'
-              + Array.from(new Set(moCoiKho.map(o => o.connector_id))).map(cid =>
-                  '<button class="gcard-btn" style="width:auto;flex:none" data-mocoi="' + esc(cid)
-                  + '">Cài ' + esc(cid) + ' từ kho</button>').join("")
-              + '</div>'
-            : "")
-        + '</div>'
-      : "";
-    const khuDaGo = removed.length
-      ? '<details class="cview-section conn-sec"><summary><h3 style="display:inline">◆ Đã gỡ '
-        + '<span style="opacity:.5">' + removed.length + ' dịch vụ — bấm để xem</span></h3></summary>'
-        + '<div class="conn-lead" style="margin-top:10px">Những dịch vụ bạn đã gỡ khỏi kho. Cài lại là có ngay.</div>'
-        + '<div class="conn-grid" style="margin-top:12px">'
-        + removed.map(r => '<div class="prov-card conn-card conn-card-sm"><div class="prov-head conn-head-sm"><div class="conn-ico">' + iconInner(r) + '</div>'
-            + '<div class="prov-info"><div class="prov-name">' + esc(r.name) + '</div>'
-            + '<div class="prov-status conn-status-sm">' + esc(r.category) + '</div></div></div>'
-            + '<div class="conn-accounts"><button class="gcard-btn" data-coreon="' + esc(r.id) + '">Cài lại</button></div></div>').join("")
-        + '</div></details>'
-      : "";
-    el.classList.add("cview-conn");
-    el.innerHTML = '<div class="conn-page">' + warn + banMoCoi
-      // Hai TAB, không phải một mạch cuộn. Trang này gộp hai danh sách rất khác nhau:
-      // thứ đang chạy, và thứ có thể đấu thêm. Gộp lại thì người đã đấu vài chục tài
-      // khoản phải cuộn qua hết đống đó mới tới chỗ đấu cái mới.
-      //
-      // Cả hai khối đều NẰM TRONG DOM, chỉ ẩn đi - phần dây nối bên dưới tìm theo id và
-      // chạy một lần cho cả hai, nên đổi tab không phải vẽ lại hay nối lại gì cả.
-      + '<div id="mcpTabDaNoi"' + (_mcpTab === "danoi" ? "" : " hidden") + '>'
-      + '<div class="cview-section conn-sec">'
-      + '<div class="conn-sec-head"><h3>◆ Đã kết nối</h3>'
-      + '<span class="conn-sec-count">' + conns.length + ' tài khoản</span></div>'
-      + '<div class="conn-lead">Một dịch vụ nối được nhiều tài khoản. Mọi bộ não dùng chung kho này qua trung tâm kết nối VMOS.</div>'
-      + '<label class="conn-strict"><input type="checkbox" id="mcpStrict" ' + (d.strict ? "checked" : "") + '> Chỉ dùng kết nối của VMOS (bỏ kết nối sẵn của máy)</label>'
-      + '<div class="conn-grid">' + (connectedHtml || '<div class="mp-empty conn-empty">Chưa đấu nguồn nào — mở tab <b>Kết nối sẵn có</b> để bắt đầu.</div>') + '</div>'
-      + '<div class="conn-grid" id="mcpMessenger" style="margin-top:12px"></div></div>'
-      + '<div class="conn-guide conn-cta">'
-      + '<span class="conn-cta-text">Muốn nối thêm dịch vụ? Chọn từ kho sẵn có, hoặc tải thêm từ VMOS Store.</span>'
-      + '<div class="conn-cta-actions">'
-      + '<button class="mp-btn" id="mcpDiSanCo">Kết nối sẵn có</button>'
-      + '<button class="mp-btn primary" id="mcpDiKho">VMOS Store</button></div></div>'
-      + '<details class="cview-section amb-details conn-sec" id="ambWrap"><summary><h3 style="display:inline">◆ Kết nối sẵn của Claude Code và Codex <span style="opacity:.5">chỉ hiển thị — bấm để xem</span></h3></summary>'
-      + '<div class="conn-lead" style="margin-top:10px">Nguồn đã đăng nhập sẵn trong Claude / Codex CLI. Quản lý trong app Claude hoặc lệnh <code>codex mcp</code>.</div>'
-      + '<div class="conn-grid" id="mcpAmbient" style="margin-top:12px"><div class="mp-empty conn-empty">Bấm để tải…</div></div>'
-      + '<div class="conn-grid" id="mcpAmbientCodex" style="margin-top:12px"></div></details>'
-      + '</div>'
-      + '<div id="mcpTabSanCo"' + (_mcpTab === "sanco" ? "" : " hidden") + '>'
-      + '<div class="cview-section conn-sec">'
-      + '<div class="conn-sec-head"><h3>◆ Kết nối sẵn có</h3></div>'
-      + '<div class="cat-tools conn-tools">'
-      + '<input class="js-input conn-search" id="catQ" placeholder="Tìm dịch vụ…">'
-      + '<span class="cat-filter"><button class="cat-chip on" data-catf="">Tất cả</button>' + cats.map(x => '<button class="cat-chip" data-catf="' + esc(x) + '">' + esc(x) + '</button>').join("") + '</span></div>'
-      + '<div class="cat-grid" id="catGrid">' + catalogCard(byId.custom) + groupCards(cat, conns)
-      + (window.JavisMessenger && window.JavisMessenger.catCard
-        ? window.JavisMessenger.catCard((cat.find(c => c.id === "zalo") || {}).category || "Chat") : "")
-      + catSolo(cat).map(catalogCard).join("") + '</div></div>'
-      + khuDaGo
-      + '</div></div>';
-    // Ba tab. Hai tab đầu chỉ đổi khối hiển thị trong trang; tab thứ ba ĐIỀU HƯỚNG sang kho
-    // cài đặt - nơi có cả connector không nằm trong bản app.
-    const doiTab = (v) => {
-      _mcpTab = v;
-      const a = document.getElementById("mcpTabDaNoi");
-      const b = document.getElementById("mcpTabSanCo");
-      if (a) a.hidden = v !== "danoi";
-      if (b) b.hidden = v !== "sanco";
-      el.querySelectorAll("[data-tab-cb]").forEach((x, i) =>
-        x.classList.toggle("on", i === (v === "danoi" ? 0 : 1)));
-      // Đổi tab xong mà vẫn đang ở giữa trang cũ thì người dùng tưởng không có gì xảy ra.
-      try { el.scrollTop = 0; } catch (e) {}
-    };
-    const tabKho = hangTabKho("mcp", [
-      { nhan: "Đã kết nối", chon: _mcpTab === "danoi", bam: () => doiTab("danoi") },
-      { nhan: "Kết nối sẵn có", chon: _mcpTab === "sanco", bam: () => doiTab("sanco") },
-    ]);
-    if (tabKho) el.insertBefore(tabKho, el.firstChild);
-    window.JavisConnModal = { open: connModal, head: mHead, close: closeConnModal };
-    if (window.JavisMessenger) window.JavisMessenger.mount(document.getElementById("mcpMessenger"));
-    el.querySelectorAll("#catGrid [data-msc-open]").forEach(b => b.onclick = () => {
-      if (window.JavisMessenger && window.JavisMessenger.openForm) window.JavisMessenger.openForm(null);
-    });
-    const nutSanCo = document.getElementById("mcpDiSanCo");
-    if (nutSanCo) nutSanCo.onclick = () => doiTab("sanco");
-    // Từ banner mồ côi sang thẳng gói cần cài, ô tìm điền sẵn id connector. Thả người dùng vào
-    // một kho ba chục mục rồi bảo tự tìm cái vừa biến mất là bắt họ làm việc của mình.
-    el.querySelectorAll("[data-mocoi]").forEach(b => b.onclick = () => {
-      if (window.JavisPacks && window.JavisPacks.moKho) {
-        window.JavisPacks.moKho("connector", "mcp",
-          VIEW_META.mcp ? VIEW_META.mcp.label : "Kết nối", b.dataset.mocoi);
-      }
-    });
-    const nutKho = document.getElementById("mcpDiKho");
-    if (nutKho) nutKho.onclick = () => {
-      if (window.JavisPacks && window.JavisPacks.moKho) {
-        window.JavisPacks.moKho("connector", "mcp", VIEW_META.mcp ? VIEW_META.mcp.label : "Kết nối");
-      }
-    };
-    const strictEl = document.getElementById("mcpStrict");
-    if (strictEl) strictEl.onchange = (e) => postJson("/mcp/strict", { strict: e.target.checked });
-    // Gỡ một dịch vụ có sẵn. Luồng hỏi lại nằm trong `JavisPacks.goApp` chứ không viết lại ở
-    // đây: dấu × trên thẻ và nút Gỡ trong kho là CÙNG một hành động, nên phải hỏi y hệt nhau -
-    // hai bản sao thì sớm muộn cũng lệch, mà lệch ở đúng chỗ hỏi trước khi xoá.
-    el.querySelectorAll("[data-coreoff]").forEach(b => b.onclick = async (ev) => {
-      ev.stopPropagation();
-      const con = byId[b.dataset.coreoff] || {};
-      if (!window.JavisPacks || !window.JavisPacks.goApp) { alert("Tải lại trang rồi thử lại."); return; }
-      const r = await window.JavisPacks.goApp(con.name || b.dataset.coreoff, b.dataset.coreoff);
-      if (r.ok) renderConnect(el);
-      else if (!r.huy) alert(r.error);
-    });
-    el.querySelectorAll("[data-coreon]").forEach(b => b.onclick = async () => {
-      const r = await postJson("/connect/core-toggle", { id: b.dataset.coreon, off: false });
-      if (r && r.ok) renderConnect(el);
-      else alert((r && r.error) || "Không cài lại được.");
-    });
-    // Sức khoẻ kết nối: tô ngay khi mở trang + làm tươi mỗi 60s (tự dừng khi rời trang)
-    clearInterval(_healthTimer);
-    refreshConnHealth(el, conns, byId);
-    _healthTimer = setInterval(() => refreshConnHealth(el, conns, byId), 60000);
-    const isFirst = conns.length === 0;
-    const ctx = { conns: conns, byId: byId };   // cho flow biết tài khoản sẵn có (dùng lại key, đếm đã nối)
-    el.querySelectorAll("[data-connect]").forEach(b => b.onclick = () => openAddFlow(el, byId[b.dataset.connect], isFirst, ctx));
-    el.querySelectorAll("[data-addacc]").forEach(b => b.onclick = () => openAddFlow(el, byId[b.dataset.addacc], false, ctx));
-    el.querySelectorAll("[data-groupopen]").forEach(b => b.onclick = () =>
-      openGroupPicker(el, b.dataset.groupopen, cat.filter(c => c.group === b.dataset.groupopen), ctx, isFirst));
-    el.querySelectorAll("[data-conn]").forEach(b => b.onclick = () => {
-      const c = conns.find(x => x.id === b.dataset.conn);
-      if (c) openAccountMenu(el, c, byId[c.connector_id]);
-    });
-    const applyFilter = () => {
-      const qEl = document.getElementById("catQ");
-      const q = ((qEl && qEl.value) || "").toLowerCase();
-      const onChip = el.querySelector(".cat-chip.on");
-      const cf = onChip ? (onChip.dataset.catf || "") : "";
-      el.querySelectorAll("#catGrid .cat-card").forEach(card => {
-        const okQ = !q || card.textContent.toLowerCase().includes(q);
-        const okC = !cf || card.dataset.cat === cf;
-        card.style.display = (okQ && okC) ? "" : "none";
-      });
-    };
-    const catQ = document.getElementById("catQ");
-    if (catQ) catQ.oninput = applyFilter;
-    el.querySelectorAll(".cat-chip").forEach(ch => ch.onclick = () => {
-      el.querySelectorAll(".cat-chip").forEach(x => x.classList.remove("on"));
-      ch.classList.add("on");
-      applyFilter();
-    });
-    // Lazy: chỉ tải danh sách ambient khi người dùng mở khu gập (lần đầu)
-    const ambWrap = document.getElementById("ambWrap");
-    if (ambWrap) ambWrap.addEventListener("toggle", () => {
-      if (!ambWrap.open || ambWrap._loaded) return;
-      ambWrap._loaded = true;
-      const box = document.getElementById("mcpAmbient");
-      if (box) box.innerHTML = '<div class="mp-empty conn-empty">Đang tải… (kiểm tra tình trạng từng nguồn, hơi lâu)</div>';
-      fetch("/mcp/ambient").then(r => r.json()).then(a => {
-        if (box) {
-          const list = a.servers || [];
-          box.innerHTML = list.length ? list.map(s => ambientCard(s, "claude code")).join("") : '<div class="mp-empty conn-empty">Không có (hoặc Claude CLI chưa cài).</div>';
-        }
-        const cbox = document.getElementById("mcpAmbientCodex");
-        if (cbox) {
-          const clist = a.codex_servers || [];
-          cbox.innerHTML = clist.length ? clist.map(s => ambientCard(s, "codex")).join("") : '<div class="mp-empty conn-empty">Không có (hoặc Codex CLI chưa cài).</div>';
-        }
-      }).catch(() => {
-        ambWrap._loaded = false;   // mở lại sẽ thử tải lại
-        ["mcpAmbient", "mcpAmbientCodex"].forEach(id => { const b = document.getElementById(id); if (b) b.innerHTML = '<div class="mp-empty conn-empty">Không tải được.</div>'; });
-      });
-    });
-  }
-  function openMcpForm(el, server) {
-    const edit = !!server;
-    let modal = document.getElementById("mcpAddModal");
-    if (!modal) { modal = document.createElement("div"); modal.id = "mcpAddModal"; modal.className = "mp-overlay"; document.body.appendChild(modal); }
-    const keys = edit ? (server.header_keys || []).concat(server.env_keys || []) : [];
-    const credPh = edit && keys.length ? "Để trống nếu giữ key cũ (" + esc(keys.join(", ")) + ")" : "Ví dụ: Authorization: Bearer xxxxx";
-    modal.innerHTML = `
-      <style>#mcpAddModal .mcp-lb{display:flex;flex-direction:column;gap:4px;font-size:14px;opacity:.85}#mcpAddModal .mcp-lb input,#mcpAddModal .mcp-lb select,#mcpAddModal .mcp-lb textarea{width:100%}</style>
-      <div class="mp-box" style="max-width:560px">
-        <div class="mp-head"><div class="mp-title">${edit ? "SỬA MCP SERVER" : "THÊM MCP SERVER"}</div><button class="mp-x" data-act="close">${X_ICON}</button></div>
-        <div style="padding:14px 18px;display:flex;flex-direction:column;gap:10px">
-          <label class="mcp-lb">Tên<input class="js-input" id="mName" placeholder="Ví dụ: pancake-pos-shop-2" value="${edit ? esc(server.name) : ""}"></label>
-          <label class="mcp-lb">Transport<select class="js-input" id="mTransport"><option value="http">HTTP</option><option value="sse">SSE</option><option value="stdio">stdio</option></select></label>
-          <label class="mcp-lb" id="mUrlWrap">URL<input class="js-input" id="mUrl" placeholder="Ví dụ: https://mcp-pos.pancake.biz/mcp" value="${edit ? esc(server.url || "") : ""}"></label>
-          <label class="mcp-lb" id="mCmdWrap" style="display:none">Lệnh (stdio)<input class="js-input" id="mCmd" placeholder="Ví dụ: npx my-mcp-server (các tham số cách nhau bằng dấu cách)" value="${edit ? esc(((server.command || "") + " " + (server.args || []).join(" ")).trim()) : ""}"></label>
-          <label class="mcp-lb" id="mCredWrap">Header (mỗi dòng, ví dụ Authorization: Bearer xxx)<textarea class="js-input" id="mCred" rows="3" placeholder="${credPh}"></textarea></label>
-        </div>
-        <div class="mp-foot"><span class="mp-note" id="mErr"></span><div><button class="mp-btn" data-act="close">Huỷ</button><button class="mp-btn primary" id="mSave">${edit ? "Lưu" : "Thêm"}</button></div></div>
-      </div>`;
-    const $ = (id) => modal.querySelector(id);
-    if (edit) $("#mTransport").value = server.transport || "http";
-    const sync = () => {
-      const t = $("#mTransport").value;
-      $("#mUrlWrap").style.display = (t === "stdio") ? "none" : "";
-      $("#mCmdWrap").style.display = (t === "stdio") ? "" : "none";
-      $("#mCredWrap").childNodes[0].nodeValue = (t === "stdio") ? "Env KEY=VALUE (mỗi dòng)" : "Header (mỗi dòng, vd Authorization: Bearer xxx)";
-    };
-    $("#mTransport").onchange = sync; sync();
-    modal.querySelectorAll('[data-act="close"]').forEach(b => b.onclick = () => modal.classList.remove("open"));
-    $("#mSave").onclick = async () => {
-      const t = $("#mTransport").value;
-      const body = { name: $("#mName").value.trim(), transport: t, url: $("#mUrl").value.trim() };
-      if (!body.name) { $("#mErr").textContent = "Thiếu tên"; return; }
-      const cred = $("#mCred").value.trim();
-      if (t === "stdio") {
-        const parts = $("#mCmd").value.trim().split(/\s+/).filter(Boolean);
-        body.command = parts[0] || ""; body.args = parts.slice(1); body.auth = "env";
-        if (cred || !edit) body.env = parseKV(cred, "=");
-      } else {
-        body.auth = "header";
-        if (cred || !edit) body.headers = parseKV(cred, ":");   // edit + để trống = giữ key cũ
-      }
-      $("#mSave").disabled = true; $("#mSave").textContent = "Đang lưu…";
-      let r;
-      if (edit) { body.id = server.id; r = await postJson("/mcp/update", body); }
-      else r = await postJson("/mcp/add", body);
-      if (!r.ok) { $("#mErr").textContent = r.error || "Lỗi"; $("#mSave").disabled = false; $("#mSave").textContent = edit ? "Lưu" : "Thêm"; return; }
-      modal.classList.remove("open");
-      renderConnect(el);
-    };
-    modal.classList.add("open");
-  }
-
-  // ---- Trang Kênh (Telegram) - form đầy đủ ----
   async function renderChannels(el) {
-    el.innerHTML = `<div class="cview-placeholder"><div class="ph-ico">${ic("loader", { cls: "ic-xl ic-spin" })}</div><div>${esc(t("common.loading"))}</div></div>`;
-    const s = await freshSettings();
-    const tg = s.telegram || {};
-    const zl = s.zalo_bot || {};
-    el.innerHTML = `
-      <div class="ch-page">
-        <header class="jx-page-head">
-          <div><h2 class="jx-page-title">Kênh</h2>
-          <p class="jx-page-lead">Bot chat với VMOS từ điện thoại. Khác trang Kết nối (MCP thao tác hộp thư / Zalo cá nhân).</p></div>
-        </header>
-        <div class="jx-split-2 ch-split">
-          <section class="cview-section jx-pane">
-            <h3>Telegram</h3>
-            <div class="gcard ch-card">
-              <label class="js-row"><span>Bật bot Telegram</span><input type="checkbox" id="tgEnabled" ${tg.enabled ? "checked" : ""}></label>
-              <label class="js-lbl">Bot token ${tg.token_set ? '<span class="dim">(đã đặt)</span>' : ""}</label>
-              <input class="js-input" id="tgToken" type="password" placeholder="${tg.token_set ? "Để trống nếu không đổi" : "123456:ABC..."}">
-              <label class="js-lbl">Chat ID được phép <span class="dim">(cách nhau dấu phẩy)</span></label>
-              <input class="js-input" id="tgChat" value="${esc(tg.chat_id || "")}" placeholder="Ví dụ: 123456789, 987654321">
-              <div class="gcard-meta dim">Số của người nhận, không phải số đứng trước dấu : trong token. Lấy bằng cách nhắn /start cho @userinfobot.</div>
-              <div class="js-actions"><button class="gcard-btn" id="tgSave">Lưu & bật</button><button class="gcard-btn ghost" id="tgTest">Gửi test</button></div>
-              <div class="gcard-meta" id="tgStatus"></div>
-            </div>
-          </section>
-          <section class="cview-section jx-pane">
-            <h3>${Icons.kenh("zalo", { size: "18px" })} Zalo Official</h3>
-            <div class="gcard ch-card">
-              <div class="gcard-meta" style="margin-bottom:8px">Bot OA để hỏi VMOS. Khác <b>Zalo Agent MCP</b> (trang Kết nối) - cái kia là tài khoản cá nhân của bạn.</div>
-              <label class="js-row"><span>Bật bot Zalo</span><input type="checkbox" id="zlEnabled" ${zl.enabled ? "checked" : ""}></label>
-              <label class="js-lbl">Bot token ${zl.token_set ? '<span class="dim">(đã đặt)</span>' : ""}</label>
-              <input class="js-input" id="zlToken" type="password" placeholder="${zl.token_set ? "Để trống nếu không đổi" : "Token từ Zalo Bot Manager"}">
-              <div class="gcard-meta dim">App Zalo → OA <b>Zalo Bot Manager</b> → Tạo bot (tên bắt đầu bằng "Bot").</div>
-              <label class="js-lbl">Chat ID được phép <span class="dim">(hoặc Cho phép bên dưới)</span></label>
-              <input class="js-input" id="zlChat" value="${esc(zl.chat_id || "")}" placeholder="Để trống rồi nhắn bot một câu">
-              <div class="js-actions"><button class="gcard-btn" id="zlSave">Lưu & bật</button><button class="gcard-btn ghost" id="zlTest">Gửi test</button></div>
-              <div class="gcard-meta" id="zlStatus"></div>
-              <div id="zlCho"></div>
-            </div>
-          </section>
-        </div>
-        <div class="ch-soon">${placeholder("channels", "Sắp tới: web widget… mỗi kênh là 1 card ở đây.")}</div>
-      </div>`;
-    const st = document.getElementById("tgStatus");
-    async function refreshTgStatus() {
-      let d; try { d = await (await fetch("/telegram/status")).json(); } catch (e) { return; }
-      let line;
-      if (!d.enabled) line = ic("circle", { cls: "ic-dim" }) + " Bot CHƯA bật - tích 'Bật bot Telegram' rồi Lưu (test gửi được KHÔNG có nghĩa bot đang nhận tin).";
-      else if (!d.token_set) line = ic("circle", { cls: "ic-dim" }) + " Chưa có bot token.";
-      else if (d.status === "polling") {
-        const n = (d.chat_ids || []).length;
-        line = `${ic("circle", { cls: "ic-fill ic-ok" })} Bot đang nhận tin - ${n ? n + " chat ID được phép" : "MỌI NGƯỜI nhắn được (chưa giới hạn ID)"} - nhắn cho bot là VMOS trả lời.`;
-      }
-      else if (d.status === "conflict") line = ic("circle", { cls: "ic-fill ic-err" }) + " 409: " + esc(d.last_error || "token bị poll nơi khác hoặc còn webhook") + " - bot tự xoá webhook khi khởi động; nếu vẫn lỗi thì có nơi khác đang poll cùng token.";
-      else if (d.status === "error") line = WARN_ICON + " Lỗi bot: " + esc(d.last_error || "");
-      else if (d.status === "starting") line = ic("loader", { cls: "ic-spin" }) + " Đang khởi động bot…";
-      else line = ic("circle", { cls: "ic-dim" }) + " Bot đã tắt.";
-      st.innerHTML = line;  // line chứa thẻ <svg> của icon - textContent sẽ in nguyên mã ra chữ
+    el.innerHTML = `<div class="pg-loading pg-page">${esc(t("common.loading"))}</div>`;
+    const [s, ...stats] = await Promise.all([freshSettings(), ...ADMIN_CH.map(achFetch)]);
+    const state = {};
+    ADMIN_CH.forEach((def, i) => { state[def.key] = achState(def, stats[i]); });
+    let cur = "";
+    try { cur = localStorage.getItem(ACH_TAB_KEY) || ""; } catch (e) {}
+    if (!ADMIN_CH.some(c => c.key === cur)) {
+      // Lần đầu: mở kênh đang chạy (hoặc đang lỗi) đầu tiên, không thì Telegram.
+      const live = ADMIN_CH.find(c => ["run", "err", "start"].includes(state[c.key].state));
+      cur = live ? live.key : "telegram";
     }
-    refreshTgStatus();
-    document.getElementById("tgSave").onclick = async () => {
-      const data = { enabled: document.getElementById("tgEnabled").checked, chat_id: document.getElementById("tgChat").value.trim() };
-      const tok = document.getElementById("tgToken").value.trim();
-      if (tok) data.token = tok;
-      st.textContent = "Đang lưu...";
-      const r = await saveSetting("telegram", data);
-      st.innerHTML = r.ok ? OK_ICON + " Đã lưu, đang khởi động bot…" : WARN_ICON + " " + esc(r.error || "Lỗi lưu.");
-      if (r.ok) setTimeout(refreshTgStatus, 1800);
+    el.innerHTML = `
+      <div class="ach">
+        <div class="ach-intro">${infoPair(`${esc(window.t("ach.intro"))} <a href="#" data-ach-go="chatbots">${esc(window.t("ach.intro_link"))} →</a>`)}</div>
+        <div class="ach-tabs" role="tablist" aria-label="${esc(t("page.channels.title"))}">
+          ${ADMIN_CH.map(c => `<button type="button" role="tab" id="ach-tab-${c.key}" data-ach-tab="${c.key}"
+            aria-controls="ach-panel" aria-selected="${c.key === cur}" tabindex="${c.key === cur ? 0 : -1}">
+            ${Icons.kenh(c.key, { size: "18px" })}<span>${esc(c.tab || c.title)}</span><i class="ach-dot st-${state[c.key].state}" aria-hidden="true"></i></button>`).join("")}
+        </div>
+        <section id="ach-panel" class="ach-panel" role="tabpanel" tabindex="0"></section>
+        <div class="ach-opt"><label for="achTrace"><input type="checkbox" id="achTrace"${(s.chat || {}).tool_trace === true ? " checked" : ""}> ${esc(t("ach.tool_trace"))}</label>${infoBtn()}</div>
+        ${infoBody(esc(t("ach.tool_trace_h")))}
+      </div>`;
+    el.querySelector("#achTrace").onchange = async (e) => {   // #1893
+      const c = e.target, ok = (await saveSetting("chat", { tool_trace: c.checked })).ok;
+      if (!ok) c.checked = !c.checked;
+      toast(t(ok ? "ach.tool_trace_saved" : "ach.tool_trace_fail"), !ok);
     };
-    document.getElementById("tgTest").onclick = async () => {
-      st.textContent = "Đang gửi test...";
-      try {
-        const r = await (await fetch("/telegram/test", { method: "POST" })).json();
-        st.innerHTML = r.ok
-          ? (r.total > 1 ? `${OK_ICON} Đã gửi tin test tới ${Number(r.sent) || 0}/${Number(r.total) || 0} ID.` + (r.error ? " Lỗi: " + esc(r.error) : "") : OK_ICON + " Đã gửi tin test.")
-          : Icons.warn(r.error || "Chưa cấu hình bot.");
+    const go = el.querySelector("[data-ach-go]");
+    if (go) go.onclick = (e) => { e.preventDefault(); navigateTo("chatbots"); };
+    const keys = ADMIN_CH.map(c => c.key);
+    const panel = el.querySelector("#ach-panel");
+    const select = (key, focus) => {
+      cur = key;
+      try { localStorage.setItem(ACH_TAB_KEY, key); } catch (e) {}
+      el.querySelectorAll("[data-ach-tab]").forEach(b => {
+        const on = b.dataset.achTab === key;
+        b.setAttribute("aria-selected", String(on));
+        b.tabIndex = on ? 0 : -1;
+        if (on && focus) { b.focus({ preventScroll: true }); b.scrollIntoView({ block: "nearest", inline: "nearest" }); }
+        // Lần vẽ đầu trên điện thoại: tab đã nhớ có thể nằm khuất bên phải. Cuộn RIÊNG thanh tab,
+        // không cuộn cả trang.
+        // Lúc này trang còn nằm trong hiệu ứng chuyển trang, chưa hiện ra, nên thanh tab rộng 0 và
+        // mọi phép đo đều bằng 0. Chờ đúng lúc nó có kích thước thật rồi mới cuộn, một lần.
+        if (on && !focus) {
+          const bar = b.parentElement;
+          const reveal = () => {
+            if (!bar.clientWidth) return false;
+            const off = b.getBoundingClientRect().left - bar.getBoundingClientRect().left;
+            if (off < 0 || off + b.offsetWidth > bar.clientWidth) bar.scrollLeft += off - 12;
+            return true;
+          };
+          if (!reveal() && window.ResizeObserver) {
+            const ro = new ResizeObserver(() => { if (reveal()) ro.disconnect(); });
+            ro.observe(bar);
+          }
+        }
+      });
+      panel.setAttribute("aria-labelledby", "ach-tab-" + key);
+      achPanel(panel, ADMIN_CH.find(c => c.key === key), s, state, el);
+    };
+    el.querySelectorAll("[data-ach-tab]").forEach(btn => {
+      btn.onclick = () => select(btn.dataset.achTab, true);
+      btn.onkeydown = e => {
+        const i = keys.indexOf(btn.dataset.achTab);
+        const next = e.key === "ArrowRight" ? (i + 1) % keys.length
+          : e.key === "ArrowLeft" ? (i + keys.length - 1) % keys.length
+          : e.key === "Home" ? 0 : e.key === "End" ? keys.length - 1 : -1;
+        if (next >= 0) { e.preventDefault(); select(keys[next], true); }
+      };
+    });
+    select(cur, false);
+  }
+
+  function achPanel(panel, def, s, stateMap, root) {
+    const c = s[def.set] || {};
+    const st = stateMap[def.key];
+    const id = (f) => `ach_${def.key}_${f}`;
+    const tr = (k, p) => esc(window.t(k, p));
+    const lbl = (f) => window.t(`ach.${def.key}_${f}`);
+    const fields = def.fields.map(([f, kind, ph]) => {
+      if (kind === "select") {
+        const v = c[f] || ph[0];
+        return `<label class="js-lbl" for="${id(f)}">${esc(lbl(f))}</label>
+          <select class="js-input" id="${id(f)}">${ph.map(o => `<option value="${o}" ${o === v ? "selected" : ""}>${esc(window.t(`ach.${def.key}_${f}_${o}`))}</option>`).join("")}</select>`;
       }
-      catch (e) { st.innerHTML = WARN_ICON + " Lỗi mạng."; }
+      const secret = kind === true;
+      const isSet = secret && !!(c[f + "_set"] || (f === "token" && c.token_set));
+      const val = secret ? "" : esc(c[f] || "");
+      const pholder = esc(isSet ? window.t("ach.secret_keep") : ph);
+      return `<label class="js-lbl" for="${id(f)}">${esc(lbl(f))}${isSet ? ' <span class="ach-saved">' + ic("check") + " " + tr("ach.saved_badge") + "</span>" : ""}</label>
+        <input class="js-input" id="${id(f)}" ${secret ? SECRET_ATTRS : 'type="text" autocomplete="off" spellcheck="false"'} value="${val}" placeholder="${pholder}">`;
+    }).join("");
+    const guideLink = DOC_GUIDE[def.guide]
+      ? ` <a href="${docGuideUrl(def.guide)}" target="_blank" rel="noopener">${tr("cs.oc_guide_link")} ↗</a>` : "";
+    const allowVal = def.allowKey === "chat_id" ? (c.chat_id || "") : (c.allow || "");
+    panel.innerHTML = `
+      <div class="ach-card">
+        <div class="ach-head">
+          <div class="ach-name">${Icons.kenh(def.key, { size: "26px" })}<b>${esc(def.title)}</b>${infoBtn()}
+            <span class="ach-pill st-${st.state}" id="${id("pill")}">${esc(window.t(ACH_PILL[st.state]))}</span></div>
+          <label class="ach-switch" title="${tr("ach.switch_title")}">
+            <input type="checkbox" role="switch" id="${id("on")}" ${st.on ? "checked" : ""}>
+            <span class="ach-track" aria-hidden="true"></span>
+            <span class="ach-sw-lbl">${tr("ach.switch_label")}</span>
+          </label>
+        </div>
+        <div class="ach-status" id="${id("status")}" role="status">${achLine(def, st)}</div>
+        ${infoBody(tr(`ach.${def.key}_intro`))}
+
+        <div class="ach-step">
+          <h4><span class="ach-num">1</span>${tr("ach.step_connect")}${infoBtn()}</h4>
+          ${infoBody(tr(`ach.${def.key}_guide`) + guideLink)}
+          ${fields}
+          ${def.webhook ? `<div class="ach-hook" id="${id("hook")}"></div>` : ""}
+        </div>
+
+        <div class="ach-step">
+          <h4><span class="ach-num">2</span>${tr("ach.step_who")}${infoBtn()}</h4>
+          ${infoBody(tr(`ach.${def.key}_who`))}
+          <label class="js-lbl" for="${id("allow")}">${esc(lbl("allow"))}</label>
+          <input class="js-input" id="${id("allow")}" value="${esc(allowVal)}" placeholder="${esc(window.t(`ach.${def.key}_allow_ph`))}" autocomplete="off" spellcheck="false">
+          ${def.key === "telegram" ? `<label class="js-lbl" for="${id("owner")}">${tr("ach.telegram_owner")}${infoBtn()}</label>
+          <select class="js-input" id="${id("owner")}">${[""].concat(String(allowVal || "").split(/[\s,]+/).filter(Boolean)).map(v =>
+            `<option value="${esc(v)}" ${v === (c.owner_chat_id || "") ? "selected" : ""}>${esc(v || window.t("ach.telegram_owner_auto"))}</option>`).join("")}</select>
+          ${infoBody(tr("ach.telegram_owner_hint"))}` : ""}
+          <div id="${id("cho")}"></div>
+        </div>
+
+        <div class="ach-actions">
+          <button class="gcard-btn ghost" id="${id("test")}">${tr("cs.ch_send_test")}</button>
+          <button class="gcard-btn ach-primary" id="${id("save")}">${tr(st.on ? "ach.save_on" : "ach.save_off")}</button>
+        </div>
+        <div class="ach-msg" id="${id("msg")}" role="status"></div>
+      </div>`;
+
+    const $id = (f) => document.getElementById(id(f));
+    const msg = $id("msg");
+    const sw = $id("on");
+
+    function paint(stNew) {
+      stateMap[def.key] = stNew;
+      const pill = $id("pill");
+      if (!pill) return;                       // đã sang tab khác
+      pill.className = "ach-pill st-" + stNew.state;
+      pill.textContent = window.t(ACH_PILL[stNew.state]);
+      $id("status").innerHTML = achLine(def, stNew);
+      sw.checked = stNew.on;
+      $id("save").textContent = window.t(stNew.on ? "ach.save_on" : "ach.save_off");
+      // Gửi tin thử chỉ có nghĩa khi kênh đang chạy: bấm lúc khác thì chỉ nhận về một câu lỗi.
+      const test = $id("test");
+      test.disabled = stNew.state !== "run";
+      test.title = test.disabled ? window.t("ach.test_need_run") : "";
+      const dot = root.querySelector(`#ach-tab-${def.key} .ach-dot`);
+      if (dot) dot.className = "ach-dot st-" + stNew.state;
+      // Hàng chờ ghép nối: người lạ nhắn cho bot thì hiện ở đây kèm TÊN và MÃ để chủ đối chiếu.
+      const cho = $id("cho");
+      const q = (def.queue && stNew.d.cho) || [];
+      cho.innerHTML = q.length
+        ? '<div class="ach-queue"><b>' + tr("cs.ch_zl_wait_head") + "</b>" +
+          q.map(g => `<div class="zl-cho" data-cid="${esc(g.chat_id)}">
+              <div><b>${esc(g.ten || g.chat_id)}</b> <span class="dim">${tr("cs.ch_zl_code")} ${esc(g.ma)}</span></div>
+              <div class="dim">${tr("cs.ch_zl_sent_n", { count: Number(g.lan) || 1 })} ${tr("cs.ch_zl_verify")}</div>
+              <div class="js-actions"><button class="gcard-btn zl-ok">${tr("cs.ch_zl_allow")}</button><button class="gcard-btn ghost zl-bo">${tr("cs.ch_zl_skip")}</button></div>
+            </div>`).join("") + "</div>"
+        : "";
+      cho.querySelectorAll(".zl-cho").forEach(n => {
+        const cid = n.dataset.cid;
+        const send = async (on) => {
+          const f = new FormData(); f.append("chat_id", cid); f.append("on", on ? "1" : "0");
+          try { await fetch(def.api + "/allow", { method: "POST", body: f }); } catch (e) {}
+          const inp = $id("allow");
+          if (on && inp) inp.value = inp.value ? inp.value + ", " + cid : cid;
+          refresh();
+        };
+        n.querySelector(".zl-ok").onclick = () => send(true);
+        n.querySelector(".zl-bo").onclick = () => send(false);
+      });
+      const hook = $id("hook");
+      const d = stNew.d;
+      if (hook && d.webhook_url) {
+        hook.innerHTML = `<b>${tr("cs.oc_wa_hook_url")}</b> <code>${esc(d.webhook_url)}</code><br>`
+          + `<b>${tr("cs.oc_wa_hook_token")}</b> <code>${esc(d.verify_token || "")}</code><br>`
+          + tr("cs.oc_wa_hook_field")
+          + (d.https ? "" : "<br>" + WARN_ICON + " " + tr("cs.oc_wa_need_https"));
+      }
+    }
+
+    async function refresh() {
+      const d = await achFetch(def);
+      if (!d) return;
+      const stNew = achState(def, d);
+      paint(stNew);
+      // "Đã lưu, đang khởi động…" chỉ đúng trong lúc chờ. Kênh đã chạy hoặc đã lỗi thì dòng trạng
+      // thái phía trên nói rồi, để câu cũ nằm lại là hai câu mâu thuẫn nhau.
+      if (msg.dataset.cho === "1" && stNew.state !== "start") { msg.textContent = ""; msg.dataset.cho = ""; }
+    }
+    paint(st);
+
+    // Gom dữ liệu form. Ô bí mật để trống = giữ cái đã lưu (server cũng hiểu như vậy).
+    function collect() {
+      const data = {};
+      def.fields.forEach(([f, kind]) => {
+        const v = $id(f).value.trim();
+        if (v || kind !== true) data[f] = v;
+      });
+      data[def.allowKey] = $id("allow").value.trim();
+      // 0.186.0: the owner's own Telegram chat, where reports without a chat of their own go.
+      if (def.key === "telegram" && $id("owner")) data.owner_chat_id = $id("owner").value.trim();
+      return data;
+    }
+    // Trường bắt buộc còn trống mà chưa từng lưu: nói tên trường thay vì để server báo chung chung.
+    function missingField(data) {
+      for (const [f, kind] of def.fields) {
+        if (kind === "select") continue;
+        const saved = kind === true && !!(c[f + "_set"] || (f === "token" && c.token_set));
+        if (!data[f] && !saved && !(kind === false && c[f])) return f;
+      }
+      return "";
+    }
+
+    $id("save").onclick = async () => {
+      const data = collect();
+      const miss = missingField(data);
+      if (miss) {
+        msg.innerHTML = WARN_ICON + " " + tr("ach.need_field", { field: lbl(miss) });
+        $id(miss).focus();
+        return;
+      }
+      data.enabled = true;
+      msg.textContent = window.t("settings.saving");
+      const r = await saveSetting(def.set, data);
+      if (!r.ok) { msg.innerHTML = WARN_ICON + " " + tr("cs.ch_save_err"); return; }
+      // Bí mật vừa lưu: dọn ô nhập để giá trị không nằm lại trên màn hình, đánh dấu "đã lưu".
+      def.fields.forEach(([f, kind]) => { if (kind === true && data[f]) { c[f + "_set"] = true; if (f === "token") c.token_set = true; $id(f).value = ""; $id(f).placeholder = window.t("ach.secret_keep"); } });
+      msg.innerHTML = OK_ICON + " " + tr("cs.ch_saved_starting");
+      msg.dataset.cho = "1";
+      paint(achState(def, Object.assign({}, stateMap[def.key].d, { enabled: true, status: "starting",
+        token_set: true, configured: true })));
+      setTimeout(refresh, 1800);
+      setTimeout(refresh, 5000);
     };
 
-    // ---- Thẻ Zalo ----
-    const zst = document.getElementById("zlStatus");
-    const zcho = document.getElementById("zlCho");
-    async function refreshZalo() {
-      let d; try { d = await (await fetch("/zalo-bot/status")).json(); } catch (e) { return; }
-      let line;
-      if (!d.enabled) line = ic("circle", { cls: "ic-dim" }) + " Bot CHƯA bật - tích 'Bật bot Zalo' rồi Lưu.";
-      else if (!d.token_set) line = ic("circle", { cls: "ic-dim" }) + " Chưa có bot token.";
-      else if (d.status === "polling") {
-        const n = (d.chat_ids || []).length;
-        line = `${ic("circle", { cls: "ic-fill ic-ok" })} Bot đang nhận tin${d.bot_name ? " (" + esc(d.bot_name) + ")" : ""} - ${n ? n + " chat ID được phép" : "chưa cho phép ai - nhắn cho bot một câu rồi bấm Cho phép bên dưới"}.`;
+    sw.onchange = async () => {
+      const want = sw.checked;
+      if (want && !stateMap[def.key].configured) {
+        sw.checked = false;
+        msg.innerHTML = WARN_ICON + " " + tr("ach.need_connect_first");
+        const first = def.fields.find(([, k]) => k !== "select");
+        if (first) $id(first[0]).focus();
+        return;
       }
-      else if (d.status === "error") line = WARN_ICON + " Lỗi bot: " + esc(d.last_error || "");
-      else if (d.status === "starting") line = ic("loader", { cls: "ic-spin" }) + " Đang khởi động bot…";
-      else line = ic("circle", { cls: "ic-dim" }) + " Bot đã tắt.";
-      if (d.loi_danh_tinh) line += "<br>" + WARN_ICON + " " + esc(d.loi_danh_tinh);
-      zst.innerHTML = line;
-      // Hàng chờ ghép nối: thay cho việc bắt user đi tra một chuỗi hex không ai đọc nổi.
-      // Zalo không có công cụ kiểu @userinfobot của Telegram, nên phải đảo chiều - người lạ
-      // nhắn cho bot thì họ hiện ra ở đây kèm TÊN THẬT và một mã để chủ đối chiếu đúng người.
-      const cho = d.cho || [];
-      zcho.innerHTML = cho.length
-        ? '<div class="gcard-meta" style="margin-top:10px"><b>Đang chờ bạn cho phép</b></div>' +
-          cho.map(g => `<div class="zl-cho" data-cid="${esc(g.chat_id)}">
-              <div><b>${esc(g.ten || "Người dùng Zalo")}</b> <span class="dim">mã ${esc(g.ma)}</span></div>
-              <div class="dim">Đã nhắn ${Number(g.lan) || 1} lần. Hỏi họ đọc mã trong tin bot trả lời để chắc đúng người.</div>
-              <div class="js-actions"><button class="gcard-btn zl-ok">Cho phép</button><button class="gcard-btn ghost zl-bo">Bỏ qua</button></div>
-            </div>`).join("")
-        : "";
-      zcho.querySelectorAll(".zl-cho").forEach(n => {
-        const cid = n.dataset.cid;
-        const gui = async (on) => {
-          const f = new FormData(); f.append("chat_id", cid); f.append("on", on ? "1" : "0");
-          try { await fetch("/zalo-bot/allow", { method: "POST", body: f }); } catch (e) {}
-          const inp = document.getElementById("zlChat");
-          if (on && inp) inp.value = inp.value ? inp.value + ", " + cid : cid;
-          refreshZalo();
-        };
-        n.querySelector(".zl-ok").onclick = () => gui(true);
-        n.querySelector(".zl-bo").onclick = () => gui(false);
-      });
-    }
-    refreshZalo();
-    document.getElementById("zlSave").onclick = async () => {
-      const data = { enabled: document.getElementById("zlEnabled").checked, chat_id: document.getElementById("zlChat").value.trim() };
-      const tok = document.getElementById("zlToken").value.trim();
-      if (tok) data.token = tok;
-      zst.textContent = "Đang lưu...";
-      const r = await saveSetting("zalo_bot", data);
-      zst.innerHTML = r.ok ? OK_ICON + " Đã lưu, đang khởi động bot…" : WARN_ICON + " Lỗi lưu.";
-      if (r.ok) setTimeout(refreshZalo, 1800);
+      sw.disabled = true;
+      msg.textContent = window.t("settings.saving");
+      const r = await saveSetting(def.set, { enabled: want });
+      sw.disabled = false;
+      if (!r.ok) { sw.checked = !want; msg.innerHTML = WARN_ICON + " " + tr("cs.ch_save_err"); return; }
+      msg.innerHTML = OK_ICON + " " + tr(want ? "ach.turned_on" : "ach.turned_off");
+      msg.dataset.cho = want ? "1" : "";
+      paint(achState(def, Object.assign({}, stateMap[def.key].d, { enabled: want, status: want ? "starting" : "stopped" })));
+      setTimeout(refresh, 1800);
     };
-    document.getElementById("zlTest").onclick = async () => {
-      zst.textContent = "Đang gửi test...";
+
+    $id("test").onclick = async () => {
+      msg.textContent = window.t("cs.ch_sending_test");
       try {
-        const r = await (await fetch("/zalo-bot/test", { method: "POST" })).json();
-        zst.innerHTML = r.ok
-          ? (r.total > 1 ? `${OK_ICON} Đã gửi tin test tới ${Number(r.sent) || 0}/${Number(r.total) || 0} ID.` + (r.error ? " Lỗi: " + esc(r.error) : "") : OK_ICON + " Đã gửi tin test.")
-          : Icons.warn(r.error || "Chưa cấu hình bot.");
-      }
-      catch (e) { zst.innerHTML = WARN_ICON + " Lỗi mạng."; }
+        const r = await (await fetch(def.api + "/test", { method: "POST" })).json();
+        msg.innerHTML = r.ok
+          ? (r.total > 1 ? `${OK_ICON} ${tr("cs.ch_test_sent_n", { sent: Number(r.sent) || 0, tong: Number(r.total) || 0 })}` + (r.error ? " " + tr("app.err_cap") + ": " + esc(r.error) : "") : OK_ICON + " " + tr("cs.ch_test_sent"))
+          : Icons.warn(r.error || window.t("cs.ch_no_bot_cfg"));
+      } catch (e) { msg.innerHTML = WARN_ICON + " " + tr("cs.ch_net_err"); }
     };
+  }
+
+  // "Forgot your current password?" under the change-password form (owner 2026-11-20). Changing a password needs the
+  // current one, so the way back starts on the machine: on a Windows / Mac install seen from that same computer the
+  // button reveals reset-auth.bat / reset-auth.command in Explorer / Finder (revealed, never run from here); anywhere
+  // else (VPS, Docker, the desktop opened from a phone) the same label opens the steps in the (i) popup.
+  async function renderForgot(box) {
+    if (!box) return;
+    let h = {};
+    try { h = await (await fetch("/auth/reset-help")).json(); } catch (e) { h = {}; }
+    if (!document.body.contains(box)) return;
+    const label = t("cs.ac_forgot");
+    const file = h.file || "";
+    const J = window.JavisInfo || { pair: (html) => '<div class="info-body">' + html + "</div>" };
+    const li = (k, p) => "<li>" + esc(t(k, p)) + "</li>";
+    if (h.can_open) {
+      box.innerHTML = `<div class="ac-forgot-row"><button type="button" class="ac-forgot-btn" id="acForgotOpen">${ic("folder-open")}<span>${esc(label)}</span></button>${infoBtn()}</div>`
+        + infoBody("<ol class=\"ac-forgot-steps\">" + li("cs.ac_forgot_desk1", { file }) + li("cs.ac_forgot_desk2") + li("cs.ac_forgot_desk3") + "</ol>")
+        + '<div class="gcard-meta" id="acForgotStatus" role="status"></div>';
+      const st = document.getElementById("acForgotStatus");
+      document.getElementById("acForgotOpen").onclick = async () => {
+        st.textContent = t("common.loading");
+        try {
+          const r = await (await fetch("/auth/reset-help/open", { method: "POST" })).json();
+          st.innerHTML = r.ok ? OK_ICON + " " + esc(t("cs.ac_forgot_opened", { file: r.file || file }))
+            : Icons.warn(r.error || t("cs.ac_err_dot"));
+        } catch (e) { st.innerHTML = WARN_ICON + " " + esc(t("cs.ch_net_err")); }
+      };
+      return;
+    }
+    const steps = h.kind === "docker"
+      ? J.pair("<ol class=\"ac-forgot-steps\">" + li("cs.ac_forgot_docker1") + li("cs.ac_forgot_docker2") + li("cs.ac_forgot_docker3") + "</ol>", label)
+      : h.kind === "linux"
+        ? J.pair("<ol class=\"ac-forgot-steps\">" + li("cs.ac_forgot_linux1") + li("cs.ac_forgot_linux2") + li("cs.ac_forgot_linux3") + "</ol>", label)
+        : J.pair("<ol class=\"ac-forgot-steps\">" + li("cs.ac_forgot_far1", { file }) + li("cs.ac_forgot_desk2") + li("cs.ac_forgot_desk3") + "</ol>", label);
+    box.innerHTML = '<div class="ac-forgot-row">' + steps + "</div>";
   }
 
   // ---- Trang Tài khoản: workspace + đăng nhập ----
   async function renderAccount(el) {
-    el.innerHTML = `<div class="cview-placeholder"><div class="ph-ico">${ic("loader", { cls: "ic-xl ic-spin" })}</div><div>${esc(t("common.loading"))}</div></div>`;
+    el.innerHTML = `<div class="pg-loading pg-page">${esc(t("common.loading"))}</div>`;
+    // D6 (2026-12-17): an account that is not the owner gets its own page (member-account.js, lazy group "account"):
+    // its name, its linked Telegram and Zalo chats. The owner's page below is about the install.
+    const who = window.JavisAccount ? await window.JavisAccount.ready : null;
+    if (who && who.member) {
+      const gen = _renderGen;
+      if (window.JavisNapCham) await window.JavisNapCham.cho("account");
+      if (gen !== _renderGen) return;
+      if (window.JavisMemberAccount) {
+        // D7: the row that opens the menu order.
+        window.JavisMemberAccount.addRow({
+          id: "menu-order", onClick: openMenuOrder,
+          html: () => '<span class="ma-ico">' + ic("menu") + '</span><span class="ma-t">' + esc(t("menu_order.title")) +
+            '</span><span class="ma-chev">' + ic("chevron-right") + "</span>",
+        });
+        return window.JavisMemberAccount.render(el);
+      }
+      el.innerHTML = placeholder("account", window.t("cs.mod_not_ready", { ten: "member-account.js" }));
+      return;
+    }
     const s = await freshSettings();
     const auth = s.auth || {};
+    // 2026-11-09 (owner): Security has its own tab: account state, 2FA, devices signed in, sign-in history.
+    let acTab = "account";
+    try { if (localStorage.getItem(AC_TAB_KEY) === "security") acTab = "security"; } catch (e) {}
     el.innerHTML = `
-      <div class="cview-page ac-page">
-      <div class="cview-stack">
-      <section class="cview-section">
+      <div class="ach ac-page">
+      <div class="ach-tabs tabs-top" role="tablist" aria-label="${esc(t("page.account.label"))}">
+        <button type="button" role="tab" data-ac-tab="account" aria-controls="acPanelAccount" aria-selected="${acTab === "account"}" tabindex="${acTab === "account" ? 0 : -1}">${ic("user")}<span>${esc(t("sec.tab_account"))}</span></button>
+        <button type="button" role="tab" data-ac-tab="security" aria-controls="acPanelSecurity" aria-selected="${acTab === "security"}" tabindex="${acTab === "security" ? 0 : -1}">${ic("shield")}<span>${esc(t("sec.tab_security"))}</span><i class="ach-dot" id="secTabDot" aria-hidden="true"></i></button>
+      </div>
+      <div id="acPanelAccount" role="tabpanel" ${acTab === "account" ? "" : "hidden"}>
+      <div class="cview-section">
         <h3>Workspace</h3>
-        <div class="gcard">
-          <label class="js-lbl">Tên workspace</label>
-          <input class="js-input" id="acWs" value="${esc(s.workspace_name || "VMOS")}">
-          <div class="js-actions"><button class="gcard-btn" id="acWsSave">Lưu</button></div>
+        <div class="gcard" style="max-width:560px">
+          <label class="js-lbl">${esc(window.t("cs.ac_ws_name"))}</label>
+          <input class="js-input" id="acWs" value="${esc(s.workspace_name || "Javis OS")}">
+          <button class="gcard-btn" id="acWsSave">${esc(window.t("common.save"))}</button>
           <div class="gcard-meta" id="acWsStatus"></div>
         </div>
-      </section>
-      <section class="cview-section">
-        <h3>Tài khoản đăng nhập</h3>
-        <div class="gcard">
-          <div class="gcard-meta" id="acAuthMeta">${auth.has_password ? ic("lock") + " Đã đặt mật khẩu · tài khoản: <b>" + esc(auth.username || "admin") + "</b>" : "Chưa đặt mật khẩu - ai mở dashboard cũng dùng được. Đặt mật khẩu nếu đưa lên VPS."}</div>
-          <label class="js-lbl">Tài khoản</label><input class="js-input" id="acUser" value="${esc(auth.username || "")}" placeholder="Ví dụ: admin">
-          ${auth.has_password ? '<label class="js-lbl">Mật khẩu hiện tại</label><input class="js-input" id="acCur" type="password" placeholder="Mật khẩu đang dùng" autocomplete="current-password">' : ""}
-          <label class="js-lbl">${auth.has_password ? "Mật khẩu mới" : "Mật khẩu"}</label><input class="js-input" id="acPass" type="password" autocomplete="new-password" placeholder="${auth.has_password ? "Tối thiểu 8 ký tự - để trống nếu chỉ đổi tên đăng nhập" : "Đặt mật khẩu (tối thiểu 8 ký tự)"}">
+      </div>
+      <div class="cview-section">
+        <h3>${esc(window.t("cs.ac_login_head"))}</h3>
+        <div class="gcard" style="max-width:560px">
+          <div class="gcard-meta" id="acAuthMeta">${auth.has_password ? ic("lock") + " " + esc(window.t("cs.ac_pw_set")) + " <b>" + esc(auth.username || "admin") + "</b>" : esc(window.t("cs.ac_pw_none"))}</div>
+          <form class="cred-form" onsubmit="return false">
+          <label class="js-lbl">${esc(window.t("common.account"))}</label><input class="js-input" id="acUser" value="${esc(auth.username || "")}" placeholder="${esc(window.t("cs.ac_user_ph"))}" autocomplete="username">
+          ${auth.has_password ? '<label class="js-lbl">' + esc(window.t("cs.ac_cur_pw")) + '</label><input class="js-input" id="acCur" type="password" placeholder="' + esc(window.t("cs.ac_cur_pw_ph")) + '" autocomplete="current-password">' : ""}
+          <label class="js-lbl">${esc(window.t(auth.has_password ? "cs.ac_new_pw" : "cs.ac_pw"))}</label><input class="js-input" id="acPass" type="password" autocomplete="new-password" placeholder="${esc(window.t(auth.has_password ? "cs.ac_new_pw_ph" : "cs.ac_pw_ph"))}">
+          <label class="js-lbl">${esc(window.t(auth.has_password ? "cs.ac_new_pw2" : "cs.ac_pw2"))}</label><input class="js-input" id="acPass2" type="password" autocomplete="new-password" placeholder="${esc(window.t("cs.ac_pw2_ph"))}">
+          </form>
           <div class="js-actions">
-            <button class="gcard-btn" id="acSave">${auth.has_password ? "Đổi mật khẩu" : "Đặt mật khẩu"}</button>
-            ${auth.has_password ? '<button class="gcard-btn ghost" id="acLogout">Đăng xuất</button><button class="gcard-btn ghost" id="acDisable">Tắt đăng nhập</button>' : ""}
+            <button class="gcard-btn" id="acSave">${esc(window.t(auth.has_password ? "cs.ac_change_pw" : "cs.ac_set_pw"))}</button>
+            ${auth.has_password ? '<button class="gcard-btn ghost" id="acLogout">' + esc(window.t("cs.ac_logout")) + '</button><button class="gcard-btn ghost" id="acDisable">' + esc(window.t("cs.ac_disable")) + '</button>' : ""}
           </div>
           <div class="gcard-meta" id="acStatus"></div>
+          ${auth.has_password ? '<div class="ac-forgot" id="acForgot"></div>' : ""}
         </div>
-      </section>
-      ${auth.has_password ? `
-      <section class="cview-section">
-        <h3>Xác thực 2 lớp <span style="opacity:.5">mã 6 số từ app Authenticator</span></h3>
-        <div class="gcard tfa-card" id="tfaCard">
-          <div class="gcard-meta" id="tfaHead">Đang kiểm tra...</div>
-          <div id="tfaBody"></div>
-          <div class="gcard-meta" id="tfaStatus"></div>
+      </div>
+      </div>
+      <div id="acPanelSecurity" role="tabpanel" ${acTab === "security" ? "" : "hidden"}>
+        <div class="cview-section">
+          <div class="gcard sec-card" style="max-width:560px" id="secOverview"><div class="gcard-meta pg-loading">${esc(t("common.loading"))}</div></div>
         </div>
-      </section>` : ""}
-      <section class="cview-section${auth.has_password ? "" : " cview-span"}">
-        <h3>Token API (cho CLI)</h3>
-        <div class="gcard">
-          <div class="gcard-meta">Token để <b>VMOS CLI</b> (hoặc script) gọi được VMOS từ máy khác. Không có token nào sẵn - chưa tạo thì không đường nào vào ngoài trình duyệt.</div>
-          <label class="js-lbl">Tên token</label>
-          <input class="js-input" id="tkName" placeholder="Ví dụ: laptop của bạn">
-          <label class="js-lbl">Phạm vi</label>
-          <select class="js-input" id="tkScope">
-            <option value="chat">Chỉ chat - vào được /chat, /version, /health, /sessions</option>
-            <option value="full">Toàn quyền - như đang đăng nhập</option>
-          </select>
-          <div class="js-actions"><button class="gcard-btn" id="tkCreate">Tạo token</button></div>
-          <div class="gcard-meta" id="tkStatus"></div>
-          <div id="tkNew"></div>
-          <div id="tkList" class="tk-list"></div>
-          <div class="tk-docs">
-            <a href="https://github.com/duongcanhquan/javisOS/blob/main/docs/24-cli-terminal.md" target="_blank" rel="noopener">Hướng dẫn VMOS CLI ↗</a>
-            <a href="https://github.com/duongcanhquan/javisOS/blob/main/docs/14-bao-mat-tai-khoan.md" target="_blank" rel="noopener">Bảo mật &amp; tài khoản ↗</a>
+        ${auth.has_password ? `
+        <div class="cview-section">
+          <h3>${esc(window.t("cs.ac_2fa_head"))} <span style="opacity:.5">${esc(window.t("cs.ac_2fa_sub"))}</span></h3>
+          <div class="gcard tfa-card" style="max-width:560px" id="tfaCard">
+            <div class="gcard-meta" id="tfaHead">${esc(window.t("settings.checking"))}</div>
+            <div id="tfaBody"></div>
+            <div class="gcard-meta" id="tfaStatus"></div>
+          </div>
+        </div>` : ""}
+        <div class="cview-section">
+          <h3 id="secDevHead">${esc(t("sec.devices_head"))}${infoBtn()}</h3>
+          ${infoBody(esc(t("sec.devices_info")))}
+          <div class="gcard" style="max-width:560px">
+            <div id="secSessions" class="sec-list"></div>
+            <div class="js-actions"><button class="gcard-btn ghost" id="secRevokeOthers">${esc(t("sec.revoke_others"))}</button></div>
+            <div class="gcard-meta" id="secSessStatus"></div>
           </div>
         </div>
-      </section>
+        <div class="cview-section">
+          <h3>${esc(t("sec.log_head"))}${infoBtn()}</h3>
+          ${infoBody(esc(t("sec.log_info")))}
+          <div class="gcard" style="max-width:560px">
+            <div class="sec-filters" role="group" aria-label="${esc(t("sec.log_head"))}">
+              ${[["all", t("sec.filter_all")], ["login", t("sec.filter_login")], ["change", t("sec.filter_change")], ["warn", t("sec.filter_warn")]].map(([f, label]) => `<button type="button" class="sec-chip" data-sec-filter="${f}" aria-pressed="${f === "all"}">${esc(label)}</button>`).join("")}
+            </div>
+            <div id="secLog" class="sec-list"></div>
+          </div>
+        </div>
       </div>
       </div>`;
-    renderTokens();
-    document.getElementById("tkCreate").onclick = async () => {
-      const st = document.getElementById("tkStatus");
-      st.textContent = "Đang tạo...";
-      const fd = new FormData();
-      fd.append("name", document.getElementById("tkName").value.trim());
-      fd.append("scope", document.getElementById("tkScope").value);
-      let r;
-      try { r = await (await fetch("/auth/tokens", { method: "POST", body: fd })).json(); }
-      catch (e) { st.innerHTML = WARN_ICON + " Lỗi mạng."; return; }
-      if (!r.ok) { st.innerHTML = Icons.warn(r.error || "Không tạo được token."); return; }
-      st.textContent = "";
-      document.getElementById("tkName").value = "";
-      // Bản thô hiện ĐÚNG một lần. Trên đĩa chỉ còn bản băm nên không có đường nào xem lại,
-      // và nói thẳng điều đó ra ngay tại đây thay vì để người dùng phát hiện lúc F5.
-      document.getElementById("tkNew").innerHTML = `
-        <div class="tk-new">
-          <div class="tk-new-hd">${OK_ICON} Token mới - copy ngay, đóng trang là không xem lại được.</div>
-          <code class="tk-code" id="tkRaw">${esc(r.token || "")}</code>
-          <div class="js-actions">
-            <button class="gcard-btn" id="tkCopy">Copy</button>
-            <button class="gcard-btn ghost" id="tkHide">Ẩn đi</button>
-          </div>
-          <div class="gcard-meta">Dán vào máy kia: <code>javis login ${esc(location.origin)} --token &lt;token&gt;</code></div>
-          <div class="gcard-meta">Chưa cài CLI? <code>pip install javis-cli</code> · <a class="tk-doclink" href="https://github.com/duongcanhquan/javisOS/blob/main/docs/24-cli-terminal.md" target="_blank" rel="noopener">xem hướng dẫn ↗</a></div>
-        </div>`;
-      document.getElementById("tkCopy").onclick = () => {
-        const c = document.getElementById("tkCopy");
-        try { navigator.clipboard.writeText(r.token || ""); c.textContent = "Đã copy"; }
-        catch (e) { c.textContent = "Copy tay giúp bạn"; }
+    el.querySelectorAll("[data-ac-tab]").forEach(b => {
+      b.onclick = () => {
+        const key = b.dataset.acTab;
+        try { localStorage.setItem(AC_TAB_KEY, key); } catch (e) {}
+        el.querySelectorAll("[data-ac-tab]").forEach(x => {
+          const on = x.dataset.acTab === key;
+          x.setAttribute("aria-selected", String(on));
+          x.tabIndex = on ? 0 : -1;
+        });
+        document.getElementById("acPanelAccount").hidden = key !== "account";
+        document.getElementById("acPanelSecurity").hidden = key !== "security";
+        if (key === "security") renderSecurity();
       };
-      document.getElementById("tkHide").onclick = () => { document.getElementById("tkNew").innerHTML = ""; };
-      renderTokens();
-    };
+    });
+    renderSecurity();
+    renderForgot(document.getElementById("acForgot"));
     const wsStatus = document.getElementById("acWsStatus");
     document.getElementById("acWsSave").onclick = async () => {
-      wsStatus.textContent = "Đang lưu...";
+      wsStatus.textContent = window.t("settings.saving");
       const r = await saveSetting("general", { workspace_name: document.getElementById("acWs").value.trim() });
-      wsStatus.innerHTML = r.ok ? OK_ICON + " Đã lưu." : WARN_ICON + " Lỗi.";
-      const _ws = document.getElementById("acWs").value.trim() || "VMOS";
-      const wn = document.getElementById("workspaceName"); if (wn) wn.textContent = _ws;
-      const bt = document.querySelector(".brand-text"); if (bt) bt.textContent = _ws;
-      document.title = _ws;
+      wsStatus.innerHTML = r.ok ? OK_ICON + " " + esc(window.t("cs.ac_saved")) : WARN_ICON + " " + esc(window.t("cs.ac_err_dot"));
+      const wn = document.getElementById("workspaceName"); if (wn) wn.textContent = document.getElementById("acWs").value.trim() || "Javis OS";
     };
     const acStatus = document.getElementById("acStatus");
     // HAI đường, đừng gộp: /auth/setup là đường CÔNG KHAI cho lần đầu tạo admin và nó TỪ CHỐI
@@ -6254,46 +3614,192 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
     document.getElementById("acSave").onclick = async () => {
       const user = document.getElementById("acUser").value.trim() || "admin";
       const pass = document.getElementById("acPass").value;
+      // Owner 2026-11-09: the new password is typed twice, so one typo cannot lock the owner out.
+      const pass2 = document.getElementById("acPass2").value;
       const curEl = document.getElementById("acCur");
       if (auth.has_password) {
         const cur = curEl ? curEl.value : "";
-        if (!cur) { acStatus.innerHTML = WARN_ICON + " Nhập mật khẩu hiện tại để xác nhận."; return; }
-        if (pass && pass.length < 8) { acStatus.innerHTML = WARN_ICON + " Mật khẩu mới tối thiểu 8 ký tự."; return; }
-        if (window.JAVIS_ORG_TENANT && pass && pass.length < 10) { acStatus.innerHTML = WARN_ICON + " Mật khẩu mới tối thiểu 10 ký tự, có chữ và số."; return; }
-        if (!pass && user === (auth.username || "")) { acStatus.innerHTML = WARN_ICON + " Chưa đổi gì cả - nhập mật khẩu mới hoặc tên đăng nhập mới."; return; }
-        acStatus.textContent = "Đang lưu...";
+        if (!cur) { acStatus.innerHTML = WARN_ICON + " " + esc(window.t("cs.ac_need_cur")); return; }
+        if (pass && pass.length < 8) { acStatus.innerHTML = WARN_ICON + " " + esc(window.t("cs.ac_pw_min_new")); return; }
+        if (pass !== pass2) { acStatus.innerHTML = WARN_ICON + " " + esc(window.t("cs.ac_pw_mismatch")); return; }
+        if (!pass && user === (auth.username || "")) { acStatus.innerHTML = WARN_ICON + " " + esc(window.t("cs.ac_nochange")); return; }
+        acStatus.textContent = window.t("settings.saving");
         const fd = new FormData();
         fd.append("current_password", cur); fd.append("username", user);
         if (pass) fd.append("password", pass);
         try {
           const r = await (await fetch("/auth/password", { method: "POST", body: fd })).json();
-          if (!r.ok) { acStatus.innerHTML = Icons.warn(r.error || "Lỗi."); return; }
+          if (!r.ok) { acStatus.innerHTML = Icons.warn(r.error || window.t("cs.ac_err_dot")); return; }
           // KHÔNG vẽ lại cả trang: vẽ lại là xoá mất câu báo vừa hiện, mà đây đúng là lúc người
           // ta cần đọc nó (các máy khác vừa bị đăng xuất).
           auth.username = r.username || user;
           if (curEl) curEl.value = "";
           document.getElementById("acPass").value = "";
+          document.getElementById("acPass2").value = "";
           document.getElementById("acUser").value = auth.username;
           const meta = document.getElementById("acAuthMeta");
-          if (meta) meta.innerHTML = ic("lock") + " Đã đặt mật khẩu · tài khoản: <b>" + esc(auth.username) + "</b>";
-          acStatus.innerHTML = OK_ICON + (pass
-            ? " Đã đổi mật khẩu. Máy khác đang đăng nhập sẽ phải đăng nhập lại."
-            : " Đã đổi tên đăng nhập.");
-        } catch (e) { acStatus.innerHTML = WARN_ICON + " Lỗi mạng."; }
+          if (meta) meta.innerHTML = ic("lock") + " " + esc(window.t("cs.ac_pw_set")) + " <b>" + esc(auth.username) + "</b>";
+          acStatus.innerHTML = OK_ICON + " " + esc(window.t(pass ? "cs.ac_pw_changed" : "cs.ac_user_changed"));
+        } catch (e) { acStatus.innerHTML = WARN_ICON + " " + esc(window.t("cs.ch_net_err")); }
         return;
       }
-      if (!pass || pass.length < 8) { acStatus.innerHTML = WARN_ICON + " Mật khẩu tối thiểu 8 ký tự."; return; }
-      acStatus.textContent = "Đang lưu...";
+      if (!pass || pass.length < 8) { acStatus.innerHTML = WARN_ICON + " " + esc(window.t("cs.ac_pw_min")); return; }
+      if (pass !== pass2) { acStatus.innerHTML = WARN_ICON + " " + esc(window.t("cs.ac_pw_mismatch")); return; }
+      acStatus.textContent = window.t("settings.saving");
       // /auth/setup cấp cookie ngay → tránh tự khoá khi bật auth lần đầu
       const fd = new FormData(); fd.append("username", user); fd.append("password", pass);
-      try { const r = await (await fetch("/auth/setup", { method: "POST", body: fd })).json(); acStatus.innerHTML = r.ok ? OK_ICON + " Đã lưu tài khoản." : Icons.warn(r.error || "Lỗi."); if (r.ok) renderAccount(el); }
-      catch (e) { acStatus.innerHTML = WARN_ICON + " Lỗi mạng."; }
+      try { const r = await (await fetch("/auth/setup", { method: "POST", body: fd })).json(); acStatus.innerHTML = r.ok ? OK_ICON + " " + esc(window.t("cs.ac_saved_acc")) : Icons.warn(r.error || window.t("cs.ac_err_dot")); if (r.ok) renderAccount(el); }
+      catch (e) { acStatus.innerHTML = WARN_ICON + " " + esc(window.t("cs.ch_net_err")); }
     };
     const lo = document.getElementById("acLogout");
-    if (lo) lo.onclick = async () => { await fetch("/auth/logout", { method: "POST" }); location.reload(); };
+    if (lo) lo.onclick = async () => {
+      await fetch("/auth/logout", { method: "POST" });
+      // 2026-11-08: chats kept in this browser for a quick first paint (chat-cache.js) leave with the session.
+      try { if (window.JavisChatCache) await window.JavisChatCache.clear(); } catch (e) {}
+      location.reload();
+    };
     const dis = document.getElementById("acDisable");
-    if (dis) dis.onclick = async () => { if (confirm("Tắt đăng nhập? Ai mở dashboard cũng dùng được.")) { await fetch("/auth/disable", { method: "POST" }); renderAccount(el); } };
+    // 0.224.0: the server wants the current password (+ a 2FA code) and refuses on a public
+    // server, so the button is hidden there. The flow lives in app.js, shared with the settings block.
+    if (dis) {
+      fetch("/auth/status").then(r => r.json()).then(a => { if (a.require_login) dis.hidden = true; }).catch(() => {});
+      dis.onclick = async () => {
+        const curEl = document.getElementById("acCur");
+        if (!window.__javisDisableLogin) { acStatus.innerHTML = Icons.warn(window.t("cs.ac_err_dot")); return; }
+        const r = await window.__javisDisableLogin(curEl ? curEl.value : "");
+        if (r.ok) { renderAccount(el); return; }
+        if (r.error) acStatus.innerHTML = Icons.warn(r.error);
+      };
+    }
     renderTfa(el);
+  }
+
+  // ---- Security tab (2026-11-09, owner incident) ----
+  // Account state at a glance, the devices signed in (sign out one or all others) and the security log: every sign-in,
+  // failed attempt and account change, with IP and device. Data: GET /auth/security (browser session only).
+  const AC_TAB_KEY = "javis.account.tab";
+  const SEC_EVENT_GROUP = {
+    login_ok: "login", login_new_network: "login", login_fail: "login", login_2fa_fail: "login",
+    login_recovery_code: "login", login_locked: "login", logout: "login", sessions_revoked: "login",
+    setup: "change", username_changed: "change", password_changed: "change", "2fa_enabled": "change",
+    "2fa_disabled": "change", "2fa_recovery_regenerated": "change", token_created: "change", token_revoked: "change",
+    login_disabled: "change", env_account_created: "change", env_account_reset: "change", env_2fa_reset: "change",
+    auth_changed_outside: "change", agent_secret_blocked: "change", setup_blocked: "change",
+    account_clear_blocked: "change", github_connected: "change", github_changed: "change", github_disconnected: "change",
+  };
+  let _secFilter = "all";
+
+  function secDevice(ua) {
+    ua = String(ua || "");
+    if (!ua) return t("sec.dev_unknown");
+    const has = (k) => ua.toLowerCase().includes(k.toLowerCase());
+    const br = [["Edg/", "Edge"], ["OPR/", "Opera"], ["Zalo", "Zalo"], ["Chrome/", "Chrome"], ["Firefox/", "Firefox"],
+      ["Safari/", "Safari"], ["curl/", "curl"], ["python", "Python"]].find(([k]) => has(k));
+    const os = [["iPhone", "iPhone"], ["iPad", "iPad"], ["Android", "Android"], ["Windows", "Windows"],
+      ["Mac OS", "macOS"], ["Linux", "Linux"]].find(([k]) => ua.includes(k));
+    return [br && br[1], os && os[1]].filter(Boolean).join(" · ") || ua.slice(0, 40);
+  }
+  const secWhen = (ts) => {
+    if (!(Number(ts) > 0)) return "";
+    const d = new Date(Number(ts) * 1000);
+    const other = d.getFullYear() !== new Date().getFullYear();
+    if (String(LOC()).startsWith("vi")) {
+      const p2 = (n) => String(n).padStart(2, "0");
+      return `${p2(d.getHours())}:${p2(d.getMinutes())} ${p2(d.getDate())}/${p2(d.getMonth() + 1)}${other ? "/" + d.getFullYear() : ""}`;
+    }
+    const o = { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" };
+    if (other) o.year = "numeric";
+    return d.toLocaleString(LOC(), o);
+  };
+  // Details the server writes as short English codes (security_log is read by people of any language).
+  const SEC_DETAIL = {
+    "unknown username": "sec.d_unknown_user", "wrong password": "sec.d_wrong_pw", "password": "sec.d_pw",
+    "password+2fa": "sec.d_pw_2fa", "setup": "sec.d_setup",
+  };
+  const secDetail = (v) => (SEC_DETAIL[v] ? t(SEC_DETAIL[v]) : (v || ""));
+
+  async function renderSecurity() {
+    const box = document.getElementById("secOverview");
+    if (!box) return;
+    let d;
+    try { d = await (await fetch("/auth/security")).json(); }
+    catch (e) { box.innerHTML = `<div class="gcard-meta">${WARN_ICON} ${esc(t("cs.ch_net_err"))}</div>`; return; }
+    if (!d || !d.ok) { box.innerHTML = `<div class="gcard-meta">${WARN_ICON} ${esc((d && d.error) || t("sec.read_err"))}</div>`; return; }
+    const rows = [];
+    const row = (ok, label, value) => rows.push(`<div class="sec-row ${ok === false ? "sec-bad" : ok === null ? "sec-warn" : ""}">
+      <span class="sec-ico">${ok === false ? WARN_ICON : ok === null ? ic("triangle-alert") : OK_ICON}</span>
+      <span class="sec-lbl">${esc(label)}</span><span class="sec-val">${value}</span></div>`);
+    if (d.outside_change) row(false, t("sec.ov_outside"), esc(secWhen(d.outside_change.ts)));
+    if (!d.has_password) row(false, t("sec.ov_password"), esc(t("sec.ov_password_none")));
+    row(d.totp_broken ? false : d.totp_enabled ? true : (d.public ? false : null), t("sec.ov_2fa"),
+      esc(t(d.totp_broken ? "sec.ov_2fa_broken" : d.totp_enabled ? "sec.ov_on" : "sec.ov_off")));
+    const ss = d.sessions || [];
+    row(true, t("sec.ov_devices"), `<b>${ss.length}</b>`);
+    const last = d.last_login;
+    row(true, t("sec.ov_last"), last ? esc([secWhen(last.ts), last.ip, secDevice(last.ua)].filter(Boolean).join(" · ")) : esc(t("sec.none")));
+    row(d.fails_7d > 0 ? null : true, t("sec.ov_fails"), `<b>${Number(d.fails_7d || 0)}</b>`);
+    row(true, t("sec.ov_tokens"), `<b>${Number(d.tokens || 0)}</b>`);
+    if (d.env_password_set) row(null, t("sec.ov_env_pw"), esc(t("sec.ov_env_pw_v")));
+    if (d.reset_2fa_env_set) row(null, t("sec.ov_env_reset"), esc(t("sec.ov_env_reset_v")));
+    box.innerHTML = rows.join("") + `<div class="gcard-meta">${infoPair(esc(t("sec.ov_info")))}</div>`;
+    const dot = document.getElementById("secTabDot");
+    const bad = !!d.outside_change || d.totp_broken || (d.public && !d.totp_enabled);
+    if (dot) dot.className = "ach-dot " + (bad ? "st-err" : d.totp_enabled ? "st-run" : "st-start");
+
+    // Devices
+    const sb = document.getElementById("secSessions");
+    if (sb) {
+      sb.innerHTML = ss.length ? ss.map(x => `<div class="sec-item">
+          <div class="sec-item-main"><b>${esc(secDevice(x.ua))}</b>${x.current ? ` <span class="sec-tag">${esc(t("sec.this_device"))}</span>` : ""}${x.remember === false ? ` <span class="sec-tag">${esc(t("sec.not_remembered"))}</span>` : ""}
+            <span class="sec-meta">${esc([x.last_ip || x.ip, t("sec.last_active") + " " + secWhen(x.last), t("sec.signed_in") + " " + secWhen(x.created)].filter(Boolean).join(" · "))}</span></div>
+          ${x.current ? "" : `<button class="gcard-btn ghost sec-end" data-id="${esc(x.id)}">${esc(t("sec.end_one"))}</button>`}
+        </div>`).join("") : `<div class="gcard-meta">${esc(t("sec.no_devices"))}</div>`;
+      sb.querySelectorAll(".sec-end").forEach(b => {
+        b.onclick = async () => {
+          const fd = new FormData(); fd.append("id", b.dataset.id || "");
+          try { await fetch("/auth/sessions/revoke", { method: "POST", body: fd }); } catch (e) {}
+          renderSecurity();
+        };
+      });
+    }
+    const ro = document.getElementById("secRevokeOthers");
+    if (ro) {
+      ro.disabled = ss.filter(x => !x.current).length === 0;
+      ro.onclick = async () => {
+        if (!confirm(t("sec.revoke_others_confirm"))) return;
+        const st = document.getElementById("secSessStatus");
+        const fd = new FormData(); fd.append("others", "1");
+        try {
+          const r = await (await fetch("/auth/sessions/revoke", { method: "POST", body: fd })).json();
+          if (st) st.innerHTML = r.ok ? OK_ICON + " " + esc(t("sec.revoked_n", { n: Number(r.ended || 0) })) : Icons.warn(r.error || t("cs.ac_err_dot"));
+        } catch (e) { if (st) st.innerHTML = WARN_ICON + " " + esc(t("cs.ch_net_err")); }
+        renderSecurity();
+      };
+    }
+
+    // Log
+    const paintLog = () => {
+      const lb = document.getElementById("secLog");
+      if (!lb) return;
+      const evs = (d.events || []).filter(e => _secFilter === "all"
+        || (_secFilter === "warn" ? e.level !== "info" : SEC_EVENT_GROUP[e.event] === _secFilter));
+      lb.innerHTML = evs.length ? evs.slice(0, 100).map(e => {
+        const key = "sec.ev." + e.event;
+        const name = t(key) === key ? e.event : t(key);
+        const meta = [secWhen(e.ts), e.ip, e.ua ? secDevice(e.ua) : "", e.user, secDetail(e.detail)].filter(Boolean).join(" · ");
+        return `<div class="sec-item sec-lv-${esc(e.level || "info")}">
+          <div class="sec-item-main"><b>${e.level === "info" ? "" : WARN_ICON + " "}${esc(name)}</b><span class="sec-meta">${esc(meta)}</span></div></div>`;
+      }).join("") : `<div class="gcard-meta">${esc(t("sec.log_empty"))}</div>`;
+    };
+    document.querySelectorAll("[data-sec-filter]").forEach(b => {
+      b.setAttribute("aria-pressed", String(b.dataset.secFilter === _secFilter));
+      b.onclick = () => {
+        _secFilter = b.dataset.secFilter;
+        document.querySelectorAll("[data-sec-filter]").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+        paintLog();
+      };
+    });
+    paintLog();
   }
 
   // ---- Xác thực 2 lớp (TOTP) ----
@@ -6307,7 +3813,7 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
     if (!head || !body) return;
     let a = {};
     try { a = await (await fetch("/auth/status")).json(); } catch (e) {
-      head.innerHTML = WARN_ICON + " Không đọc được trạng thái."; return;
+      head.innerHTML = WARN_ICON + " " + esc(window.t("cs.tfa_read_err")); return;
     }
     const bao = (m, loi) => { if (st) st.innerHTML = (loi ? WARN_ICON : OK_ICON) + " " + esc(m); };
 
@@ -6316,15 +3822,15 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
     // Nói thẳng thay vì hiện "Chưa bật" như trước: chủ bật 2FA mà thấy "Chưa bật" là
     // tưởng cập nhật đè mất, còn thực tế cổng đăng nhập đang đòi mã khôi phục.
     if (a.totp_broken) {
-      head.innerHTML = WARN_ICON + " <b>Đang bật nhưng khoá bị lỗi.</b> Máy chủ không giải mã được "
-        + "khoá 2FA (file <code>.secret_key</code> trong thư mục state bị mất hoặc đổi). "
-        + "Mã 6 số từ app KHÔNG dùng được nữa - đăng nhập tạm bằng <b>mã khôi phục</b>. "
-        + "Bấm nút dưới để bật lại với khoá mới (mục cũ trong app Authenticator sẽ hết hiệu lực).";
-      body.innerHTML = `<div class="js-actions"><button class="gcard-btn" id="tfaOn">Bật lại xác thực 2 lớp</button></div>`;
+      head.innerHTML = WARN_ICON + " <b>" + esc(window.t("cs.tfa_broken_a")) + "</b> " + esc(window.t("cs.tfa_broken_b"))
+        + " <code>.secret_key</code> " + esc(window.t("cs.tfa_broken_c"))
+        + " <b>" + esc(window.t("cs.tfa_broken_d")) + "</b>. "
+        + esc(window.t("cs.tfa_broken_e"));
+      body.innerHTML = `<div class="js-actions"><button class="gcard-btn" id="tfaOn">${esc(window.t("cs.tfa_reenable"))}</button></div>`;
       const nutBatLai = document.getElementById("tfaOn");
       if (nutBatLai) nutBatLai.onclick = async () => {
         const r = await (await fetch("/auth/2fa/start", { method: "POST" })).json();
-        if (!r.ok) { bao(r.error || "Không bắt đầu được.", true); return; }
+        if (!r.ok) { bao(r.error || window.t("cs.tfa_start_err"), true); return; }
         batLuong2Fa(body, r, bao, rootEl);
       };
       return;
@@ -6332,34 +3838,36 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
 
     if (a.totp_enabled) {
       const con = Number(a.totp_recovery_left || 0);
-      head.innerHTML = ic("shield") + " <b>Đang bật.</b> Mỗi lần đăng nhập sẽ hỏi thêm mã 6 số."
-        + ` Còn <b>${con}</b> mã khôi phục.`
-        + (con <= 2 ? ' <span class="tfa-warn">Sắp hết - nên tạo bộ mới.</span>' : "");
+      head.innerHTML = ic("shield") + " <b>" + esc(window.t("cs.tfa_on_a")) + "</b> " + esc(window.t("cs.tfa_on_b"))
+        + ` ${esc(window.t("cs.tfa_rec_pre"))} <b>${con}</b> ${esc(window.t("cs.tfa_rec_left"))}`
+        + (con <= 2 ? ' <span class="tfa-warn">' + esc(window.t("cs.tfa_rec_low")) + '</span>' : "");
       body.innerHTML = `
-        <label class="js-lbl">Mật khẩu (xác nhận là chính bạn)</label>
-        <input class="js-input" id="tfaPw" type="password" placeholder="Mật khẩu đang dùng">
-        <label class="js-lbl">Mã 6 số (chỉ cần khi TẮT)</label>
-        <input class="js-input" id="tfaCode" inputmode="numeric" placeholder="Mã đang hiện, hoặc mã khôi phục">
+        <label class="js-lbl">${esc(window.t("cs.tfa_pw_lbl"))}</label>
+        <form class="cred-form" onsubmit="return false">
+        <input class="js-input" id="tfaPw" type="password" placeholder="${esc(window.t("cs.ac_cur_pw_ph"))}">
+        <label class="js-lbl">${esc(window.t("cs.tfa_code_lbl"))}</label>
+        <input class="js-input" id="tfaCode" inputmode="numeric" placeholder="${esc(window.t("cs.tfa_code_ph"))}">
+        </form>
         <div class="js-actions">
-          <button class="gcard-btn" id="tfaRegen">Tạo bộ mã khôi phục mới</button>
-          <button class="gcard-btn ghost" id="tfaOff">Tắt 2 lớp</button>
+          <button class="gcard-btn" id="tfaRegen">${esc(window.t("cs.tfa_regen"))}</button>
+          <button class="gcard-btn ghost" id="tfaOff">${esc(window.t("cs.tfa_off"))}</button>
         </div>`;
       document.getElementById("tfaRegen").onclick = async () => {
         const pw = document.getElementById("tfaPw").value;
-        if (!pw) { bao("Nhập mật khẩu trước.", true); return; }
+        if (!pw) { bao(window.t("cs.tfa_need_pw"), true); return; }
         const fd = new FormData(); fd.append("password", pw);
         const r = await (await fetch("/auth/2fa/recovery", { method: "POST", body: fd })).json();
-        if (!r.ok) { bao(r.error || "Lỗi.", true); return; }
-        hienMaKhoiPhuc(body, r.recovery, "Bộ mã CŨ vừa hết hiệu lực. Đây là bộ mới:");
-        bao("Đã tạo bộ mã khôi phục mới.");
+        if (!r.ok) { bao(r.error || window.t("cs.ac_err_dot"), true); return; }
+        hienMaKhoiPhuc(body, r.recovery, window.t("cs.tfa_regen_note"));
+        bao(window.t("cs.tfa_regen_ok"));
       };
       document.getElementById("tfaOff").onclick = async () => {
-        if (!confirm("Tắt xác thực 2 lớp? Từ đó chỉ còn mật khẩu bảo vệ VMOS.")) return;
+        if (!confirm(window.t("cs.tfa_off_confirm"))) return;
         const fd = new FormData();
         fd.append("password", document.getElementById("tfaPw").value);
         fd.append("code", document.getElementById("tfaCode").value.trim());
         const r = await (await fetch("/auth/2fa/disable", { method: "POST", body: fd })).json();
-        if (!r.ok) { bao(r.error || "Lỗi.", true); return; }
+        if (!r.ok) { bao(r.error || window.t("cs.ac_err_dot"), true); return; }
         renderTfa(rootEl);
       };
       return;
@@ -6368,12 +3876,12 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
     // Chưa bật. `totp_suggested` = lúc cài người dùng đã CHỌN bật 2FA (install.sh ghi cờ vào
     // .env), nên nói rõ ra thay vì để họ tự nhớ mình đã chọn gì mấy phút trước.
     head.innerHTML = a.totp_suggested
-      ? ic("shield") + " <b>Bạn đã chọn bật 2 lớp lúc cài.</b> Bấm Bật để quét QR và hoàn tất."
-      : ic("shield") + " Chưa bật. Bật thì mật khẩu lộ ra ngoài cũng chưa đủ để vào được VMOS.";
-    body.innerHTML = `<div class="js-actions"><button class="gcard-btn" id="tfaOn">Bật xác thực 2 lớp</button></div>`;
+      ? ic("shield") + " <b>" + esc(window.t("cs.tfa_sug_a")) + "</b> " + esc(window.t("cs.tfa_sug_b"))
+      : ic("shield") + " " + esc(window.t("cs.tfa_off_note"));
+    body.innerHTML = `<div class="js-actions"><button class="gcard-btn" id="tfaOn">${esc(window.t("cs.tfa_on_btn"))}</button></div>`;
     document.getElementById("tfaOn").onclick = async () => {
       const r = await (await fetch("/auth/2fa/start", { method: "POST" })).json();
-      if (!r.ok) { bao(r.error || "Không bắt đầu được.", true); return; }
+      if (!r.ok) { bao(r.error || window.t("cs.tfa_start_err"), true); return; }
       batLuong2Fa(body, r, bao, rootEl);
     };
   }
@@ -6382,19 +3890,16 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
   // khoá cũ hỏng (mất .secret_key) - hai cửa phải ra cùng một luồng, không chép đôi.
   function batLuong2Fa(body, r, bao, rootEl) {
     body.innerHTML = `
-      <div class="tfa-setup">
-        <div class="tfa-qr">${r.qr_svg || '<div class="gcard-meta">Máy chủ chưa cài segno nên không vẽ được QR - nhập tay khoá bên dưới.</div>'}</div>
-        <div class="tfa-setup-copy">
-        <div class="tfa-step"><b>1.</b> Mở app Authenticator (Google Authenticator, Microsoft
-          Authenticator, 1Password, Bitwarden... cái nào cũng được) rồi quét mã QR.</div>
-        <div class="tfa-step"><b>2.</b> Quét không được thì nhập tay khoá này:
+      <div class="tfa-steps">
+        <div class="tfa-step"><b>1.</b> ${esc(window.t("cs.tfa_s1"))}</div>
+        <div class="tfa-qr">${r.qr_svg || '<div class="gcard-meta">' + esc(window.t("cs.tfa_no_qr")) + '</div>'}</div>
+        <div class="tfa-step"><b>2.</b> ${esc(window.t("cs.tfa_s2"))}
           <code class="tfa-secret">${esc(r.secret)}</code></div>
-        <div class="tfa-step"><b>3.</b> Nhập mã 6 số đang hiện trong app để xác nhận:</div>
-        <input class="js-input" id="tfaVerify" inputmode="numeric" placeholder="Mã 6 số">
+        <div class="tfa-step"><b>3.</b> ${esc(window.t("cs.tfa_s3"))}</div>
+        <input class="js-input" id="tfaVerify" inputmode="numeric" placeholder="${esc(window.t("cs.tfa_code6_ph"))}">
         <div class="js-actions">
-          <button class="gcard-btn" id="tfaConfirm">Xác nhận và bật</button>
-          <button class="gcard-btn ghost" id="tfaCancel">Huỷ</button>
-        </div>
+          <button class="gcard-btn" id="tfaConfirm">${esc(window.t("cs.tfa_confirm"))}</button>
+          <button class="gcard-btn ghost" id="tfaCancel">${esc(window.t("common.cancel"))}</button>
         </div>
       </div>`;
     const inp = document.getElementById("tfaVerify");
@@ -6402,12 +3907,10 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
     const xacNhan = async () => {
       const fd = new FormData(); fd.append("code", inp.value.trim());
       const d = await (await fetch("/auth/2fa/enable", { method: "POST", body: fd })).json();
-      if (!d.ok) { bao(d.error || "Mã không đúng.", true); inp.select(); return; }
+      if (!d.ok) { bao(d.error || window.t("cs.tfa_bad_code"), true); inp.select(); return; }
       // Mã khôi phục chỉ hiện ĐÚNG LÚC NÀY. Server giữ bản băm nên không có đường nào xem lại.
-      hienMaKhoiPhuc(body, d.recovery,
-        "Đã bật. Chép 10 mã khôi phục dưới đây ra chỗ an toàn NGAY - chúng chỉ hiện một lần, "
-        + "và là đường vào duy nhất nếu bạn mất điện thoại:");
-      bao("Đã bật xác thực 2 lớp.");
+      hienMaKhoiPhuc(body, d.recovery, window.t("cs.tfa_saved_note"));
+      bao(window.t("cs.tfa_enabled_ok"));
     };
     document.getElementById("tfaConfirm").onclick = xacNhan;
     inp.addEventListener("keydown", (e) => { if (e.key === "Enter") xacNhan(); });
@@ -6420,15 +3923,78 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
         <div class="tfa-rec-note">${esc(loiNhan)}</div>
         <div class="tfa-rec-grid">${(ds || []).map(m => `<code>${esc(m)}</code>`).join("")}</div>
         <div class="js-actions">
-          <button class="gcard-btn" id="tfaCopy">Chép tất cả</button>
-          <button class="gcard-btn ghost" id="tfaDone">Tôi đã lưu xong</button>
+          <button class="gcard-btn" id="tfaCopy">${esc(window.t("cs.tfa_copy_all"))}</button>
+          <button class="gcard-btn ghost" id="tfaDone">${esc(window.t("cs.tfa_done"))}</button>
         </div>
       </div>`;
     document.getElementById("tfaCopy").onclick = async () => {
       try { await navigator.clipboard.writeText((ds || []).join("\n")); } catch (e) {}
-      document.getElementById("tfaCopy").textContent = "Đã chép";
+      document.getElementById("tfaCopy").textContent = window.t("cs.ac_copied");
     };
     document.getElementById("tfaDone").onclick = () => location.reload();
+  }
+
+  // ---- Token API (CLI, scripts) ----
+  // 2026-11-09 (owner): moved from the Account page to the Webhook & API page, tab Token API. A token is a door for
+  // another program (the `javis` CLI, a script, cron) to call Javis, like a webhook, not part of the owner's own sign-in.
+  function renderTokenPanel(box) {
+    if (!box) return;
+    box.innerHTML = `
+      <div class="cview-section">
+        <div class="gcard-meta tk-intro">${infoPair(`${esc(window.t("cs.ac_tk_intro_a"))} <b>Javis CLI</b> ${esc(window.t("cs.ac_tk_intro_b"))}`)}</div>
+        <div class="gcard" style="max-width:560px">
+          <label class="js-lbl">${esc(window.t("cs.ac_tk_name"))}</label>
+          <input class="js-input" id="tkName" placeholder="${esc(window.t("cs.ac_tk_name_ph"))}">
+          <label class="js-lbl">${esc(window.t("cs.ac_tk_scope"))}</label>
+          <select class="js-input" id="tkScope">
+            <option value="chat">${esc(window.t("cs.ac_tk_scope_chat"))}</option>
+            <option value="full">${esc(window.t("cs.ac_tk_scope_full"))}</option>
+          </select>
+          <div class="js-actions"><button class="gcard-btn" id="tkCreate">${esc(window.t("cs.ac_tk_create"))}</button></div>
+          <div class="gcard-meta" id="tkStatus"></div>
+          <div id="tkNew"></div>
+          <div id="tkList" class="tk-list"></div>
+          <div class="tk-docs">
+            <a href="https://git.javisos.com/javis-os/blob/docs/24-cli-terminal.md" target="_blank" rel="noopener">${esc(window.t("cs.ac_doc_cli"))} ↗</a>
+            <a href="https://git.javisos.com/javis-os/blob/docs/14-bao-mat-tai-khoan.md" target="_blank" rel="noopener">${esc(window.t("cs.ac_doc_sec"))} ↗</a>
+          </div>
+        </div>
+      </div>
+`;
+    renderTokens();
+    document.getElementById("tkCreate").onclick = async () => {
+      const st = document.getElementById("tkStatus");
+      st.textContent = window.t("cs.ac_creating");
+      const fd = new FormData();
+      fd.append("name", document.getElementById("tkName").value.trim());
+      fd.append("scope", document.getElementById("tkScope").value);
+      let r;
+      try { r = await (await fetch("/auth/tokens", { method: "POST", body: fd })).json(); }
+      catch (e) { st.innerHTML = WARN_ICON + " " + esc(window.t("cs.ch_net_err")); return; }
+      if (!r.ok) { st.innerHTML = Icons.warn(r.error || window.t("cs.ac_tk_fail")); return; }
+      st.textContent = "";
+      document.getElementById("tkName").value = "";
+      // Bản thô hiện ĐÚNG một lần. Trên đĩa chỉ còn bản băm nên không có đường nào xem lại,
+      // và nói thẳng điều đó ra ngay tại đây thay vì để người dùng phát hiện lúc F5.
+      document.getElementById("tkNew").innerHTML = `
+        <div class="tk-new">
+          <div class="tk-new-hd">${OK_ICON} ${esc(window.t("cs.ac_tk_new_hd"))}</div>
+          <code class="tk-code" id="tkRaw">${esc(r.token || "")}</code>
+          <div class="js-actions">
+            <button class="gcard-btn" id="tkCopy">Copy</button>
+            <button class="gcard-btn ghost" id="tkHide">${esc(window.t("cs.ac_tk_hide"))}</button>
+          </div>
+          <div class="gcard-meta">${esc(window.t("cs.ac_tk_paste"))} <code>javis login ${esc(location.origin)} --token &lt;token&gt;</code></div>
+          <div class="gcard-meta">${esc(window.t("cs.ac_tk_nocli"))} <code>pip install javis-cli</code> · <a class="tk-doclink" href="https://git.javisos.com/javis-os/blob/docs/24-cli-terminal.md" target="_blank" rel="noopener">${esc(window.t("cs.ac_tk_seedoc"))} ↗</a></div>
+        </div>`;
+      document.getElementById("tkCopy").onclick = () => {
+        const c = document.getElementById("tkCopy");
+        try { navigator.clipboard.writeText(r.token || ""); c.textContent = window.t("cs.ac_copied"); }
+        catch (e) { c.textContent = window.t("cs.ac_copy_manual"); }
+      };
+      document.getElementById("tkHide").onclick = () => { document.getElementById("tkNew").innerHTML = ""; };
+      renderTokens();
+    };
   }
 
   // Danh sách token. Chỉ có tiền tố + tên: máy chủ không giữ bản thô nên UI cũng không có gì
@@ -6438,25 +4004,25 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
     if (!box) return;
     let d;
     try { d = await (await fetch("/auth/tokens")).json(); }
-    catch (e) { box.innerHTML = `<div class="gcard-meta">${WARN_ICON} Không đọc được danh sách token.</div>`; return; }
+    catch (e) { box.innerHTML = `<div class="gcard-meta">${WARN_ICON} ${esc(window.t("cs.tk_read_err"))}</div>`; return; }
     const ds = d.tokens || [];
-    if (!ds.length) { box.innerHTML = '<div class="gcard-meta">Chưa có token nào.</div>'; return; }
+    if (!ds.length) { box.innerHTML = '<div class="gcard-meta">' + esc(window.t("cs.tk_empty")) + '</div>'; return; }
     box.innerHTML = ds.map(t => {
       const dung = Number(t.last_used_at) > 0
-        ? "dùng lần cuối " + new Date(Number(t.last_used_at) * 1000).toLocaleString(LOC())
-        : "chưa dùng lần nào";
-      const pv = t.scope === "chat" ? "chỉ chat" : "toàn quyền";
+        ? window.t("cs.tk_last_used") + " " + new Date(Number(t.last_used_at) * 1000).toLocaleString(LOC())
+        : window.t("cs.tk_never_used");
+      const pv = window.t(t.scope === "chat" ? "cs.tk_scope_chat" : t.scope === "sync" ? "cs.tk_scope_sync" : "cs.tk_scope_full");
       return `<div class="tk-row">
         <div class="tk-info">
-          <b>${esc(t.name || "không tên")}</b>
-          <span class="tk-meta"><code>${esc(t.prefix || "")}…</code> · ${pv} · ${esc(dung)}</span>
+          <b>${esc(t.name || window.t("cs.tk_noname"))}</b>
+          <span class="tk-meta"><code>${esc(t.prefix || "")}…</code> · ${esc(pv)} · ${esc(dung)}</span>
         </div>
-        <button class="gcard-btn ghost tk-del" data-id="${esc(t.id || "")}">Thu hồi</button>
+        <button class="gcard-btn ghost tk-del" data-id="${esc(t.id || "")}">${esc(window.t("cs.tk_revoke"))}</button>
       </div>`;
     }).join("");
     box.querySelectorAll(".tk-del").forEach(b => {
       b.onclick = async () => {
-        if (!confirm("Thu hồi token này? Máy nào đang dùng nó sẽ mất kết nối ngay.")) return;
+        if (!confirm(window.t("cs.tk_revoke_confirm"))) return;
         const fd = new FormData(); fd.append("id", b.dataset.id || "");
         try { await fetch("/auth/tokens/revoke", { method: "POST", body: fd }); } catch (e) {}
         renderTokens();
@@ -6465,6 +4031,52 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
   }
 
   // ---- Lưu 1 section settings ----
+  // A short status line at the bottom of the screen (0.443.0). The Settings handlers called `toast(...)` but nothing in
+  // this file defined it, so changing the reply language threw a ReferenceError and the "saved" note never showed.
+  // Reuses the `.mp-toast` look from msg-press so every short notice in the app reads the same.
+  let _toastTimer = 0;
+  function toast(text, isError) {
+    const old = document.getElementById("csToast");
+    if (old) old.remove();
+    clearTimeout(_toastTimer);
+    const n = document.createElement("div"), words = String(text || "");
+    n.id = "csToast";
+    n.className = "mp-toast" + (isError ? " is-error" : "");
+    n.setAttribute("role", isError ? "alert" : "status");
+    if (isError) {
+      // 2026-12-14 (owner: the solid red block was hard on the eye): an error is the same dark notice with a warning
+      // mark, the sentence read from the left, and a button to close it.
+      const part = (tag, cls, html) => { const e = document.createElement(tag); e.className = cls; if (html) e.innerHTML = html; return n.appendChild(e); };
+      part("span", "mp-toast-ico", WARN_ICON);
+      part("span", "mp-toast-text").textContent = words;
+      const x = part("button", "mp-toast-x", X_ICON);
+      x.type = "button";
+      x.setAttribute("aria-label", window.t("common.close"));
+      x.onclick = () => n.remove();
+    } else n.textContent = words;
+    // Just above the chat box, and centred on it, while it sits at the foot of the screen: the notice never covers what
+    // is being typed.
+    const box = document.getElementById("hudVoice"), r = box && box.getClientRects().length ? box.getBoundingClientRect() : null;
+    if (r && r.top > window.innerHeight / 2 && r.bottom > window.innerHeight - 160) {
+      n.style.bottom = Math.round(window.innerHeight - r.top + 10) + "px";
+      n.style.left = Math.round(r.left + r.width / 2) + "px";
+    }
+    document.body.appendChild(n);
+    // A plain notice that wraps is made as wide as its longest line: a wrapped box otherwise keeps its full width and
+    // the centred words float in a bar far wider than they are.
+    if (!isError && document.createRange) {
+      const range = document.createRange();
+      range.selectNodeContents(n);
+      const lines = Array.from(range.getClientRects());
+      if (lines.length > 1) n.style.width = Math.ceil(Math.max.apply(null, lines.map(q => q.width))) + 36 + "px";
+    }
+    // A sentence stays long enough to be read: 60 ms a character, 9 s at most.
+    _toastTimer = setTimeout(() => n.remove(), Math.min(9000, Math.max(isError ? 5000 : 2500, words.length * 60)));
+  }
+  // 2026-12-14: files outside this one (sessions-ui.js, file-editor.js) called window.JavisToast, which nothing had ever
+  // set, so their notices never showed. It is this toast.
+  window.JavisToast = toast;
+
   async function saveSetting(section, dataObj) {
     const fd = new FormData();
     fd.append("section", section);
@@ -6475,455 +4087,405 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
     // Đổi model ở trang Models mà thanh model trong chat không đổi theo: hai chỗ đó đọc
     // /settings ở hai thời điểm khác nhau và không ai báo cho ai. Làm mới ngay tại đây để
     // mọi đường đổi model đều đồng bộ, thay vì nhớ gọi ở từng nút.
-    if (section === "model") refreshModelUi();
+    if (section === "model") { forgetModelLists(); refreshModelUi(); }
     return res;
   }
-  if (typeof window !== "undefined") {
-    window.JavisSaveVoiceFastTurn = function (on) { return saveSetting("voice", { fast_turn: !!on }); };
+
+  // The model lists the pickers keep (model-list.js) belong to the keys and gateways as they WERE. After the Models
+  // page changes one (a gateway connected, edited, switched off, removed) the next open of a picker must ask again,
+  // or it shows the old list, or the old "no model list", for minutes after the fix (2026-11-13).
+  function forgetModelLists() {
+    try { if (window.JavisModelList) window.JavisModelList.clearCache(); } catch (e) {}
   }
 
   // Đồng bộ mọi chỗ hiển thị model: thanh chọn model dưới khung chat và badge engine trên
   // đầu hội thoại (badge trong trang chat soi gương từ badge HUD nên chỉ cần làm mới HUD).
   function refreshModelUi() {
     try { if (window.initModelBar) window.initModelBar(); } catch (e) {}
+    // Ô chọn model trong form sửa trợ lý dựng từ /settings, mà form đó giữ bản /settings gần
+    // nhất một lát cho đỡ nặng - vừa đổi model/cắm key xong thì bảo nó quên đi.
+    try { if (window.JavisStudio && window.JavisStudio.quenForm) window.JavisStudio.quenForm(); } catch (e) {}
   }
   if (typeof window !== "undefined") window.JavisRefreshModelUi = refreshModelUi;
 
   // ---- Cất #quickSet (avatar/tên miền/giọng nói) về holder ẩn khi rời trang Cài đặt ----
   // Node giữ nguyên → mọi handler đã gắn ở app.js/branding.js/quick-settings.js vẫn sống.
-  function parkQuickSet() {
+  function parkQuickSet(resetDrafts = false) {
     const qs = document.getElementById("quickSet");
     const holder = document.getElementById("quickSetHolder");
+    if (qs && resetDrafts) {
+      delete qs.dataset.generalReady;
+      qs.querySelectorAll("[data-settings-ready]").forEach(node => delete node.dataset.settingsReady);
+    }
     if (qs && holder && qs.parentNode !== holder) holder.appendChild(qs);
   }
 
-  // ---- Trang Cài đặt: nhúng #quickSet + bộ chọn nhà cung cấp giọng đọc ----
-  // Dòng trạng thái 2FA trong khối "Tài khoản đăng nhập" cũ (#quickSet, index.html).
-  //
-  // Vì sao cần: VMOS có HAI bề mặt cài đặt tài khoản - trang Tài khoản (đủ thứ, gồm cả 2FA)
-  // và khối cũ này nhúng trong trang Cài đặt (chỉ đổi mật khẩu). Ai mở Cài đặt trước sẽ thấy
-  // một khối tài khoản không nhắc gì tới 2FA và kết luận VMOS không có, rồi thôi.
-  //
-  // Đây CHỈ là trạng thái + lối đi. Nút bấm mang data-settings-go="account" nên nó dùng chung
-  // đúng đường chuyển trang với mấy nút còn lại, không tự gọi navigateTo.
-  async function renderTfaRow() {
-    const row = document.getElementById("setTfaRow");
-    if (!row) return;                     // index.html bản cũ (cache) → bỏ qua, không làm sập trang
-    let a = {};
-    try { a = await (await fetch("/auth/status")).json(); } catch (e) { row.hidden = true; return; }
-    // Chưa đặt mật khẩu thì chưa có gì để chồng lớp thứ hai lên. Nói thẳng thứ tự phải làm,
-    // thay vì hiện một nút bấm vào rồi mới biết là chưa tới lượt.
-    if (a.needs_setup) {
-      row.hidden = false;
-      row.innerHTML = `${ic("shield")} Xác thực 2 lớp: <b>đặt mật khẩu trước đã</b> - xong mới bật được.`;
+  // The Settings page (its cards and tabs) lives in console-settings.js (lazy group "settings", 2026-12-13).
+
+  // ---- Trang CHIA SẺ: mọi link công khai đang sống, và nút thu hồi từng cái ----
+  // Vì sao trang này bắt buộc phải có: link chia sẻ không hết hạn và không mật khẩu, ai cầm
+  // cũng xem được. Chỉ tạo được mà không có chỗ nhìn lại toàn bộ thì người dùng sẽ quên mình
+  // đã mở những gì, và một link lỡ gửi nhầm sẽ sống mãi. Chủ dự án nói đúng chỗ đó ngày 18/09.
+  // 2026-11-06 rebuild (owner: "đổi được đường dẫn", "bộ đếm thống kê view", "buton làm thành icon như phong cách trang
+  // nhiệm vụ", "nhớ có cả phân trang", "tự phản biện và tạo lại 1 trang quản lý link hữu dụng hơn"). What the page is
+  // for, in order: see which links are live and who reads them, find one fast, then copy, edit or kill it.
+  // - One low summary row: links, total views, views in the last 7 days.
+  // - Filter chips (all / files / conversations / never viewed) and a sort (newest, most viewed, recently viewed):
+  //   "never viewed" plus "oldest" is how a forgotten link gets found and revoked.
+  // - Row actions are icons like the Tasks page (open, copy, edit, revoke); revoke asks first, it cannot be undone.
+  // - Edit is one dialog for the name AND the custom address (/s/<slug>); the random token keeps working.
+  // Links per page, and the list size from which the search box shows.
+  const SHARE_PER_PAGE = 20;
+  // Ô tìm hiện từ link thứ HAI (chủ repo 20/09: "có thêm tìm kiếm và phân trang nữa nhé").
+  const SHARE_SEARCH_MIN = 1;
+
+  async function renderSharePage(el) {
+    const gen = _renderGen;
+    const state = { query: "", filter: "all", sort: "new", page: 0 };
+    try {
+      const saved = JSON.parse(localStorage.getItem("javis.share.view") || "{}");
+      if (["all", "file", "chat", "unseen"].indexOf(saved.filter) >= 0) state.filter = saved.filter;
+      if (["new", "views", "recent"].indexOf(saved.sort) >= 0) state.sort = saved.sort;
+    } catch (e) {}
+    el.innerHTML = `<div class="pg-loading pg-page">${esc(t("common.loading"))}</div>`;
+    let links = [];
+    try {
+      const r = await fetch("/share/list");
+      const d = await r.json();
+      links = (d && d.items) || [];
+    } catch (e) {
+      el.innerHTML = `<div class="settings-page"><div class="settings-card compact"><p>${esc(t("app.err_net"))}</p></div></div>`;
       return;
     }
-    const con = Number(a.totp_recovery_left || 0);
-    row.hidden = false;
-    // totp_broken đứng TRƯỚC: khoá hỏng mà hiện "chưa bật" là chủ tưởng cập nhật đè mất
-    // 2FA, trong khi thật ra cổng đang đòi mã khôi phục (vụ 16/08).
-    row.innerHTML = a.totp_broken
-      ? `${ic("shield")} Xác thực 2 lớp: <b class="tfa-low">đang bật nhưng khoá bị lỗi</b>`
-        + ` - đăng nhập bằng mã khôi phục, rồi bật lại với khoá mới.`
-        + ` <button class="s-btn" data-settings-go="account">Sửa ngay</button>`
-      : a.totp_enabled
-      ? `${ic("shield")} Xác thực 2 lớp: <b class="tfa-on">đang bật</b>`
-        + ` · còn ${con} mã khôi phục`
-        + (con <= 2 ? ` <b class="tfa-low">(sắp hết)</b>` : "")
-        + ` <button class="s-btn-ghost" data-settings-go="account">Quản lý</button>`
-      : `${ic("shield")} Xác thực 2 lớp: <b class="tfa-off">chưa bật</b>`
-        + ` - bật thì mật khẩu lộ ra ngoài cũng chưa đủ để vào được VMOS.`
-        + ` <button class="s-btn" data-settings-go="account">Bật ngay</button>`;
-  }
+    if (gen !== _renderGen) return;
+    const stats = (m) => m.stats || { views: 0, visitors: 0, last: 0, week: 0, days: [] };
+    const num = (n) => Number(n || 0).toLocaleString();
+    draw();
 
-  async function renderSettings(el) {
-    const gen = _renderGen;               // chốt token: nếu user đổi trang trong lúc await → bỏ render này
-    parkQuickSet();                       // giữ #quickSet an toàn TRƯỚC khi ghi đè cviewBody
-    el.innerHTML = `<div class="cview-placeholder"><div class="ph-ico">${ic("loader", { cls: "ic-xl ic-spin" })}</div><div>${esc(t("common.loading"))}</div></div>`;
-    const s = await freshSettings();
-    if (gen !== _renderGen) return;       // đã sang trang khác → KHÔNG ghi đè trang mới bằng nội dung cũ
-    const v = s.voice || {};
-    const prov = v.tts_provider || "edge";
-    const oaSet = !!(s.model && s.model.openai_api_key_set);
-    const elSet = !!v.elevenlabs_key_set;
-    const model = s.model || {};
-    const telegram = s.telegram || {};
-    const dashboard = s.dashboard || {};
-    const graphOn = dashboard.graph_enabled !== false;
-    const curTheme = (window.javisTheme && window.javisTheme.current)
-      ? window.javisTheme.current()
-      : (document.documentElement.getAttribute("data-theme") === "light" ? "light"
-        : document.documentElement.getAttribute("data-theme") === "neon" ? "neon" : "dark");
-    const stripC2pa = !!((s.image || {}).strip_c2pa);
-    const mainProviderId = model.main?.provider || (model.engine === "openrouter" ? "openrouter" : "anthropic-cli");
-    const mainProvider = (model.providers || []).find(p => p.id === mainProviderId);
-    const engine = mainProvider?.label || ({ "openrouter": "OpenRouter", "openai": "OpenAI API", "openai-oauth": "ChatGPT OAuth", "anthropic-cli": "Claude CLI" }[mainProviderId] || mainProviderId);
-    const currentModel = model.main?.model || (mainProviderId === "openrouter" ? model.openrouter_model : model.claude_model) || t("common.default");
-    const opt = (val, label, cur) => `<option value="${esc(val)}"${val === cur ? " selected" : ""}>${esc(label)}</option>`;
-    const oaVoices = ["alloy", "ash", "ballad", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer", "verse"];
-    // NGÔN NGỮ TRẢ LỜI. Danh sách lấy từ /lang/list (sổ đăng ký phía server) chứ KHÔNG khai
-    // lại ở đây: khai hai nơi thì thêm ngôn ngữ mới lại phải nhớ sửa cả hai, và chỗ bị quên
-    // là chỗ hỏng trong im lặng.
-    const lc = s.locale || {};
-    const langs = (s.lang_list || []);
-    const replyLang = lc.reply_lang || "auto";
-    const uiLang = (window.JavisI18n && JavisI18n.lang()) || "vi";
-    const langHtml = `
-      <div class="qs-block">
-        <div class="popover-label">${esc(t("settings.ui_lang.title"))}</div>
-        <select class="js-input" id="vpUiLang">
-          ${langs.map(l => opt(l.ma, l.ten, uiLang)).join("")}
-        </select>
-        <div class="qs-hint">${esc(t("settings.ui_lang.hint"))}
-          <b>${esc(t("settings.ui_lang.beta"))}</b></div>
-      </div>
-      <div class="qs-block">
-        <div class="popover-label">${esc(t("settings.lang.title"))}</div>
-        <select class="js-input" id="vpReplyLang">
-          ${opt("auto", t("settings.lang.auto"), replyLang)}
-          ${langs.map(l => opt(l.ma, l.ten, replyLang)).join("")}
-        </select>
-        <div class="qs-hint">${esc(t("settings.lang.hint"))}</div>
+    function remember() {
+      try { localStorage.setItem("javis.share.view", JSON.stringify({ filter: state.filter, sort: state.sort })); } catch (e) {}
+    }
+    // Strip marks so "ghi chu" finds "ghi-chú". Declared here, not borrowed: tests run this function on its own.
+    function plain(x) {
+      return String(x || "").normalize("NFD").replace(/[̀-ͯ]/g, "")
+        .replace(/[đĐ]/g, "d").toLowerCase();
+    }
+    // Search by link name, path or custom address; several words must ALL match, to narrow down step by step.
+    function visible() {
+      const words = plain(state.query).trim().split(/\s+/).filter(Boolean);
+      let out = links.filter((m) => {
+        if (state.filter === "file" && m.loai === "hoi_thoai") return false;
+        if (state.filter === "chat" && m.loai !== "hoi_thoai") return false;
+        if (state.filter === "unseen" && stats(m).views > 0) return false;
+        if (!words.length) return true;
+        const hay = plain((m.ten || "") + " " + (m.path || "") + " " + (m.slug || ""));
+        return words.every((w) => hay.indexOf(w) >= 0);
+      });
+      const by = {
+        new: (a, b) => (b.tao_luc || 0) - (a.tao_luc || 0),
+        views: (a, b) => stats(b).views - stats(a).views || (b.tao_luc || 0) - (a.tao_luc || 0),
+        recent: (a, b) => (stats(b).last || 0) - (stats(a).last || 0) || (b.tao_luc || 0) - (a.tao_luc || 0),
+      }[state.sort];
+      return out.slice().sort(by);
+    }
+
+    function draw() {
+      if (!links.length) {
+        el.innerHTML = `<div class="settings-page"><div class="settings-card compact">
+          <p>${esc(t("share.empty"))}</p></div></div>`;
+        return;
+      }
+      const JI = window.JavisInfo;
+      const infoBtn = () => (JI ? JI.btn(t("info.more")) : "");
+      const infoBody = (h) => (JI ? JI.body(h) : '<div class="info-body">' + h + "</div>");
+      const total = links.reduce((s, m) => s + stats(m).views, 0);
+      const week = links.reduce((s, m) => s + stats(m).week, 0);
+      const showSearch = links.length > SHARE_SEARCH_MIN;
+      const chip = (v, key) => `<button type="button" class="share-chip${state.filter === v ? " on" : ""}" data-share-filter="${v}" aria-pressed="${state.filter === v}">${esc(t(key))}</button>`;
+      const opt = (v, key) => `<option value="${v}"${state.sort === v ? " selected" : ""}>${esc(t(key))}</option>`;
+      el.innerHTML = `<div class="settings-page"><div class="settings-card share-card">
+        <div class="share-sum">
+          <span class="share-stat"><b class="share-total">${links.length}</b> ${esc(t("share.live_links"))}</span>
+          <span class="share-stat">${ic("eye")}<b>${num(total)}</b> ${esc(t("share.views"))}</span>
+          <span class="share-stat">${ic("trending-up")}<b>${num(week)}</b> ${esc(t("share.in_7_days"))}</span>
+          ${infoBtn()}
+        </div>
+        ${infoBody(esc(t("share.warn")) + "<br><br>" + esc(t("share.stats_info")))}
+        ${showSearch ? `<input id="shareSearch" class="share-search" type="search" spellcheck="false"
+          autocomplete="off" placeholder="${esc(t("share.search_ph"))}" value="${esc(state.query)}">` : ""}
+        <div class="share-tools">
+          <div class="share-chips" role="group">${chip("all", "share.f_all")}${chip("file", "share.f_file")}${chip("chat", "share.f_chat")}${chip("unseen", "share.f_unseen")}</div>
+          <label class="share-sort">${ic("arrow-up-down")}<select id="shareSort" aria-label="${esc(t("share.sort"))}">${opt("new", "share.s_new")}${opt("views", "share.s_views")}${opt("recent", "share.s_recent")}</select></label>
+        </div>
+        <div class="share-count" id="shareCount"></div>
+        <div class="share-list" id="shareList"></div>
+      </div></div>`;
+      drawList();
+      const box = el.querySelector("#shareSearch");
+      // Typing redraws ONLY the list, never this card, so the box keeps focus and the caret stays put.
+      if (box) box.oninput = () => { state.query = box.value; state.page = 0; drawList(); };
+      el.querySelectorAll("[data-share-filter]").forEach((b) => {
+        b.onclick = () => { state.filter = b.dataset.shareFilter; state.page = 0; remember(); draw(); };
+      });
+      const sel = el.querySelector("#shareSort");
+      if (sel) sel.onchange = () => { state.sort = sel.value; state.page = 0; remember(); drawList(); };
+    }
+
+    // Filter, sort, then page with the shared pager (window.JavisPager, same as Skills and the log panel).
+    function drawList() {
+      const box = el.querySelector("#shareList");
+      if (!box) return;
+      const rows = visible();
+      const count = el.querySelector("#shareCount");
+      if (count) count.textContent = (state.query.trim() || state.filter !== "all")
+        ? t("share.count", { so: rows.length, tong: links.length }) : "";
+      const empty = `<div class="share-empty">${esc(t("share.no_match"))}</div>`;
+      const P = (typeof window !== "undefined" && window.JavisPager) || null;
+      if (P) {
+        P(box, rows, SHARE_PER_PAGE, (page) => page.map(row).join(""), empty,
+          { page: state.page, onPage: (p) => { state.page = p; } });
+      } else {
+        box.innerHTML = rows.length ? rows.map(row).join("") : empty;
+      }
+      // ONE handler on the list box, not one per button: the pager redraws the rows when the page turns, and buttons
+      // wired one by one were dead from page 2 on (bug until 2026-11-06).
+      box.onclick = (e) => {
+        const b = e && e.target && e.target.closest
+          ? e.target.closest("[data-share-revoke],[data-share-copy],[data-share-qr],[data-share-edit]") : null;
+        if (!b || b.disabled) return undefined;
+        if (b.dataset.shareRevoke) return revoke(b);
+        if (b.dataset.shareCopy) return copy(b);
+        if (b.dataset.shareQr) return qr(b.dataset.shareQr);
+        return edit(b.dataset.shareEdit);
+      };
+    }
+
+    function ago(sec) {
+      const s = Math.max(0, Date.now() / 1000 - sec);
+      if (s < 60) return t("share.ago_now");
+      if (s < 3600) return t("share.ago_min", { n: Math.floor(s / 60) });
+      if (s < 86400) return t("share.ago_hour", { n: Math.floor(s / 3600) });
+      if (s < 30 * 86400) return t("share.ago_day", { n: Math.floor(s / 86400) });
+      return when(sec);
+    }
+    function when(sec) {
+      try { return new Date(sec * 1000).toLocaleDateString(); } catch (e) { return ""; }
+    }
+    // 14 bars, oldest first; a bar's height is its share of the busiest day. Only drawn once the link has views.
+    function spark(days) {
+      const top = Math.max.apply(null, (days || []).concat([0]));
+      if (!top) return "";
+      return `<span class="share-spark" title="${esc(t("share.chart"))}" aria-hidden="true">${days.map((n) =>
+        `<i style="height:${n ? Math.max(12, Math.round((n / top) * 100)) : 4}%"${n ? "" : ' class="z"'}></i>`).join("")}</span>`;
+    }
+
+    function row(m) {
+      const url = location.origin + m.url;
+      const name = m.ten || String(m.path || "").split("/").pop() || m.path;
+      const st = stats(m);
+      const chat = m.loai === "hoi_thoai";
+      const where = chat ? ic("messages-square") + " " + esc(t("share.chat_label")) : esc(m.path || "");
+      const seen = st.views
+        ? `<span class="share-views">${ic("eye")}<b>${num(st.views)}</b></span>`
+          + `<span>${esc(t("share.visitors", { n: num(st.visitors) }))}</span>`
+          + `<span>${esc(t("share.week", { n: num(st.week) }))}</span>`
+          + (st.last ? `<span>${esc(t("share.last_seen", { t: ago(st.last) }))}</span>` : "")
+        : `<span class="share-views none">${ic("eye-off")}${esc(t("share.never"))}</span>`;
+      const b = (attr, val, icon, key, cls) => `<button type="button" class="share-ib${cls ? " " + cls : ""}" ${attr}="${esc(val)}" aria-label="${esc(t(key) + ": " + name)}" title="${esc(t(key))}">${ic(icon)}</button>`;
+      return `<div class="share-row" data-token="${esc(m.token)}">
+        <div class="share-info">
+          <div class="share-name">${esc(name)}</div>
+          <div class="share-path">${where}${m.tao_luc ? " · " + esc(when(m.tao_luc)) : ""}</div>
+          <a class="share-url" href="${esc(url)}" target="_blank" rel="noopener">${esc(url)}</a>
+          <div class="share-meta">${seen}${spark(st.days)}</div>
+        </div>
+        <div class="share-acts">
+          <a class="share-ib" href="${esc(url)}" target="_blank" rel="noopener" aria-label="${esc(t("share.a_open") + ": " + name)}" title="${esc(t("share.a_open"))}">${ic("external-link")}</a>
+          ${b("data-share-copy", url, "copy", "share.a_copy")}
+          ${b("data-share-qr", m.token, "qr-code", "share.a_qr")}
+          ${b("data-share-edit", m.token, "pencil", "share.a_edit")}
+          ${b("data-share-revoke", m.token, "trash-2", "share.a_revoke", "bad")}
+        </div>
       </div>`;
-
-    // Nhà cung cấp giọng đọc - gộp NGAY trong nhóm giọng nói (render vào #ttsProviderHost), không tách section riêng.
-    const zt = v.zerotts || {};
-    const ztVoices = Array.isArray(zt.voices) && zt.voices.length
-      ? zt.voices
-      : [{ id: "maichi", name: "Mai Chi", gender: "nu", tags: "" }];
-    const ztCur = v.zerotts_voice || zt.default_voice || "maichi";
-    const ztHint = zt.available
-      ? ""
-      : `<div class="qs-hint">${esc(t("settings.tts_zerotts_missing"))}</div>`;
-    const provHtml = `
-      <div class="qs-block">
-        <div class="popover-label">${esc(t("settings.tts_provider"))}</div>
-        <select class="js-input" id="vpProvider">
-          ${opt("edge", t("settings.tts_edge"), prov)}
-          ${opt("openai", t("settings.tts_openai"), prov)}
-          ${opt("elevenlabs", t("settings.tts_eleven"), prov)}
-          ${opt("zerotts", t("settings.tts_zerotts"), prov)}
-        </select>
-        <div id="vpOpenai" style="display:none">
-          <label class="js-lbl">OpenAI API key ${oaSet ? `<span class="dim">${esc(t("settings.key_set"))}</span>` : ""}</label>
-          <input class="js-input" id="vpOaKey" type="password" placeholder="${esc(t("settings.oa_key_ph"))}">
-          <label class="js-lbl">${esc(t("settings.tts_openai_voice"))}</label>
-          <select class="js-input" id="vpOaVoice">${oaVoices.map(x => opt(x, x, v.openai_tts_voice || "alloy")).join("")}</select>
-        </div>
-        <div id="vpEleven" style="display:none">
-          <label class="js-lbl">ElevenLabs API key ${elSet ? `<span class="dim">${esc(t("settings.key_set"))}</span>` : ""}</label>
-          <input class="js-input" id="vpElKey" type="password" placeholder="${esc(t("settings.eleven_ph"))}">
-          <label class="js-lbl">Voice ID <span class="dim">${esc(t("settings.voice_id_hint"))}</span></label>
-          <input class="js-input" id="vpElVoice" value="${esc(v.elevenlabs_voice || "")}" placeholder="${esc(t("settings.eleven_voice_ph"))}">
-        </div>
-        <div id="vpZerotts" style="display:none">
-          <label class="js-lbl">${esc(t("settings.tts_zerotts_voice"))}</label>
-          <select class="js-input" id="vpZtVoice">${ztVoices.map(x => {
-            const id = x.id || x;
-            const label = x.name ? (x.name + (x.gender ? " (" + x.gender + ")" : "")) : id;
-            return opt(id, label, ztCur);
-          }).join("")}</select>
-          ${ztHint}
-        </div>
-        <div class="js-actions"><button class="gcard-btn" id="vpSave">${esc(t("settings.save_provider"))}</button></div>
-        <div class="gcard-meta" id="vpStatus">${esc(t("settings.tts_using"))} <b>${esc(prov)}</b>. ${esc(t("settings.tts_note"))}</div>
-      </div>`;
-    el.innerHTML = `<div class="settings-page">
-      <details class="settings-group" open id="setMgrSyncGroup" hidden>
-        <summary><span><b>Đồng bộ xuống tenant</b><small>Manager — đẩy skill / agent / workflow chuẩn</small></span><span class="settings-caret">${ic("chevron-down")}</span></summary>
-        <div class="settings-group-body">
-          <div class="settings-card" id="setMgrSyncCard">
-            <div class="settings-card-head"><b>Đồng bộ template</b><span class="gcard-tag">Manager</span></div>
-            <p>Đẩy agents / workflows / skills từ <b>Brain Default</b> của bản manager xuống mọi tenant.
-              Tenant đã sửa file thì giữ nguyên; chỉ cập nhật bản chưa đụng và file mới.
-              Chi tiết: <code>docs/30-nhieu-ban-va-dau-nao.md</code></p>
-            <div class="js-actions">
-              <button class="gcard-btn ghost" id="setMgrSyncDry">Xem trước</button>
-              <button class="gcard-btn" id="setMgrSyncGo">Đồng bộ ngay</button>
-            </div>
-            <div class="gcard-meta" id="setMgrSyncResult"></div>
-          </div>
-        </div>
-      </details>
-
-      <details class="settings-group" open>
-        <summary><span><b>${esc(t("settings.grp_system"))}</b><small>${esc(t("settings.grp_system_sub"))}</small></span><span class="settings-caret">${ic("chevron-down")}</span></summary>
-        <div class="settings-group-body">
-          <div class="settings-status-grid">
-            <div><span>Engine</span><b>${esc(engine)}</b></div>
-            <div><span>Model</span><b>${esc(currentModel)}</b></div>
-            <div><span>Workspace</span><b>${esc(s.workspace_name || "VMOS")}</b></div>
-            <div><span>Telegram</span><b>${esc(telegram.enabled ? t("settings.on") : t("settings.off"))}</b></div>
-          </div>
-          <div class="settings-links">
-            <button data-settings-go="models"><span>◈</span><b>${esc(t("page.models.label"))}</b><small>${esc(t("settings.link_models_sub"))}</small></button>
-            <button data-settings-go="tool_apis"><span>${ic("key")}</span><b>${esc(t("page.tool_apis.label"))}</b><small>${esc(t("settings.link_tool_apis_sub"))}</small></button>
-            <button data-settings-go="channels"><span>${ic("send")}</span><b>${esc(t("page.channels.label"))}</b><small>${esc(t("settings.link_channels_sub"))}</small></button>
-            <button data-settings-go="account"><span>${ic("circle-user")}</span><b>${esc(t("page.account.label"))}</b><small>${esc(t("settings.link_account_sub"))}</small></button>
-            ${window.JAVIS_UPDATES_UI === false ? "" : `<button data-settings-go="logs"><span>${ic("scroll-text")}</span><b>${esc(t("page.logs.label"))}</b><small>${esc(t("settings.link_logs_sub"))}</small></button>`}
-          </div>
-        </div>
-      </details>
-
-      <details class="settings-group" open>
-        <summary><span><b>${esc(t("settings.grp_ui"))}</b><small>${esc(t("settings.grp_ui_sub"))}</small></span><span class="settings-caret">${ic("chevron-down")}</span></summary>
-        <div class="settings-group-body settings-two-col">
-          <div class="settings-card settings-span">
-            <div class="settings-card-head"><b>${esc(t("settings.theme"))}</b></div>
-            <p>${esc(t("settings.theme_desc"))}</p>
-            <div class="theme-picks" id="setThemePicks">
-              <button type="button" class="theme-pick ${curTheme === "dark" ? "on" : ""}" data-theme-set="dark">
-                <span class="theme-pick-preview preview-dark" aria-hidden="true"><span class="sw"></span><span class="sw"></span></span>
-                ${esc(t("settings.theme_dark"))}
-              </button>
-              <button type="button" class="theme-pick ${curTheme === "neon" ? "on" : ""}" data-theme-set="neon">
-                <span class="theme-pick-preview preview-neon" aria-hidden="true"><span class="sw"></span><span class="sw"></span></span>
-                ${esc(t("settings.theme_neon"))}
-              </button>
-              <button type="button" class="theme-pick ${curTheme === "light" ? "on" : ""}" data-theme-set="light">
-                <span class="theme-pick-preview preview-light" aria-hidden="true"><span class="sw"></span><span class="sw"></span></span>
-                ${esc(t("settings.theme_light"))}
-              </button>
-            </div>
-          </div>
-          <div class="settings-card">
-            <div class="settings-card-head"><b>${esc(t("settings.graph"))}</b><span class="gcard-tag">${esc(graphOn ? t("settings.tag_on") : t("settings.tag_off"))}</span></div>
-            <p>${esc(t("settings.graph_desc"))}</p>
-            <div class="js-actions">
-              <button class="gcard-btn ${graphOn ? "ghost" : ""}" id="setGraphToggle">${esc(graphOn ? t("settings.graph_off") : t("settings.graph_on"))}</button>
-            </div>
-          </div>
-          <div class="settings-card">
-            <div class="settings-card-head"><b>${esc(t("settings.migrate"))}</b></div>
-            <p>${esc(t("settings.migrate_desc"))}</p>
-            <button class="gcard-btn ghost" id="setBrainMigrate">${esc(t("settings.migrate_btn"))}</button>
-            <div class="gcard-meta" id="setBrainMigrateResult"></div>
-          </div>
-          <div class="settings-card">
-            <div class="settings-card-head"><b>${esc(t("settings.c2pa"))}</b><span class="gcard-tag">${esc(stripC2pa ? t("settings.c2pa_stripping") : t("settings.c2pa_keeping"))}</span></div>
-            <p>${esc(t("settings.c2pa_desc"))}</p>
-            <div class="js-actions">
-              <button class="gcard-btn ${stripC2pa ? "ghost" : ""}" id="setC2paKeep">${esc(t("settings.c2pa_keep"))}</button>
-              <button class="gcard-btn ${stripC2pa ? "" : "ghost"}" id="setC2paStrip">${esc(t("settings.c2pa_strip"))}</button>
-            </div>
-            <div class="gcard-meta" id="setC2paMeta">${esc(stripC2pa
-              ? t("settings.c2pa_meta_strip")
-              : t("settings.c2pa_meta_keep"))}</div>
-          </div>
-        </div>
-      </details>
-
-      <details class="settings-group" open>
-        <summary><span><b>${esc(t("settings.grp_voice"))}</b><small>${esc(t("settings.grp_voice_sub"))}</small></span><span class="settings-caret">${ic("chevron-down")}</span></summary>
-        <div class="settings-group-body cs-host"></div>
-      </details>
-
-      <details class="settings-group" id="setAutostartSec" style="display:none">
-        <summary><span><b>${esc(t("settings.grp_autostart"))}</b><small>${esc(t("settings.grp_autostart_sub"))}</small></span><span class="settings-caret">${ic("chevron-down")}</span></summary>
-        <div class="settings-group-body">
-          <div class="settings-card compact">
-            <div class="settings-card-head"><b>${esc(t("settings.autostart"))}</b><span class="gcard-tag" id="setAutoTag">…</span></div>
-            <p id="setAutoMeta">${esc(t("settings.checking"))}</p>
-            <button class="gcard-btn ghost" id="setAutoToggle" style="display:none"></button>
-            <div class="gcard-meta" id="setAutoStatus"></div>
-          </div>
-        </div>
-      </details>
-    </div>`;
-    const host = el.querySelector(".cs-host");
-    const qs = document.getElementById("quickSet");
-    if (qs && host) host.appendChild(qs);         // nhúng bộ điều khiển cũ vào trang (giữ handler)
-    const ft = document.getElementById("qsFastTurn");
-    if (ft) {
-      const on = v.fast_turn !== false;
-      ft.checked = on;
-      try { if (typeof voice !== "undefined" && voice.setFastTurn) voice.setFastTurn(on); } catch (e) {}
-      try { localStorage.setItem("javis.fastTurn", on ? "1" : "0"); } catch (e) {}
-    }
-    // Phải chạy TRƯỚC vòng nối [data-settings-go] bên dưới: nút "Bật ngay" nằm trong khối vừa
-    // nhúng, và nó dựa vào chính vòng đó để nối hành động chuyển trang.
-    await renderTfaRow();
-    // Khối tài khoản vừa nhúng do app.js nuôi, và đường vào trang này KHÔNG đi qua
-    // openSettings() - không gọi cái này thì ô "Tài khoản" trống trơn, ô mật khẩu hiện tại
-    // không hiện ra, và nút Lưu tưởng là chưa có tài khoản nên bấm không ăn.
-    if (window.__javisRefreshAuthRow) { try { await window.__javisRefreshAuthRow(); } catch (e) {} }
-    if (window.__javisRefreshExtras) { try { window.__javisRefreshExtras(); } catch (e) {} }  // nạp lại avatar/tên miền
-    const langHost = document.getElementById("replyLangHost");
-    if (langHost) {
-      langHost.innerHTML = langHtml;
-      const sel = document.getElementById("vpReplyLang");
-      if (sel) sel.onchange = async () => {
-        const r = await saveSetting("locale", { reply_lang: sel.value });
-        toast(r && r.ok ? t("settings.lang.saved") : t("settings.save_failed"), !(r && r.ok));
-      };
-      const selUi = document.getElementById("vpUiLang");
-      if (selUi) selUi.onchange = async () => {
-        // Đổi NGAY trên máy này trước, rồi mới lưu lên server. Ngôn ngữ giao diện là lựa chọn
-        // THEO THIẾT BỊ (người dùng mở VMOS từ nhiều máy), nên trải nghiệm phải tức thì và
-        // không được phụ thuộc vào việc gọi mạng có thành công hay không.
-        try { await JavisI18n.setLang(selUi.value); } catch (e) { /* noop */ }
-        await saveSetting("locale", { ui_lang: selUi.value });
-        // Vẽ lại trang Cài đặt bằng từ điển mới - không thì phần khung (tiêu đề nhóm, thẻ,
-        // nút) vẫn tiếng cũ tới lần mở sau, nhìn như đổi ngôn ngữ "không ăn".
-        refreshSettings();
-      };
-    }
-    const provHost = document.getElementById("ttsProviderHost");   // điểm neo trong nhóm giọng nói (index.html)
-    if (provHost) provHost.innerHTML = provHtml;
-
-    const provSel = document.getElementById("vpProvider");
-    if (provSel) {   // guard: thiếu điểm neo (vd cache index.html cũ) thì avatar/tên miền vẫn chạy, không sập trang
-      const showFields = () => {
-        const p = provSel.value;
-        document.getElementById("vpOpenai").style.display = p === "openai" ? "block" : "none";
-        document.getElementById("vpEleven").style.display = p === "elevenlabs" ? "block" : "none";
-        document.getElementById("vpZerotts").style.display = p === "zerotts" ? "block" : "none";
-        // Giọng Hoài My/Nam Minh (+ đa ngôn ngữ) chỉ áp dụng cho Edge. Provider khác chọn giọng ngay trong khối trên
-        // (vpOaVoice / vpElVoice / vpZtVoice) nên ẩn khối này cho gọn. Radio vẫn nằm trong DOM + giữ 'checked'
-        // để app.js đọc input[name=voice] không lỗi; server dùng provider đã lưu nên giá trị này vô hại.
-        const edgeVoice = document.getElementById("edgeVoiceSection");
-        if (edgeVoice) edgeVoice.style.display = p === "edge" ? "" : "none";
-      };
-      provSel.onchange = showFields; showFields();
-
-      const st = document.getElementById("vpStatus");
-      document.getElementById("vpSave").onclick = async () => {
-        st.textContent = t("settings.saving");
-        const data = {
-          tts_provider: provSel.value,
-          openai_tts_voice: document.getElementById("vpOaVoice").value,
-          elevenlabs_voice: document.getElementById("vpElVoice").value.trim(),
-          zerotts_voice: document.getElementById("vpZtVoice").value,
-        };
-        const elKey = document.getElementById("vpElKey").value.trim();
-        if (elKey) data.elevenlabs_key = elKey;
-        const r = await saveSetting("voice", data);
-        const oaKey = document.getElementById("vpOaKey").value.trim();
-        if (oaKey) await saveSetting("model", { openai_api_key: oaKey });   // key OpenAI dùng chung với chat
-        _settings = null;
-        st.innerHTML = r.ok
-          ? OK_ICON + " Đã lưu. Đang dùng: <b>" + esc(provSel.value) + "</b>. Bấm ▶ Nghe thử."
-          : WARN_ICON + " Lỗi lưu.";
-      };
     }
 
-    el.querySelectorAll("[data-settings-go]").forEach(btn => {
-      btn.onclick = () => navigateTo(btn.dataset.settingsGo);
-    });
-    const refreshSettings = () => { _settings = null; renderSettings(el); };
-    const graphToggle = document.getElementById("setGraphToggle");
-    if (graphToggle) graphToggle.onclick = async () => {
-      graphToggle.disabled = true;
-      const next = !graphOn;
-      await saveSetting("dashboard", { graph_enabled: next });
-      graphEnabled = next; recomputeGraph(); refreshSettings();
-    };
-    const themePicks = document.getElementById("setThemePicks");
-    if (themePicks && window.javisTheme) {
-      themePicks.querySelectorAll("[data-theme-set]").forEach(btn => {
-        const name = btn.getAttribute("data-theme-set");
-        if (name === "dark" || name === "neon" || name === "light") {
-          btn.onclick = () => window.javisTheme.set(name, true);
-        }
+    function copy(b) {
+      const url = b.dataset.shareCopy;
+      const done = () => {
+        b.innerHTML = ic("check");
+        b.classList.add("ok");
+        b.title = t("common.copied");
+        setTimeout(() => { b.innerHTML = ic("copy"); b.classList.remove("ok"); b.title = t("share.a_copy"); }, 1400);
+      };
+      writeClipboard(url, done);
+    }
+    // The QR dialog's labelled Copy button: same clipboard path, its own "copied" feedback.
+    function copyText(url, b) {
+      writeClipboard(url, () => {
+        const was = b.innerHTML;
+        b.innerHTML = ic("check") + " " + esc(t("common.copied"));
+        setTimeout(() => { b.innerHTML = was; }, 1400);
       });
     }
-    // Gỡ dấu nguồn gốc AI: hỏi lại một lần khi BẬT (tắt thì cho về thẳng, vì về mặc định
-    // an toàn thì không cần cản). Chỉ đổi ảnh tạo MỚI, ảnh cũ giữ nguyên.
-    const setC2pa = async (strip) => {
-      if (strip && !confirm("Gỡ dấu nguồn gốc AI khỏi ảnh VMOS tạo?\n\n"
-          + "Dấu này cho người xem biết ảnh do AI sinh ra. Gỡ đi thì Facebook thường "
-          + "không gắn nhãn nữa, nhưng nghĩa vụ công bố nội dung AI vẫn thuộc về bạn "
-          + "với tư cách người đăng.\n\nChỉ áp dụng cho ảnh tạo từ giờ trở đi.")) return;
-      await saveSetting("image", { strip_c2pa: !!strip });
-      refreshSettings();
-    };
-    const c2paKeep = document.getElementById("setC2paKeep");
-    const c2paStrip = document.getElementById("setC2paStrip");
-    if (c2paKeep) c2paKeep.onclick = () => setC2pa(false);
-    if (c2paStrip) c2paStrip.onclick = () => setC2pa(true);
+    function writeClipboard(url, done) {
+      // execCommand fallback: navigator.clipboard does not exist over plain HTTP on a LAN.
+      if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(url).then(done).catch(() => {});
+      } else {
+        const o = document.createElement("textarea");
+        o.value = url; document.body.appendChild(o); o.select();
+        try { document.execCommand("copy"); done(); } catch (e) {}
+        o.remove();
+      }
+    }
 
-    const migrate = document.getElementById("setBrainMigrate");
-    if (migrate) migrate.onclick = async () => {
-      if (!confirm("Chuẩn hóa cấu trúc brain đang chọn?\n(Có git backup và không ghi đè thư mục đích đã tồn tại.)")) return;
-      migrate.disabled = true; migrate.textContent = "Đang chuẩn hóa…";
-      const fd = new FormData(); fd.append("brain", fbrain());
-      let r = {}; try { r = await (await fetch("/brain/migrate", { method: "POST", body: fd })).json(); }
-      catch (e) { r = { ok: false, error: e.message }; }
-      const result = document.getElementById("setBrainMigrateResult");
-      if (result) result.innerHTML = r.ok
-        ? `${OK_ICON} ${(r.moved || []).length ? "Đã di chuyển: " + (r.moved || []).map(esc).join(", ") : "Brain đã đúng cấu trúc."}${(r.skipped || []).length ? `<br><span class="dim">Bỏ qua: ${(r.skipped || []).map(esc).join("; ")}</span>` : ""}`
-        : WARN_ICON + " " + esc(r.error || "Không chuẩn hóa được.");
-      migrate.disabled = false; migrate.textContent = "Chuẩn hóa brain đang chọn";
-    };
+    // QR of the link's current address (owner, 2026-11-06): drawn by the server (/share/qr, segno), shown big enough to
+    // scan off a screen, with a PNG download for print. Same dialog shell as Edit.
+    function qr(token) {
+      const m = links.find((x) => x.token === token);
+      if (!m) return;
+      const url = location.origin + m.url;
+      const src = (fmt, dl) => "/share/qr?token=" + encodeURIComponent(token) + "&origin=" + encodeURIComponent(location.origin)
+        + "&fmt=" + fmt + (dl ? "&dl=1" : "");
+      const dlg = document.createElement("div");
+      dlg.className = "share-dlg-wrap";
+      dlg.innerHTML = `<div class="share-dlg-scrim" data-dlg="close"></div>
+        <div class="share-dlg share-qr-dlg" role="dialog" aria-modal="true" aria-label="${esc(t("share.qr_title"))}">
+          <div class="share-dlg-h"><b>${esc(m.ten || t("share.qr_title"))}</b>
+            <button type="button" class="share-ib" data-dlg="close" aria-label="${esc(t("common.cancel"))}">${ic("x")}</button></div>
+          <img class="share-qr-img" src="${esc(src("svg"))}" alt="${esc(t("share.qr_title") + ": " + url)}" width="240" height="240">
+          <div class="share-qr-url">${esc(url)}</div>
+          <div class="share-dlg-acts">
+            <button type="button" class="gcard-btn ghost" data-dlg="copy">${ic("copy")} ${esc(t("share.a_copy"))}</button>
+            <a class="gcard-btn" data-dlg="png" href="${esc(src("png", true))}" download>${ic("download")} ${esc(t("share.qr_png"))}</a>
+          </div>
+        </div>`;
+      document.body.appendChild(dlg);
+      const close = () => { document.removeEventListener("keydown", onKey); dlg.remove(); };
+      const onKey = (e) => { if (e.key === "Escape") close(); };
+      document.addEventListener("keydown", onKey);
+      dlg.querySelectorAll('[data-dlg="close"]').forEach((x) => { x.onclick = close; });
+      const cp = dlg.querySelector('[data-dlg="copy"]');
+      if (cp) cp.onclick = () => copyText(url, cp);
+    }
 
-    // Manager = gốc chuẩn: hiện nhóm Đồng bộ ở đầu trang Cài đặt
-    const mgrGroup = document.getElementById("setMgrSyncGroup");
-    bindManagerSyncUI({
-      cardId: "setMgrSyncCard",
-      resultId: "setMgrSyncResult",
-      dryId: "setMgrSyncDry",
-      goId: "setMgrSyncGo",
-    });
-    (async () => {
-      try {
-        const st = await (await fetch("/ops/template-status", { cache: "no-store" })).json();
-        if (mgrGroup && st && st.ok && st.role === "manager") mgrGroup.hidden = false;
-      } catch (e) { /* tenant */ }
-    })();
-
-    const loadAutostart = async () => {
-      const section = document.getElementById("setAutostartSec"); if (!section) return;
-      let j = {}; try { j = await (await fetch("/autostart", { cache: "no-store" })).json(); } catch (e) { return; }
-      if (!j.supported) return;
-      section.style.display = ""; section.open = true;
-      const on = !!j.enabled;
-      document.getElementById("setAutoTag").textContent =
-        on ? (j.ly_do ? "Bật nhưng không chạy" : "Bật") : "Tắt";
-      // Lý do do SERVER tính (`ly_do`), không dựng lại ở đây: cùng trạng thái này hiện ở cả
-      // trang Tổng quan lẫn trang Cài đặt, viết hai bản thì sớm muộn hai bản nói khác nhau.
-      // Bản trước trang này bỏ qua hẳn cờ `stale`, nên cùng một máy hỏng mà hai trang nói khác nhau.
-      document.getElementById("setAutoMeta").innerHTML = (on
-        ? "VMOS tự chạy nền khi bạn đăng nhập Windows; mở <code>localhost:7777</code> để dùng."
-        : "Bật để VMOS tự khởi động ở nền mỗi khi mở máy.")
-        + (j.ly_do ? '<br><span class="dim">' + WARN_ICON + " " + esc(j.ly_do) + "</span>" : "");
-      const button = document.getElementById("setAutoToggle");
-      button.style.display = ""; button.disabled = false; button.textContent = on ? "Tắt tự khởi động" : "Bật tự khởi động";
-      button.onclick = async () => {
-        button.disabled = true; document.getElementById("setAutoStatus").textContent = "Đang lưu…";
-        const fd = new FormData(); fd.append("enabled", on ? "0" : "1");
-        let r = {}; try { r = await (await fetch("/autostart", { method: "POST", body: fd })).json(); } catch (e) { r = { ok: false, error: e.message }; }
-        if (r.ok) { document.getElementById("setAutoStatus").textContent = ""; loadAutostart(); }
-        else { document.getElementById("setAutoStatus").innerHTML = WARN_ICON + " " + esc(r.error || "Lỗi"); button.disabled = false; }
+    // One dialog for the name and the custom address. Phone: a sheet from the bottom (CSS), like the Tasks page.
+    function edit(token) {
+      const m = links.find((x) => x.token === token);
+      if (!m) return;
+      const dlg = document.createElement("div");
+      dlg.className = "share-dlg-wrap";
+      dlg.innerHTML = `<div class="share-dlg-scrim" data-dlg="close"></div>
+        <div class="share-dlg" role="dialog" aria-modal="true" aria-label="${esc(t("share.edit_title"))}">
+          <div class="share-dlg-h"><b>${esc(t("share.edit_title"))}</b>
+            <button type="button" class="share-ib" data-dlg="close" aria-label="${esc(t("common.cancel"))}">${ic("x")}</button></div>
+          <label class="share-fld"><span>${esc(t("share.f_name"))}</span>
+            <input type="text" data-dlg-name="1" maxlength="120" value="${esc(m.ten || "")}" placeholder="${esc(t("share.f_name_ph"))}"></label>
+          <label class="share-fld"><span>${esc(t("share.f_slug"))}</span>
+            <span class="share-slug"><span class="share-slug-pre">/s/</span>
+            <input type="text" data-dlg-slug="1" maxlength="64" spellcheck="false" autocapitalize="off" autocomplete="off" value="${esc(m.slug || "")}" placeholder="${esc(t("share.f_slug_ph"))}"></span></label>
+          <div class="share-dlg-note">${esc(t("share.slug_note"))}</div>
+          <div class="share-dlg-note">${esc(t("share.token_url"))}: <span class="share-tok">${esc(location.origin + (m.token_url || "/s/" + m.token))}</span></div>
+          <div class="share-dlg-err" data-dlg-err="1" role="alert"></div>
+          <div class="share-dlg-acts">
+            <button type="button" class="gcard-btn ghost" data-dlg="close">${esc(t("common.cancel"))}</button>
+            <button type="button" class="gcard-btn" data-dlg="save">${esc(t("common.save"))}</button>
+          </div>
+        </div>`;
+      document.body.appendChild(dlg);
+      const nameIn = dlg.querySelector("[data-dlg-name]");
+      const slugIn = dlg.querySelector("[data-dlg-slug]");
+      const err = dlg.querySelector("[data-dlg-err]");
+      const close = () => { document.removeEventListener("keydown", onKey); dlg.remove(); };
+      const onKey = (e) => {
+        if (e.key === "Escape") close();
+        else if (e.key === "Enter" && e.target && e.target.tagName === "INPUT") save();
       };
-    };
-    loadAutostart();
+      document.addEventListener("keydown", onKey);
+      dlg.querySelectorAll('[data-dlg="close"]').forEach((x) => { x.onclick = close; });
+      const saveBtn = dlg.querySelector('[data-dlg="save"]');
+      if (saveBtn) saveBtn.onclick = () => save();
+      if (nameIn && nameIn.focus) nameIn.focus();
+      async function save() {
+        if (saveBtn) saveBtn.disabled = true;
+        try {
+          const r = await (await fetch("/share/rename", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ token, nhan: nameIn ? nameIn.value : m.ten, slug: slugIn ? slugIn.value : m.slug }),
+          })).json();
+          if (r && r.ok) {
+            m.ten = r.ten; m.slug = r.slug || ""; if (r.url) m.url = r.url;
+            close();
+            drawList();
+            return;
+          }
+          if (err) err.textContent = (r && r.error) || t("share.rename_fail");
+        } catch (e) {
+          if (err) err.textContent = t("share.rename_fail");
+        }
+        if (saveBtn) saveBtn.disabled = false;
+      }
+    }
+
+    async function revoke(b) {
+      const token = b.dataset.shareRevoke;
+      const m = links.find((x) => x.token === token);
+      if (!window.confirm(t("share.revoke_ask", { ten: (m && m.ten) || token }))) return;
+      b.disabled = true;
+      try {
+        await fetch("/share/revoke", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ token }),
+        });
+        links = links.filter((x) => x.token !== token);
+        // Redraw the WHOLE card: the totals drop and the search box may fall under its threshold. The query lives in
+        // `state`, so it survives, and so does the page number (the pager clamps it when the last page empties).
+        draw();
+      } catch (e) { b.disabled = false; }
+    }
+  }
+
+  // The Mascot page and the Settings page itself live in console-settings.js (lazy group "settings", 2026-12-13).
+
+  function uiLangChoices(s) {
+    return (s && (s.ui_lang_list || s.lang_list)) || [];
+  }
+
+  // What the SERVER stores for an interface language. It only knows its own registry (vi, en), and an
+  // unknown code there turns into Vietnamese. A dashboard-only dictionary is therefore stored as
+  // English, the same fallback the dashboard uses for keys that dictionary does not translate yet.
+  function uiLangForServer(ma, s) {
+    const full = (s && s.lang_list) || [];
+    if (full.some(l => l.ma === ma)) return ma;
+    return full.some(l => l.ma === "en") ? "en" : ma;
   }
 
   // ============================================
   // Trang TRÒ CHUYỆN - khung chat toàn khung (mượn node chat của cockpit + sidebar lịch sử)
   // Không nhân đôi bộ máy chat: relocate chính #chatArea/#attachBar/#modelBar/#hudVoice
   // (giữ nguyên mọi handler + WebSocket + streaming đã gắn trong app.js) rồi TRẢ về HUD khi
-  // rời trang. Cùng một cuộc trò chuyện hiển thị ở cả màn VMOS lẫn tab này.
+  // rời trang. Cùng một cuộc trò chuyện hiển thị ở cả màn Javis lẫn tab này.
   // ============================================
-  const CHAT_NODE_IDS = ["chatArea", "bgStrip", "attachBar", "modelBar", "hudVoice", "chatLimitNote"];
+  // attachBar lives INSIDE #hudVoice since 0.153.0, so it is no longer borrowed on its own.
+  // bgStrip left this list on 2026-11-29: it lives in the header status line now, the same on every page.
+  const CHAT_NODE_IDS = ["callBar", "chatArea", "goalBar", "modelBar", "hudVoice"];
   let _chatSlots = [];        // vị trí gốc từng node để trả về đúng chỗ trong HUD
 
   function _injectChatCss() {
     if (document.getElementById("cp-css")) return;
     const css = `
-    body.on-chat .cview-head{ display:none; }
     body.on-chat .cview-body{ padding:0; overflow:hidden; }
     /* Ẩn hẳn THÂN HUD (metrics/graph/panels) khi ở tab chat. cview fade-in 200ms của Alpine
        + canvas WebGL bị đẩy lớp compositing có thể để lộ HUD phía sau (loé orb) lúc mở tab. Giữ
        .hud-top (thanh trên toàn cục) hiển thị. Rời tab (bỏ .on-chat) HUD tự hiện lại + graph thức. */
     body.on-chat .hud-body{ visibility:hidden; }
     .chatpage{ display:flex; height:100%; min-height:0; position:relative; }
-    .chatpage-side{ width:280px; flex:none; display:flex; flex-direction:column; gap:10px;
+    .chatpage-side{ width:var(--cp-side-w, 280px); flex:none; display:flex; flex-direction:column; gap:10px;
       min-height:0; padding:14px 12px; border-right:1px solid var(--glass-brd); background:var(--surface-1); }
-    .chatpage-main{ flex:1 1 auto; min-width:0; display:flex; flex-direction:column; min-height:0; padding:10px 16px 12px; }
+    .chatpage-main{ flex:1 1 auto; min-width:0; display:flex; flex-direction:column; min-height:0; padding:14px 20px 8px; }
     .chatpage-bar{ display:flex; align-items:center; gap:10px; padding:0 4px 10px; flex:none; }
-    /* Chip project lùi hẳn về mép phải: thanh này giờ chỉ còn hai nút bên trái, để chip
-       dính ngay sau chúng thì nó trông như nút thứ ba chứ không phải nhãn của cuộc chat. */
+    /* Chip project lùi hẳn về mép phải, để chip dính ngay sau tên cuộc chat thì nó trông như
+       một nút chứ không phải nhãn của cuộc chat. */
     .chatpage-bar .proj-chip-host{ margin-left:auto; }
     .cp-ico-btn{ background:none; border:1px solid var(--border); color:var(--text2); border-radius:8px;
       padding:4px 10px; cursor:pointer; font-size:14px; line-height:1; }
@@ -6931,17 +4493,19 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
     .cp-ico-btn .ic{ vertical-align:-2px; }
     /* Thu gọn cột Hội thoại/Thư mục như sidebar (chủ yêu cầu 27/08): desktop thu về dải
        hẹp chỉ còn nút mở lại (.side-thu, có nhớ), màn hẹp giữ drawer như cũ. Nút thu nằm
-       ngay góc panel (cùng icon panel-left với nút thu rail); nút lịch sử trên thanh tiêu
-       đề cũng toggle được cùng trạng thái. */
-    .cp-side-toggle{ display:inline-block; }
+       ngay góc panel (cùng icon panel-left với nút thu rail).
+       0.243.0: the clock button on the title bar duplicated that corner button, so on a
+       computer it is gone; on a phone the title bar keeps a panel-left button that opens the
+       drawer, and the same corner button closes it. */
+    .cp-side-toggle{ display:none; }
     .cside-thu-btn, .cside-expand{ display:none; }
+    .chatpage-side .cside-tabs{ padding-right:34px; }
+    .cside-thu-btn{ display:flex; align-items:center; justify-content:center;
+      position:absolute; top:16px; right:10px; width:27px; height:27px; border-radius:7px;
+      border:1px solid var(--border); background:none; color:var(--text3); cursor:pointer; }
+    .cside-thu-btn:hover{ color:var(--accent); border-color:var(--accent); }
     @media (min-width:861px){
       .chatpage-side{ position:relative; }
-      .chatpage-side .cside-tabs{ padding-right:34px; }
-      .cside-thu-btn{ display:flex; align-items:center; justify-content:center;
-        position:absolute; top:16px; right:10px; width:27px; height:27px; border-radius:7px;
-        border:1px solid var(--border); background:none; color:var(--text3); cursor:pointer; }
-      .cside-thu-btn:hover{ color:var(--accent); border-color:var(--accent); }
       .chatpage.side-thu .chatpage-side{ width:46px; padding:14px 8px; align-items:center; overflow:hidden; }
       .chatpage.side-thu .chatpage-side > :not(.cside-expand){ display:none; }
       .chatpage.side-thu .chatpage-side > .cside-expand{ display:flex; align-items:center;
@@ -6949,10 +4513,28 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
         border:1px solid var(--border); background:none; color:var(--text2); cursor:pointer; }
       .chatpage.side-thu .chatpage-side > .cside-expand:hover{ color:var(--accent); border-color:var(--accent); }
     }
-    .cp-min{ display:inline-flex; align-items:center; gap:5px; font-family:var(--font); }
+    /* 0.251.0: conversation name at the start of the bar (beside the drawer button on a phone). Quiet by default (no border, a hairline
+       divider in front) so it reads as the page's heading rather than a third button. It shrinks
+       before the chips on the right do. Hover shows a soft background and the pencil that says a
+       click renames it. Long names end in an ellipsis. */
+    .cp-conv-host{ flex:0 100 auto; min-width:0; display:flex; align-items:center; gap:8px; }
+    .cp-conv-host:empty{ display:none; }
+    .cp-conv-host::before{ content:""; flex:none; width:1px; height:18px; background:var(--border); }
+    .cp-conv{ display:inline-flex; align-items:center; gap:6px; min-width:0; max-width:100%;
+      background:none; border:0; border-radius:8px; padding:4px 8px; margin-left:-4px; cursor:pointer;
+      color:var(--text); font:500 16px/1.3 var(--font); transition:background .15s ease;
+      animation:cpConvIn .22s ease; }
+    .cp-conv-t{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .cp-conv .ic{ flex:none; color:var(--text3); opacity:0; transition:opacity .15s ease; }
+    .cp-conv:hover{ background:var(--surface-1); }
+    .cp-conv:hover .ic, .cp-conv:focus-visible .ic{ opacity:1; }
+    .cp-conv.is-new{ color:var(--text3); font-weight:400; cursor:default; }
+    .cp-conv.is-new:hover{ background:none; }
+    @keyframes cpConvIn{ from{ opacity:0; transform:translateY(2px); } to{ opacity:1; transform:none; } }
+    @media (prefers-reduced-motion:reduce){ .cp-conv{ animation:none; } }
     .chatpage-slot{ flex:1 1 auto; min-height:0; display:flex; flex-direction:column; gap:10px; }
     /* Mở file từ tab Thư mục (desktop): trình sửa bên TRÁI, khung chat co thành CỘT PHẢI
-       y như màn VMOS - hội thoại ở trên, ô nhập dưới đáy cột (chủ chỉnh 27/08: bản xếp
+       y như màn Javis - hội thoại ở trên, ô nhập dưới đáy cột (chủ chỉnh 27/08: bản xếp
        chồng dọc trước đó để chat nằm TRÊN trình sửa theo thứ tự DOM, nhìn ngược). Grid
        đặt chỗ theo ô nên thứ tự DOM không còn quyết định vị trí. Màn hẹp giữ lối cũ:
        trình sửa chiếm chỗ (luật display:none nằm trong khối @media 860px bên dưới),
@@ -6971,28 +4553,28 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
     .cedit-thu-btn svg, .cedit-expand svg{ transform:scaleX(-1); }
     @media (min-width:861px){
       /* Bản 0.47.5 nhét CẢ cụm nhập (file chip + thanh model + ô nhập) vào cột phải 340px
-         nên chật cứng - chủ chỉnh lại: y như màn VMOS, các thanh đó phải TRẢI DÀI TOÀN BỀ
-         RỘNG dưới cùng (ở màn VMOS chúng nằm NGOÀI .hud-body, vắt ngang đáy), chỉ có
+         nên chật cứng - chủ chỉnh lại: y như màn Javis, các thanh đó phải TRẢI DÀI TOÀN BỀ
+         RỘNG dưới cùng (ở màn Javis chúng nằm NGOÀI .hud-body, vắt ngang đáy), chỉ có
          HỘI THOẠI đứng cột phải. Slot tan vào lưới bằng display:contents để từng con của
-         nó tự nhận ô grid riêng. Cột hội thoại 476px khớp màn VMOS (340×1,4). */
+         nó tự nhận ô grid riêng. */
       .chatpage-main.edit-on{ display:grid; column-gap:14px;
-        grid-template-columns:minmax(0,1fr) 476px;
-        grid-template-rows:auto minmax(0,1fr) auto auto auto auto auto; }
+        grid-template-columns:minmax(0,1fr) 340px;
+        grid-template-rows:auto minmax(0,1fr) auto auto auto auto; }
       .chatpage-main.edit-on > .chatpage-bar{ grid-row:1; grid-column:1 / -1; }
       .chatpage-main.edit-on > .chatpage-edit{ grid-row:2; grid-column:1; min-width:0; }
       .chatpage-main.edit-on > .chatpage-slot{ display:contents; }
       .chatpage-main.edit-on > .chatpage-slot > *{ max-width:none; }
       .chatpage-main.edit-on > .chatpage-slot > .transcript{ grid-row:2; grid-column:2;
         min-height:0; overflow-y:auto; border-left:1px solid var(--border); padding-left:12px; }
-      .chatpage-main.edit-on > .chatpage-slot > .bg-strip{ grid-row:3; grid-column:1 / -1; }
       .chatpage-main.edit-on > .chatpage-slot > .attach-bar{ grid-row:4; grid-column:1 / -1; }
       .chatpage-main.edit-on > .chatpage-slot > .model-bar{ grid-row:5; grid-column:1 / -1; }
       .chatpage-main.edit-on > .chatpage-slot > .hud-voice{ grid-row:6; grid-column:1 / -1; }
-      .chatpage-main.edit-on > .chatpage-slot > .chat-limit-note{ grid-row:7; grid-column:1 / -1; margin:0 6px 4px; }
       /* Nút thu khung hội thoại phải - đè lên góc trên-phải cột hội thoại (grid cho phép
          hai item cùng ô; slot display:contents nên không dùng position:absolute được). */
+      /* z-index 6, above the chat outline strip (#chatMarks, z-index 4, chat-marks.js): that strip runs the full height of
+         the right edge, so at 3 it covered this button, a hover opened the outline and a click never reached the button. */
       .chatpage-main.edit-on > .chatpage-slot > .cedit-thu-btn{ display:flex; grid-row:2;
-        grid-column:2; justify-self:end; align-self:start; z-index:3; margin:2px 2px 0 0;
+        grid-column:2; justify-self:end; align-self:start; z-index:6; margin:2px 2px 0 0;
         align-items:center; justify-content:center; width:26px; height:26px; border-radius:7px;
         border:1px solid var(--border); background:var(--bg2); color:var(--text3); cursor:pointer; }
       .chatpage-main.edit-on > .chatpage-slot > .cedit-thu-btn:hover{ color:var(--accent); border-color:var(--accent); }
@@ -7012,30 +4594,25 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
        vô hiệu hoá nút phóng to (hai selector cùng độ ưu tiên, khối này nạp sau nên thắng). */
     .chatpage-edit > .note-editor:not(.ne-full){ position:static; inset:auto; z-index:auto;
       flex:1 1 auto; min-height:0; min-width:0; border-radius:12px; }
-    /* Trước đây trần 900px + căn giữa: cửa sổ Trò chuyện rộng hết màn mà cột chat chỉ một
-       dải hẹp giữa hai khoảng trống. Chủ muốn hội thoại TO, gần full phần còn lại (cột
-       lịch sử 280px vẫn giữ). Không đặt trần pixel; padding của .chatpage-main là khoảng thở. */
-    .chatpage-slot > *{ width:100%; max-width:none; margin-left:0; margin-right:0; }
+    .chatpage-slot > *{ width:100%; max-width:900px; margin-left:auto; margin-right:auto; }
     .chatpage-slot .transcript{ flex:1 1 auto; min-height:0; max-height:none; background:transparent; }
-    /* Bong bóng trên trang này theo bề rộng cột (HUD vẫn 76ch). Chữ 15px vì 12.5px trên
-       cột rộng trông như chữ chú thích. User không bung full để câu ngắn không thành thanh. */
-    .chatpage-slot .msg-javis .bubble{ max-width:100%; font-size:15px; }
-    .chatpage-slot .msg-user .bubble{ max-width:min(78%, 72ch); font-size:15px; }
-    /* Khung nhập giữ NGUYÊN bộ mặt của thanh nhập ở màn VMOS (--bg2 + bo 18px). Trước đây
+    /* Khung nhập giữ NGUYÊN bộ mặt của thanh nhập ở màn Javis (--bg2 + bo 18px). Trước đây
        gõ cứng rgba(24,24,34,.6) nên tông sáng lòi ra một dải xám đen giữa nền giấy. */
-    .chatpage-slot .hud-voice{ background:var(--bg2); border:1px solid var(--border); border-radius:18px; }
+    .chatpage-slot .hud-voice{ background:var(--bg2); border:1px solid var(--border); border-radius:24px; }
     .chatpage-slot .attach-bar{ flex:none; }
-    /* Màn hẹp: cả hàng tiêu đề phải nằm gọn MỘT dòng. Trước đây tiêu đề "Trò chuyện với VMOS"
+    /* Màn hẹp: cả hàng tiêu đề phải nằm gọn MỘT dòng. Trước đây tiêu đề "Trò chuyện với Javis"
        xuống bốn dòng và chữ "Thu nhỏ" xuống hai dòng, đẩy khung chat tụt hẳn xuống - chủ repo
-       chụp lại đúng cảnh đó. Nay hàng này nhẹ hẳn: tiêu đề tĩnh và nhãn engine đều đã bỏ, chỉ
-       còn hai nút (rút về icon) và chip project ở mép phải (tự cắt, xem style.css). */
+       chụp lại đúng cảnh đó. Nay hàng này nhẹ hẳn: tiêu đề tĩnh, nhãn engine và nút "Thu nhỏ" về
+       màn Javis đều đã bỏ (nút này bỏ 28/11/2026: bộ não không còn là trang chính, và nó chiếm chỗ
+       khiến nút mục lục dính vào chip project), chỉ còn nút mở ngăn hội thoại, tên cuộc chat và
+       chip project ở mép phải (tự cắt, xem style.css). */
     @media (max-width:860px){
       /* Màn hẹp không đủ chỗ xếp chồng trình sửa + chat → trình sửa chiếm chỗ như cũ. */
       .chatpage-main.edit-on > .chatpage-slot{ display:none; }
       .chatpage-bar{ gap:6px; min-width:0; }
-      .cp-min span{ display:none; }
-      .cp-min{ padding:4px 8px; }
-      .cp-side-toggle{ display:inline-block; }
+      .cp-side-toggle{ display:inline-flex; align-items:center; padding:4px 8px; }
+      .cside-thu-btn{ width:34px; height:34px; top:12px; }
+      .chatpage-side .cside-tabs{ padding-right:42px; }
       .chatpage-side{ position:absolute; left:0; top:0; bottom:0; z-index:6; width:min(84vw,300px);
         transform:translateX(-105%); transition:transform .2s ease; box-shadow:10px 0 40px var(--shadow-veil); background:var(--bg); }
       .chatpage.side-open .chatpage-side{ transform:none; }
@@ -7102,23 +4679,124 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
   }
   // ===== Cho tab "Thư mục" của khung chat MƯỢN chính panel Vault =====
   // Không dựng lại cây thứ hai. Bản đầu của tính năng này viết hẳn một module cây riêng, và
-  // chủ repo chỉ ra ngay: "sao không bê nguyên cái cây y hệt bên VMOS sang mà phải dựng lại".
+  // chủ repo chỉ ra ngay: "sao không bê nguyên cái cây y hệt bên Javis sang mà phải dựng lại".
   // Đúng - cây Vault đã có sẵn tìm theo tên/nội dung, tạo file, tạo thư mục, làm mới, tô sáng
   // file đang mở. Dựng bản thứ hai là chép lại từng đó thứ rồi để hai bản trôi lệch nhau.
   // Mượn node y như cách trang này vẫn mượn #chatArea: cùng một cây, chỉ đổi chỗ đứng.
   // ===== Trình sửa file đứng TRÊN khung chat khi mở file từ tab Thư mục =====
   // Ở màn chính, trình sửa là lớp nổi đè lên visual não - chỗ đó rỗng nên đè là hợp lý. Ở
   // trang Trò chuyện, desktop XẾP CHỒNG: trình sửa trên, khung chat rút gọn ở dưới - chủ
-  // repo đổi ý 27/08 (trước đó muốn ẩn hẳn): vừa sửa file vừa nhắn VMOS về file đó.
+  // repo đổi ý 27/08 (trước đó muốn ẩn hẳn): vừa sửa file vừa nhắn Javis về file đó.
   // Màn hẹp vẫn ẩn hẳn khung chat vì không đủ chỗ. Xem khối CSS .chatpage-main.edit-on.
   // Vẫn MƯỢN chính #noteEditor chứ không dựng trình sửa thứ hai - cùng lý do với cây Vault.
   // `into` = khung sẽ mượn trình sửa. Bỏ trống = khung của trang Trò chuyện (#chatPageEdit).
   // Từ 0.33.4 trang Tệp tin cũng mượn chính node này (#fmEdit) thay vì bật popup riêng - một
   // trình sửa duy nhất cho cả app, không có bản nghèo hơn ở góc nào nữa.
   let _neSlot = null;
+  // ============================================================
+  // Cột trái của .chatpage: MỘT bản luật cho mọi trang dùng khung này
+  // ============================================================
+  //
+  // Trang Trò chuyện và trang Code dùng CHUNG bộ lớp `.chatpage*`, nhưng trước 0.64.13 mỗi
+  // trang tự viết phần bật/tắt cột trái, và trang Code viết sai: nó `toggle("side-thu")` -
+  // lớp THU GỌN của máy tính - trong khi màn hẹp chỉ hiểu lớp `side-open`. Kết quả trên điện
+  // thoại là bấm nút lịch sử mà không có gì xảy ra (chủ repo báo 23/09, dựng lại được ở 390px:
+  // sau cú bấm, cột trái vẫn nằm ở x = -315).
+  //
+  // Nên phần này thành MỘT hàm dùng chung. Trang nào cũng gọi nó thì không còn chỗ để hai bản
+  // trôi lệch nhau - đúng lý lẽ mà chính coding.js đã viết khi nó quyết định mượn bộ lớp
+  // `.chatpage*` thay vì chép ra bộ thứ hai.
+  //
+  //   page: node `.chatpage`    sideEl: node cột trái    slot: khung nội dung (có thể null)
+  //
+  // Trả về hàm `bat()` để nút bật/tắt của trang gọi: màn hẹp thì mở/đóng ngăn kéo, máy tính
+  // thì thu/mở cột và nhớ lựa chọn.
+  // Xoay ngang / đổi cỡ cửa sổ: ngăn kéo đang mở mà nhảy sang bố cục máy tính thì lớp
+  // `side-open` treo lại vô nghĩa. Dọn luôn cho sạch.
+  //
+  // ONE listener for every page built on `.chatpage` (2026-11-12), looking the open drawers up when the width changes.
+  // It used to be added on every render, and the browser keeps a MediaQueryList that has a listener for as long as the
+  // document lives, so each closure held that render's whole page: every visit to Chat leaked its DOM (measured after a
+  // forced garbage collection: 1,461 nodes and 167 listeners per visit, 336 nodes per visit to Coding).
+  let _narrowWatchOn = false;
+  function _watchNarrowOnce() {
+    if (_narrowWatchOn) return;
+    _narrowWatchOn = true;
+    try {
+      window.matchMedia("(max-width: 860px)").addEventListener("change", (e) => {
+        if (e.matches) return;
+        document.querySelectorAll('[data-cot-trai-da-neo="1"].side-open').forEach((p) => p.classList.remove("side-open"));
+      });
+    } catch (e) {}
+  }
+  function _neoCotTrai(page, sideEl, slot) {
+    if (!page || page.dataset.cotTraiDaNeo === "1") return function () {};
+    page.dataset.cotTraiDaNeo = "1";
+    const hep = () => window.matchMedia("(max-width: 860px)").matches;
+    const dong = () => { if (hep()) page.classList.remove("side-open"); };
+    // BA đường đóng, và cả ba đều cần: chạm nội dung, chạm nền mờ, chạm một mục trong danh
+    // sách. Thiếu đường nền mờ thì lúc trình sửa chiếm chỗ khung chat, ngăn kéo dính cứng
+    // giữa màn hình không cách nào đóng (lỗi thật 01/09).
+    if (slot) slot.addEventListener("click", dong);
+    page.addEventListener("click", (e) => { if (e.target === page) dong(); });
+    if (sideEl) sideEl.addEventListener("click", (e) => { if (e.target.closest(".cside-item")) dong(); });
+    _watchNarrowOnce();
+    return function bat() {
+      if (hep()) { page.classList.toggle("side-open"); return; }
+      const thu = !page.classList.contains("side-thu");
+      page.classList.toggle("side-thu", thu);
+      try { localStorage.setItem("javis_chatside_thu", thu ? "1" : "0"); } catch (e) {}
+    };
+  }
+  if (typeof window !== "undefined") window.JavisNeoCotTrai = _neoCotTrai;
+
+  // 0.243.0 (owner, 20/10/2026): the clock button on the title bar did exactly what the
+  // panel-left button in the column corner does, so the column now has ONE pair of buttons:
+  // collapse in its corner, expand on the narrow strip left behind. On a phone the column is
+  // a drawer, so the same corner button closes the drawer and the title bar keeps only a
+  // panel-left button to open it (CSS hides that one on a computer).
+  // Call AFTER JavisChatSide.mount: mount rewrites the column's innerHTML and would drop them.
+  function _setSideFolded(page, folded) {
+    page.classList.toggle("side-thu", folded);
+    try { localStorage.setItem("javis_chatside_thu", folded ? "1" : "0"); } catch (e) {}
+  }
+  function _addSideFoldButtons(page, sideEl) {
+    if (!page || !sideEl) return;
+    sideEl.querySelectorAll(":scope > .cside-thu-btn, :scope > .cside-expand").forEach((n) => n.remove());
+    const narrow = () => window.matchMedia("(max-width: 860px)").matches;
+    const foldBtn = document.createElement("button");
+    foldBtn.className = "cside-thu-btn"; foldBtn.type = "button";
+    foldBtn.title = window.t("cs.cp_side_collapse"); foldBtn.dataset.i18nTitle = "cs.cp_side_collapse";
+    foldBtn.setAttribute("aria-label", foldBtn.title); foldBtn.dataset.i18nAria = "cs.cp_side_collapse";
+    foldBtn.innerHTML = ic("panel-left");
+    foldBtn.onclick = () => {
+      if (narrow()) page.classList.remove("side-open");
+      else _setSideFolded(page, true);
+    };
+    const openBtn = document.createElement("button");
+    openBtn.className = "cside-expand"; openBtn.type = "button";
+    openBtn.title = window.t("cs.cp_side_expand"); openBtn.dataset.i18nTitle = "cs.cp_side_expand";
+    openBtn.setAttribute("aria-label", openBtn.title); openBtn.dataset.i18nAria = "cs.cp_side_expand";
+    openBtn.innerHTML = ic("panel-left");
+    openBtn.onclick = () => _setSideFolded(page, false);
+    sideEl.appendChild(foldBtn); sideEl.appendChild(openBtn);
+  }
+  if (typeof window !== "undefined") window.JavisSideFoldButtons = _addSideFoldButtons;
+
   function _borrowNoteEditor(into) {
     const ed = document.getElementById("noteEditor");
-    into = into || document.getElementById("chatPageEdit");
+    // Bỏ trống `into` = tự tìm khung của trang ĐANG mở. Có HAI trang mượn khung chat và cùng
+    // mang lớp body.on-chat: Trò chuyện (#chatPageEdit) và Cộng sự (#wsEdit). Trước 0.59.2 chỗ
+    // này tra cứng #chatPageEdit, nên ở trang Cộng sự `into` là null và cú bấm vào một file .md
+    // trong chat LẶNG LẼ không làm gì - không lỗi, không toast, chỉ là không có gì mở ra.
+    // Khung nào nhận trình sửa thì TỰ KHAI bằng `data-ne-host`, thay cho danh sách id viết
+    // cứng ở đây. Danh sách cứng đã cắn hai lần đúng một kiểu: trang Cộng sự (0.59.2) rồi
+    // trang Coding (0.63.4) mở file ra LẶNG LẼ không có gì xảy ra, vì tên khung của trang mới
+    // không có trong danh sách. Không lỗi, không toast, nên rất khó đoán ra.
+    // The Teams page (2026-11-15) bit a third time the same way: no frame at all, so the editor opened behind the page.
+    // It now has its own frame, and openVaultPath sends any page without one to the popup editor (_neCanDock).
+    // Mỗi lúc chỉ một trang dựng trong cviewBody nên chỉ có tối đa một khung mang dấu này.
+    into = into || document.querySelector("[data-ne-host]");
     if (!ed || !into) return false;
     if (!_neSlot) _neSlot = { node: ed, parent: ed.parentNode, next: ed.nextSibling };
     into.appendChild(ed);
@@ -7165,33 +4843,60 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
     _vaultSlot = null;
   }
   if (typeof window !== "undefined") {
+    window.JavisSetupConnect = (provider, panel, done) => {
+      const complete = () => { if (panel.isConnected) done(); };
+      const message = panel.appendChild(document.createElement("div"));
+      if (provider === "openai-oauth") {
+        message.id = "oauthMsg";
+        return _goiNhom("models", () => window.JavisConsoleModels.startOauthLogin(panel, complete));
+      }
+      message.id = "cliTokMsg";
+      return _goiNhom("models", () => window.JavisConsoleModels.startClaudeToken(panel, panel, "signin", "", complete));
+    };
     window.JavisVaultPanel = { borrow: _borrowVaultPanel, giveBack: _returnVaultPanel };
-    // Cửa chuyển trang cho module ngoài (vd nút "Tạo Agent" ở trang Chatbot) + lệnh giọng nói
-    // (open_group / sidebar qua ui-actions.js). Phơi navigateTo chứ không để module tự đặt
-    // store.active: navigateTo còn dọn trang cũ, cất #quickSet và vẽ lại đồ thị.
+    // Cửa chuyển trang cho module ngoài (vd nút "Tạo Agent" ở trang Chatbot). Phơi navigateTo
+    // chứ không để module tự đặt store.active: navigateTo còn dọn trang cũ, cất #quickSet và
+    // vẽ lại đồ thị - bỏ qua mấy bước đó là để lại rác của trang trước trên trang sau.
+    // `go` đi qua store Alpine chứ không gọi thẳng `navigateTo`: store còn BUNG NHÓM chứa trang
+    // vừa mở. Gọi thẳng thì mở trang bằng lời xong thanh bên vẫn gập, người dùng tưởng Javis
+    // không hiểu "mở dropdown". Không có store (trang chưa dựng xong) thì lui về navigateTo.
+    function _navStore() {
+      try { return window.Alpine && window.Alpine.store("nav"); } catch (e) { return null; }
+    }
     window.JavisNav = {
-      go: navigateTo,
-      openGroup: function (gid) {
-        try {
-          const st = (window.Alpine && Alpine.store) ? Alpine.store("nav") : null;
-          if (!st) return false;
-          const g = RAIL_GROUPS.find(function (x) { return x.id === gid; });
-          if (!g) return false;
-          const lab = g.label;
-          st.openGroup = lab;
-          return true;
-        } catch (e) { return false; }
+      // For the mascot menu (pet-menu.js): the rail icon of a page, and whether this Javis has that page at all.
+      iconName(id) { return VIEW_ICON[id] || ""; },
+      has(id) { return Object.prototype.hasOwnProperty.call(VIEW_META, id); },
+      go(id) { const s = _navStore(); if (s && typeof s.go === "function") s.go(id); else navigateTo(id); },
+      // Bung một NHÓM trên thanh bên mà KHÔNG đổi trang. Trả false nếu không có nhóm đó.
+      openGroup(groupId) {
+        const g = RAIL_GROUPS.find(gr => gr.id === groupId);
+        const s = _navStore();
+        if (!g || !s) return false;
+        s.toggleGroup(g.label, true);
+        if (s.collapsed) s.toggleCollapsed();   // đang thu gọn thì bung ra, không thì mở nhóm cũng vô hình
+        return true;
       },
-      setCollapsed: function (on) {
-        try {
-          const st = (window.Alpine && Alpine.store) ? Alpine.store("nav") : null;
-          if (!st) return;
-          st.collapsed = !!on;
-          try { localStorage.setItem("javis_rail_collapsed", st.collapsed ? "1" : "0"); } catch (e2) {}
-        } catch (e) {}
+      setCollapsed(thu) {
+        const s = _navStore();
+        if (!s) return false;
+        if (!!s.collapsed !== !!thu) s.toggleCollapsed();
+        return true;
       },
+      groupIds() { return RAIL_GROUPS.map(g => g.id).filter(Boolean); },
+      // Trang đang mở. app.js hỏi để biết có nên nạp lại cockpit ngay hay hoãn tới lúc về
+      // màn chính (xem capNhatManChinh bên app.js).
+      active() { const s = _navStore(); return (s && s.active) || "home"; },
+      // Trang đang mở có đang GIỮ khung chat và tự mở phiên của nó không. Cộng sự mở phiên
+      // agent:<slug>/workflow:<slug>, Coding mở phiên của repo - cả hai đều KHÔNG phải cuộc
+      // chính của brain, nên lúc đổi brain app.js không được nhớ hay khôi phục phiên vào đây.
+      giuKhungChat() { return _chatSlots.length > 0 && TRANG_GIU_CHAT.includes(this.active()); },
     };
   }
+
+  // Trang MƯỢN khung chat và tự mở phiên riêng của nó (không phải cuộc chính của brain).
+  // Trang "chat" cố ý KHÔNG nằm đây: nó chính là cuộc chính.
+  const TRANG_GIU_CHAT = ["workspace", "coding"];
 
   function _returnChatNodes() {
     // Rời trang Trò chuyện thì trả cây Vault về cột trái màn chính, nếu không màn chính mất
@@ -7222,20 +4927,24 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
         '<aside class="chatpage-side" id="chatPageSide"></aside>' +
         '<div class="chatpage-main">' +
           '<div class="chatpage-bar">' +
-            '<button class="cp-ico-btn cp-side-toggle" type="button" title="Ẩn/hiện lịch sử">' + ic("history") + '</button>' +
-            // Chữ nằm trong <span> để màn hẹp ẩn được, giữ lại icon. Để chữ trần thì không
-            // có cách nào ẩn mà không mất luôn cả nút.
-            '<button class="cp-ico-btn cp-min" type="button" id="cpMinBtn" ' +
-              'title="Thu nhỏ về màn VMOS" aria-label="Thu nhỏ về màn VMOS">' +
-              ic("chevron-left") + '<span>Thu nhỏ</span></button>' +
-            // Tiêu đề tĩnh "Trò chuyện với VMOS" ĐÃ BỎ (chủ repo yêu cầu 01/09). Nó nói
+            // Phone only (CSS hides it on a computer): opens the Conversations/Files drawer.
+            '<button class="cp-ico-btn cp-side-toggle" type="button" data-i18n-title="cs.cp_side_open" data-i18n-aria="cs.cp_side_open" ' +
+              'title="' + esc(window.t("cs.cp_side_open")) + '" aria-label="' + esc(window.t("cs.cp_side_open")) + '">' + ic("panel-left") + '</button>' +
+            // The "Thu nhỏ" button back to the Javis screen is gone (owner 2026-11-28): the rail and the
+            // phone menu already reach every page, and its room lets the TOC button breathe.
+            // 0.251.0: the open conversation's name (sessions-ui.js renderTitle draws it).
+            '<span class="cp-conv-host"></span>' +
+            // Tiêu đề tĩnh "Trò chuyện với Javis" ĐÃ BỎ (chủ repo yêu cầu 01/09). Nó nói
             // đúng một điều mà rail đang tô sáng và khung trống đã ghi bằng chữ in nghiêng
             // ngay bên dưới, nên nó chỉ ăn chỗ. Chip project lùi về mép phải, chiếm chỗ đó.
             '<span class="proj-chip-host"></span>' +
           '</div>' +
-          '<div class="chatpage-slot" id="chatPageSlot"></div>' +
+          // Greeting of an empty chat: console.css "Empty chat greeting".
+          '<div class="chatpage-slot" id="chatPageSlot"><div class="chat-hello" id="chatHello"><img src="/static/logo.svg" alt="">' +
+            '<b data-i18n="chat.hello_title">' + esc(window.t("chat.hello_title")) + '</b>' +
+            '<span data-i18n="chat.hello_sub">' + esc(window.t("chat.hello_sub")) + '</span></div></div>' +
           // Chỗ đứng cho TRÌNH SỬA khi mở file từ tab Thư mục. Rỗng và ẩn cho tới lúc đó.
-          '<div class="chatpage-edit" id="chatPageEdit"></div>' +
+          '<div class="chatpage-edit" id="chatPageEdit" data-ne-host></div>' +
         '</div>' +
       '</div>';
     const page = el.querySelector("#chatPage");
@@ -7250,28 +4959,20 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
     // Thu gọn cột Hội thoại/Thư mục: màn hẹp giữ drawer như cũ; desktop thu về dải hẹp
     // và nhớ lựa chọn. Nút thu/mở gắn SAU khi JavisChatSide.mount vì mount ghi đè innerHTML
     // của panel - gắn trước là nút biến mất.
-    const isNar = () => window.matchMedia("(max-width: 860px)").matches;
     const sideEl = el.querySelector("#chatPageSide");
-    const datSideThu = (thu) => {
-      page.classList.toggle("side-thu", thu);
-      try { localStorage.setItem("javis_chatside_thu", thu ? "1" : "0"); } catch (e) {}
-    };
+    const datSideThu = (thu) => _setSideFolded(page, thu);
     try { if (localStorage.getItem("javis_chatside_thu") === "1") page.classList.add("side-thu"); } catch (e) {}
-    if (sideEl) {
-      const thuBtn = document.createElement("button");
-      thuBtn.className = "cside-thu-btn"; thuBtn.type = "button";
-      thuBtn.title = "Thu gọn cột này (như sidebar)"; thuBtn.innerHTML = ic("panel-left");
-      thuBtn.onclick = () => datSideThu(true);
-      const moBtn = document.createElement("button");
-      moBtn.className = "cside-expand"; moBtn.type = "button";
-      moBtn.title = "Mở lại cột Hội thoại / Thư mục"; moBtn.innerHTML = ic("panel-left");
-      moBtn.onclick = () => datSideThu(false);
-      sideEl.appendChild(thuBtn); sideEl.appendChild(moBtn);
+    _addSideFoldButtons(page, sideEl);
+    // Cột Hội thoại/Thư mục kéo được ở đường biên phải (0.148.0, col-resize.js); màn hẹp là ngăn kéo, CSS ẩn tay kéo.
+    if (sideEl && window.JavisColResize) {
+      // 0.196.0: let go narrower than the fold point and the column folds away, as its collapse button does.
+      const oSide = { host: page, varName: "--cp-side-w", key: "javis_cp_side_w", min: 220, max: 560, edge: "right",
+        label: "common.resize_chatside", keep: 420, total: () => page.clientWidth,
+        collapse: { below: window.JavisColResize.FOLD_AT(220), run: () => datSideThu(true) } };
+      window.JavisColResize.apply(oSide);
+      window.JavisColResize.attach(sideEl, oSide);
     }
-    el.querySelector(".cp-side-toggle").onclick = () => {
-      if (isNar()) { page.classList.toggle("side-open"); return; }
-      datSideThu(!page.classList.contains("side-thu"));
-    };
+    el.querySelector(".cp-side-toggle").onclick = _neoCotTrai(page, sideEl, slot);
     // Khung chat PHẢI khi đang sửa file (.edit-on): nút thu co vào bên phải + nhớ trạng
     // thái. Nút gắn vào slot SAU khi mượn node chat nên không bị _borrowChatNodes chen chỗ.
     const mainEl = el.querySelector(".chatpage-main");
@@ -7283,27 +4984,14 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
       try { if (localStorage.getItem("javis_editchat_thu") === "1") mainEl.classList.add("echat-thu"); } catch (e) {}
       const et = document.createElement("button");
       et.className = "cedit-thu-btn"; et.type = "button";
-      et.title = "Thu khung hội thoại sang phải"; et.innerHTML = ic("panel-left");
+      et.title = window.t("cs.cp_chat_collapse"); et.dataset.i18nTitle = "cs.cp_chat_collapse"; et.innerHTML = ic("panel-left");
       et.onclick = () => datEditThu(true);
       const em = document.createElement("button");
       em.className = "cedit-expand"; em.type = "button";
-      em.title = "Mở lại khung hội thoại"; em.innerHTML = ic("panel-left");
+      em.title = window.t("cs.cp_chat_expand"); em.dataset.i18nTitle = "cs.cp_chat_expand"; em.innerHTML = ic("panel-left");
       em.onclick = () => datEditThu(false);
       slot.appendChild(et); slot.appendChild(em);
     }
-    // Đường VỀ. Nút phóng to ở màn VMOS nay dẫn thẳng sang trang này (lớp nổi .chat-stage đã
-    // bỏ), nên trang này phải có nút thu nhỏ, nếu không người dùng chỉ còn cách bấm rail.
-    el.querySelector("#cpMinBtn").onclick = () => navigateTo("home");
-    slot.addEventListener("click", () => { if (isNar() && page.classList.contains("side-open")) page.classList.remove("side-open"); });
-    // Chạm NỀN MỜ (pseudo-element của chính .chatpage nên cú chạm rơi vào page) = đóng ngăn kéo.
-    // Đây là đường đóng DUY NHẤT còn sống khi trình sửa đang chiếm chỗ khung chat.
-    page.addEventListener("click", (e) => {
-      if (isNar() && e.target === page && page.classList.contains("side-open")) page.classList.remove("side-open");
-    });
-    el.querySelector("#chatPageSide").addEventListener("click", (e) => {
-      if (isNar() && e.target.closest(".cside-item")) page.classList.remove("side-open");
-    });
-
     // Cuộn xuống đáy + focus ô nhập cho tiện gõ ngay
     const ca = document.getElementById("chatArea"); if (ca) ca.scrollTop = ca.scrollHeight;
     const ci = document.getElementById("chatInput"); if (ci) { try { ci.focus(); } catch (e) {} }
@@ -7318,40 +5006,44 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
     Alpine.store("nav", {
       active: "home",
       items: RAIL_ITEMS,
-      openGroup: groupLabelOf("home"),   // accordion 2 tầng: nhóm đang mở (mặc định nhóm chứa trang đầu)
-      collapsed: (() => {
-        // Mặc định THU GỌN (chỉ icon + hover hiện tên) để màn hình rộng hơn.
-        // User từng mở rộng thì nhớ lựa chọn qua localStorage.
-        try {
-          const v = localStorage.getItem("javis_rail_collapsed");
-          if (v === null) return true;
-          return v === "1";
-        } catch (e) { return true; }
-      })(),
+      opened: railOpenSaved(),   // id of the one open group, "" when every group is folded
+      // "openGroup = label" (a page opened) reveals its group, which folds the others like a tap on its header does.
+      get openGroup() { return ""; },
+      set openGroup(label) { const g = railGroupByLabel(label); if (g && this.opened !== g.id) this.setOpen(g.id); },
+      collapsed: (() => { try { return localStorage.getItem("javis_rail_collapsed") === "1"; } catch (e) { return false; } })(),
       collapseIcon: COLLAPSE_ICON,
       // Alpine không biết từ điển i18n đổi (nó là object thuần), nên phải có một biến
       // ĐẾM phản ứng để đá vào getter. Thiếu nó thì đổi ngôn ngữ xong rail vẫn chữ cũ
       // cho tới khi F5 - một kiểu hỏng nhìn như "lưu không ăn".
       i18nTick: 0,
+      // Owner, 19/11/2026: a red dot on Chat, Partners and Team when something there is unread (rail-unread.js), in
+      // place of a bell notification for every answer. 2026-12-14 (owner): the dot is the only mark on the rail. The
+      // number that sat next to Tasks for one day is gone, and Tasks carries no mark at all.
+      unread: {},
+      groupUnread(g) { return !!(g && g.items && g.items.some(it => this.unread[it.id])); },
       get groups() { void this.i18nTick; return railGroups(); },
       get meta() { void this.i18nTick; return VIEW_META[this.active] || VIEW_META.home; },
-      isOpen(label) { return this.openGroup === label; },
-      toggleGroup(label) {
-        const g = this.groups.find((x) => x.label === label);
-        if (g && g.items.length === 1 && g.items[0].id === "org") {
-          this.go("org");
-          return;
-        }
-        this.openGroup = (this.openGroup === label) ? null : label;
+      isOpen(label) {
+        const g = railGroupByLabel(label);
+        return !!g && this.opened === g.id;
+      },
+      toggleGroup(label, force) {
+        const g = railGroupByLabel(label);
+        if (!g) return;
+        const open = force === undefined ? !this.isOpen(label) : !!force;
+        if (open) { if (this.opened !== g.id) this.setOpen(g.id); }
+        else if (this.opened === g.id) this.setOpen("");
+      },
+      setOpen(id) {
+        this.opened = id;
+        try { localStorage.setItem(RAIL_OPEN_KEY, id); } catch (e) {}
       },
       toggleCollapsed() {   // thu/mở sidebar: thu → chỉ còn icon; mở → đầy chữ. Nhớ lựa chọn qua localStorage.
         this.collapsed = !this.collapsed;
         try { localStorage.setItem("javis_rail_collapsed", this.collapsed ? "1" : "0"); } catch (e) {}
       },
       go(id) {
-        if (id === "logs" && window.JAVIS_UPDATES_UI === false) return;
-        if (id === "org" && window.JAVIS_ORG_MANAGER !== true) return;
-        const item = RAIL_ITEMS.find(i => i.id === id);
+        const item = railItem(id);
         if (item && item.launch) { item.launch(); recomputeGraph(); return; }  // launcher: không đổi view
         const gl = groupLabelOf(id); if (gl) this.openGroup = gl;   // giữ nhóm chứa mục vừa mở luôn bung ra
         navigateTo(id);
@@ -7366,6 +5058,8 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
   // ============================================================
   const VT_IMG_EXTS = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico"];
   const VT_FRAME_EXTS = [".pdf"];   // trình duyệt tự hiện được -> xem tại chỗ, không mời tải về
+  // 2026-12-14: viewed inside Javis (doc-view.js), no longer a download card.
+  const VT_DOC_EXTS = [".xlsx", ".xlsm", ".docx"];
   const VT_TEXT_EXTS = [".md", ".txt", ".json", ".yaml", ".yml", ".csv", ".js", ".ts", ".py",
     ".html", ".css", ".toml", ".ini", ".log", ".sh", ".bat", ".xml", ".svg", ".env"];
   let _vtHome = "";            // đường dẫn (theo trần duyệt) của gốc brain
@@ -7374,9 +5068,27 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
   let _vtWired = false;        // đã gắn handler search/toolbar chưa
   let _vtIndex = null;         // chỉ mục file toàn vault (crawl client) - cho tìm theo Tên không cần server restart
   let _neSaveFn = null;        // hàm lưu của editor đang mở (cho Ctrl+S), trả true nếu lưu được
+  let _nePz = null;            // zoom and pan of a picture open in the editor (pan-zoom.js), dropped on the next open
+  function _neDropPz() { if (_nePz) { try { _nePz.destroy(); } catch (e) {} _nePz = null; } }
   let _neOpenRel = "";         // file đang mở trong trình sửa (đường dẫn theo TRẦN DUYỆT)
   let _neLayNoiDung = null;    // () -> nội dung ĐANG soạn (markdown nếu là .md ở chế độ Sửa)
   let _neGocText = null;       // nội dung lúc VỪA MỞ, để biết có sửa gì chưa (xem _neCoSuaChua)
+  // Autosave and the dictation mic of the open text file (editor-autosave.js, editor-dictate.js, 2026-11-09).
+  let _neAuto = null;
+  let _neMic = null;
+  // The open file's title control (file name + save/word-count line) and its phone "typing" watcher (editor-bar.js).
+  let _neTitleCtl = null;
+  let _neTyping = null;
+  // Detach both from the file being left. The mic first, so words still being heard land in the text that close()
+  // writes. `discard` (the file was deleted) writes nothing.
+  function _neDropAssist(discard) {
+    const auto = _neAuto, mic = _neMic, typing = _neTyping;
+    _neAuto = null; _neMic = null; _neTyping = null;
+    if (typing) { try { typing.destroy(); } catch (e) {} }
+    try { if (window.JavisEditorBar) { window.JavisEditorBar.closeMenu(); window.JavisEditorBar.hideSelectionBar(); } } catch (e) {}
+    if (mic) { try { mic.destroy(); } catch (e) {} }
+    return auto ? auto.close(discard) : Promise.resolve(true);
+  }
   // Vệt đường đi giữa các note, y hệt lịch sử trình duyệt: bấm [[wikilink]] là đi tới, Lùi là
   // quay lại chỗ vừa đọc. Một mảng + một con trỏ, không phải hai ngăn xếp - dễ đọc hơn và
   // đúng ngữ nghĩa "đi tới giữa chừng thì cắt nhánh tiến".
@@ -7385,32 +5097,6 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
   let _neDangDiLichSu = false; // cờ: lần openNote này là do bấm Lùi/Tiến, đừng ghi thêm vệt
   const NE_LICH_SU_MAX = 50;   // vệt là để quay lại chỗ vừa đọc, không phải nhật ký cả phiên
   const _vtRaw = (rel, dl) => `/files/raw?brain=${encodeURIComponent(fbrain())}&path=${encodeURIComponent(rel)}${dl ? "&dl=1" : ""}`;
-  // Landing / trang HTML: xem trong khung VMOS (có nút đóng). Tab mới đi qua
-  // /files/html-view chứ không phải /files/raw — raw là trang thuần, không có chrome,
-  // và trên PWA/iOS standalone window.open thường thay chính cửa sổ app.
-  const _laHtml = (rel) => {
-    const n = String(rel || "").split("/").pop().split("?")[0].toLowerCase();
-    return n.endsWith(".html") || n.endsWith(".htm");
-  };
-  const _laPwa = () => {
-    try {
-      return !!(window.matchMedia && window.matchMedia("(display-mode: standalone)").matches)
-        || window.navigator.standalone === true;
-    } catch (e) { return false; }
-  };
-  const _vtHtmlView = (rel) => `/files/html-view?brain=${encodeURIComponent(fbrain())}&path=${encodeURIComponent(rel)}`;
-  const _moFileNgoai = (rel) => {
-    if (_laHtml(rel)) {
-      if (_laPwa()) {
-        const ed = document.getElementById("noteEditor");
-        if (ed) { ed.classList.add("ne-full"); _neSyncFull(); }
-        return;
-      }
-      window.open(_vtHtmlView(rel), "_blank");
-      return;
-    }
-    window.open(_vtRaw(rel), "_blank");
-  };
   const _vtNoAccent = (s) => (s || "").toString().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[đĐ]/g, "d").toLowerCase();
 
   async function _vtList(path) {
@@ -7428,31 +5114,46 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
 
   // Dựng lại cây nhưng GIỮ NGUYÊN các thư mục đang mở (thêm/sửa/xoá không làm sập cây).
   // revealDir (tuỳ chọn) = thư mục cần mở thêm để thấy file vừa tạo.
-  async function _vtRebuildReExpand(revealDir) {
+  // keepCache (2026-11-11): redraw from the listings already loaded. Pinning a folder moves rows around but changes
+  // nothing on disk, so it must not cost one /files/list per open folder on a VPS.
+  async function _vtRebuildReExpand(revealDir, keepCache) {
     const tree = document.getElementById("vaultTree"); if (!tree) return;
-    const escSel = (s) => (window.CSS && CSS.escape) ? CSS.escape(s) : s.replace(/"/g, '\\"');
-    // 1. Ghi lại các thư mục đang mở (childBox không ẩn).
-    const wanted = new Set();
+    // 1. Ghi lại các thư mục đang mở (childBox không ẩn). A pinned folder can show twice (its row at the top and
+    // its usual place), so each one is remembered with the zone it was open in.
+    const wanted = new Map();
+    const want = (rel, pin) => { const key = (pin == null ? "" : pin ? "p:" : "t:") + rel; if (!wanted.has(key)) wanted.set(key, { rel, pin }); };
     tree.querySelectorAll(".vt-branch > .vt-children:not(.vt-hidden)").forEach(box => {
       const node = box.previousElementSibling;
-      if (node && node.dataset && node.dataset.rel) wanted.add(node.dataset.rel);
+      if (node && node.dataset && node.dataset.rel) want(node.dataset.rel, !!node.closest(".vt-pins"));
     });
+    const fresh = !tree.querySelector(".vt-node");   // never drawn yet: the folders open by default still apply
     // 2. Thêm chuỗi thư mục cha của revealDir (để thấy file mới dù thư mục đó đang đóng).
     if (revealDir != null && revealDir !== "") {
       let inner;
       if (_vtHome && revealDir.indexOf(_vtHome + "/") === 0) inner = revealDir.slice(_vtHome.length + 1);
       else if (!_vtHome) inner = revealDir;
       else inner = (revealDir === _vtHome ? "" : revealDir);
-      const segs = inner ? inner.split("/") : [];
-      let acc = _vtHome || "";
-      for (const seg of segs) { acc = acc ? acc + "/" + seg : seg; wanted.add(acc); }
+      // The chain starts at the nearest pinned folder on the way (its row at the top), else at the brain root.
+      const pins = window.JavisVaultPins;
+      pins.chain(inner, pins.current(fbrain()), _vtHome || "").forEach(rel => want(rel, null));
     }
     // 3. Dựng lại (tươi) rồi mở lại từ NÔNG tới SÂU (cha trước con).
-    _vtCache.clear(); _vtIndex = null;
-    await renderVaultTree();
-    const list = [...wanted].sort((a, b) => a.split("/").length - b.split("/").length);
-    for (const rel of list) {
-      const node = tree.querySelector(`.vt-node[data-rel="${escSel(rel)}"]`);
+    if (!keepCache) { _vtCache.clear(); _vtIndex = null; }
+    await renderVaultTree({ keepState: !fresh });
+    await _vtOpenPaths([...wanted.values()].sort((a, b) => a.rel.split("/").length - b.rel.split("/").length));
+  }
+
+  // Unfold these folders, in the order given (parents first). An entry is a tree path, or { rel, pin } to ask for
+  // the copy in the pinned zone (pin true) or in the tree below it (false); the other copy is the fallback, so a
+  // folder that was just pinned or unpinned stays open.
+  async function _vtOpenPaths(list) {
+    const tree = document.getElementById("vaultTree"); if (!tree) return;
+    const escSel = (s) => (window.CSS && CSS.escape) ? CSS.escape(s) : s.replace(/"/g, '\\"');
+    for (const entry of list) {
+      const rel = typeof entry === "string" ? entry : entry.rel;
+      const pin = typeof entry === "string" ? null : entry.pin;
+      const nodes = [...tree.querySelectorAll(`.vt-node[data-rel="${escSel(rel)}"]`)];
+      const node = (pin == null ? null : nodes.find(n => !!n.closest(".vt-pins") === pin)) || nodes[0];
       if (!node) continue;
       const box = node.parentElement && node.parentElement.querySelector(":scope > .vt-children");
       if (box && box.classList.contains("vt-hidden")) {
@@ -7462,57 +5163,154 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
     }
   }
 
+  function _vtCreateMenu(button, rel, isDir) {
+    _vtMenu(button, [
+      { icon: "file-text", label: window.t("cs.vt_create_file"), run: () => _vtAddFile(rel, isDir) },
+      { icon: "folder", label: window.t("cs.vt_create_dir"), run: () => _vtAddFolder(rel, isDir) },
+    ]);
+  }
+
+  // Everything one row can do, in ONE menu behind its "..." button (owner, 2026-11-11: "there are getting to be many
+  // functions and the row is hard to read; gather them into a three-dot button that opens a pop-up"). Five buttons
+  // per row left the name half its width on a phone; now a row is its name and one button, and a new action is one
+  // more line here, not one more icon on every row.
+  function _vtRowMenu(button, rel, it, isDir) {
+    _vtMenu(button, [
+      { icon: "file-text", label: window.t(isDir ? "cs.vt_create_file" : "cs.vt_create_file_here"), run: () => _vtAddFile(rel, isDir) },
+      { icon: "folder-plus", label: window.t(isDir ? "cs.vt_create_dir" : "cs.vt_create_dir_here"), run: () => _vtAddFolder(rel, isDir) },
+      ..._vtPinItems(rel, isDir),
+      { sep: true },
+      { icon: "download", label: window.t(isDir ? "cs.fm_zip_btn" : "common.download"), run: () => { if (isDir) _dlFolder(rel, it.name); else _dlFile(rel); } },
+      { icon: "pencil", label: window.t("cs.fm_rename"), run: () => _vtRename(rel, it.name) },
+      { icon: "trash-2", label: window.t("common.delete"), danger: true, run: () => _vtDelete(rel, it.name, isDir) },
+    ]);
+  }
+
+  // Pin a folder to the top of the tree, or have it open when the tree loads (2026-11-11). Both are saved per brain
+  // on the server (vault-pins.js), so every device shows the same tree. Only a folder of the brain gets them.
+  function _vtPinItems(rel, isDir) {
+    const pins = window.JavisVaultPins;
+    const path = isDir ? pins.toBrain(rel, _vtHome || "") : null; if (!path) return [];
+    const prefs = pins.current(fbrain());
+    const pinned = pins.has(prefs.pinned, path), keptOpen = pins.has(prefs.open, path);
+    return [
+      { sep: true },
+      { icon: pinned ? "pin-off" : "pin", label: window.t(pinned ? "cs.vt_unpin" : "cs.vt_pin"), run: () => _vtTogglePref(rel, path, "pinned") },
+      { icon: keptOpen ? "folder" : "folder-open", label: window.t(keptOpen ? "cs.vt_open_off" : "cs.vt_open_on"), run: () => _vtTogglePref(rel, path, "open") },
+    ];
+  }
+
+  async function _vtTogglePref(rel, path, field) {
+    const pins = window.JavisVaultPins, brain = fbrain();
+    const next = pins.toggled(pins.current(brain), field, path);
+    const turnedOn = pins.has(next[field], path);
+    const saving = pins.save(brain, next);   // the tree redraws from the new lists right away, the request follows
+    await _vtRebuildReExpand(field === "open" && turnedOn ? rel : null, true);
+    const tree = document.getElementById("vaultTree");
+    if (tree && field === "pinned" && turnedOn) tree.scrollTop = 0;   // show where the folder went
+    if (!(await saving)) {
+      alert(window.t("app.err_net"));
+      await _vtRebuildReExpand(null, true);   // the lists went back to what the server has
+    }
+  }
+
+  // The small pop-up of the Vault tree. An item is { icon, label, run, danger } or { sep: true } (a thin line between
+  // groups). It opens under the button, or above it when there is no room below, and never leaves the screen.
+  function _vtMenu(button, items) {
+    document.getElementById("vtCreateMenu")?.remove();
+    const menu = document.createElement("div");
+    menu.id = "vtCreateMenu"; menu.className = "vt-create-menu";
+    menu.setAttribute("popover", "auto");
+    menu.setAttribute("role", "menu");
+    menu.innerHTML = items.map((item, index) => item.sep ? '<hr>'
+      : `<button type="button" role="menuitem" data-i="${index}"${item.danger ? ' class="danger"' : ""}>${ic(item.icon)} ${esc(item.label)}</button>`).join("");
+    menu.querySelectorAll("button").forEach(item => {
+      item.onclick = () => { menu.remove(); items[Number(item.dataset.i)].run(); };
+    });
+    document.body.appendChild(menu);
+    menu.showPopover();
+    const rect = button.getBoundingClientRect(), w = menu.offsetWidth, h = menu.offsetHeight;
+    const below = rect.bottom + 4;
+    const top = below + h <= window.innerHeight - 8 ? below : rect.top - h - 4;
+    menu.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - w - 8)) + "px";
+    menu.style.top = Math.max(8, Math.min(top, window.innerHeight - h - 8)) + "px";
+    menu.querySelector("button").focus();
+    menu.addEventListener("toggle", () => { if (!menu.matches(":popover-open")) menu.remove(); });
+  }
+
+  async function _vtAddFolder(rel, isDir) {
+    const dir = isDir ? rel : (rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "");
+    let name = "";
+    const done = await _askFileName({ title: window.t("cs.fm_new_dir_title"), saveLabel: window.t("cs.fm_create_do") }, (typed) => {
+      name = typed;
+      const fd = new FormData(); fd.append("brain", fbrain()); fd.append("path", dir); fd.append("name", name);
+      return _fileOpError("/files/mkdir", fd);
+    });
+    if (done) await _vtRevealInTree(dir ? dir + "/" + name : name, true);
+  }
+
   async function _vtAddFile(rel, isDir) {
     // Bấm ở thư mục → tạo file BÊN TRONG; bấm ở file → tạo CÙNG thư mục (thư mục cha của file).
     const dir = isDir ? rel : (rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "");
-    let n = prompt("Tên file mới (vd ghi-chu):");
-    if (!n) return;
-    if (!/\.[a-z0-9]+$/i.test(n)) n += ".md";   // mặc định file markdown
-    const path = dir ? dir + "/" + n : n;
-    const fd = new FormData(); fd.append("brain", fbrain()); fd.append("path", path); fd.append("content", "");
-    try { await fetch("/files/write", { method: "POST", body: fd }); } catch (e) {}
+    let n = "", path = "";
+    const done = await _askFileName(
+      { title: window.t("cs.fm_new_file_title"), placeholder: window.t("cs.vt_new_file_ph"), saveLabel: window.t("cs.fm_create_do") },
+      (typed) => {
+        n = /\.[a-z0-9]+$/i.test(typed) ? typed : typed + ".md";   // mặc định file markdown
+        path = dir ? dir + "/" + n : n;
+        return _fileOpError("/files/write", _newFileForm(path));
+      });
+    if (!done) return;   // closed, or the name is taken: nothing was written and no other file is opened
     await _vtRebuildReExpand(dir);               // giữ thư mục đang mở + bung tới thư mục vừa tạo
     const ext = "." + n.split(".").pop().toLowerCase();
     openNote(path, { name: n, ext: ext, type: "file" });
   }
 
   async function _vtRename(rel, oldname) {
-    const nn = prompt("Tên mới:", oldname);
-    if (!nn || nn === oldname) return;
-    const fd = new FormData(); fd.append("brain", fbrain()); fd.append("path", rel); fd.append("newname", nn);
-    try { await fetch("/files/rename", { method: "POST", body: fd }); } catch (e) {}
+    const done = await _askFileName({ title: window.t("cs.fm_rename_title"), value: oldname, saveLabel: window.t("cs.fm_rename_do") }, (nn) => {
+      const fd = new FormData(); fd.append("brain", fbrain()); fd.append("path", rel); fd.append("newname", nn);
+      return _fileOpError("/files/rename", fd);
+    });
+    if (!done) return;
+    await _vtReloadPins();
     await _vtRebuildReExpand(null);   // giữ nguyên các thư mục đang mở
   }
   async function _vtDelete(rel, name, isDir) {
-    if (!confirm(`Xoá "${name}"${isDir ? " và toàn bộ bên trong" : ""}? Không hoàn tác được.`)) return;
+    if (!confirm(window.t(isDir ? "cs.vt_del_dir" : "cs.vt_del_file", { ten: name }))) return;
+    if (_vtActivePath === rel || (_neOpenRel && (_neOpenRel === rel || _neOpenRel.startsWith(rel + "/")))) await _neDropAssist(true);
     const fd = new FormData(); fd.append("brain", fbrain()); fd.append("path", rel);
     try { await fetch("/files/delete", { method: "POST", body: fd }); } catch (e) {}
     if (_vtActivePath === rel) closeNote();
+    await _vtReloadPins();
     await _vtRebuildReExpand(null);   // giữ nguyên các thư mục đang mở
   }
+  // A rename or a delete moves or drops the pinned / open-by-default entries on the server (vault_tree_prefs.moved):
+  // read them again, but only when this brain has any.
+  async function _vtReloadPins() {
+    const pins = window.JavisVaultPins, prefs = pins.current(fbrain());
+    if (prefs.pinned.length || prefs.open.length) await pins.load(fbrain(), true);
+  }
 
-  function _vtRowEl(it, parentPath, depth) {
+  // `pinnedFrom` (2026-11-11): this row is a pinned folder drawn at the top of the tree; the value is the brain path
+  // of the folder holding it ("" at the brain root), shown dimmed so two pinned folders of the same name tell apart.
+  function _vtRowEl(it, parentPath, depth, pinnedFrom) {
     const rel = parentPath ? parentPath + "/" + it.name : it.name;
     const isDir = it.type === "dir";
+    const pins = window.JavisVaultPins;
+    const brainPath = isDir ? pins.toBrain(rel, _vtHome || "") : null;   // null: not a folder of this brain
+    const pinned = !!brainPath && pins.has(pins.current(fbrain()).pinned, brainPath);
     const wrap = document.createElement("div"); wrap.className = "vt-branch";
     const node = document.createElement("div");
     node.className = "vt-node"; node.dataset.rel = rel; node.dataset.name = it.name;
     node.style.paddingLeft = (6 + depth * 13) + "px";
     node.innerHTML = `<span class="vt-chev ${isDir ? "" : "leaf"}">▸</span>`
       + `<span class="vt-ico">${isDir ? ic("folder") : _fileIcon(it.ext)}</span>`
-      + `<span class="vt-name">${esc(it.name)}</span>`
-      + `<span class="vt-act"><button data-a="add" title="Thêm file ${isDir ? "trong thư mục này" : "cùng thư mục"}">＋</button>`
-      + `<button data-a="dl" title="${isDir ? "Tải cả thư mục về máy (nén .zip)" : "Tải file về máy"}">⤓</button>`
-      + `<button data-a="ren" title="Đổi tên">${ic("pencil")}</button><button data-a="del" title="Xoá">${ic("trash-2")}</button></span>`;
+      + `<span class="vt-name">${esc(it.name)}${pinnedFrom ? ` <span class="vt-from">${esc(pinnedFrom)}</span>` : ""}</span>`
+      + (pinned ? `<span class="vt-pinmark" title="${esc(window.t("cs.vt_pinned"))}">${ic("pin")}</span>` : "")
+      + `<span class="vt-act"><button type="button" data-a="more" aria-haspopup="menu" title="${esc(window.t("cs.vt_more"))}" aria-label="${esc(window.t("cs.vt_more"))}">${ic("ellipsis")}</button></span>`;
     if (!isDir && rel === _vtActivePath) node.classList.add("active");
-    node.querySelectorAll(".vt-act button").forEach(b => b.onclick = (e) => {
-      e.stopPropagation();
-      const a = b.dataset.a;
-      if (a === "add") _vtAddFile(rel, isDir);
-      else if (a === "dl") { if (isDir) _dlFolder(rel, it.name); else _dlFile(rel); }
-      else if (a === "ren") _vtRename(rel, it.name);
-      else _vtDelete(rel, it.name, isDir);
-    });
+    const more = node.querySelector('.vt-act button[data-a="more"]');
+    more.onclick = (e) => { e.stopPropagation(); _vtRowMenu(more, rel, it, isDir); };
     wrap.appendChild(node);
     if (isDir) {
       const childBox = document.createElement("div"); childBox.className = "vt-children vt-hidden";
@@ -7526,7 +5324,7 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
         if (willOpen && !loaded) {
           loaded = true;
           const kids = await _vtList(rel);
-          if (!kids.length) childBox.innerHTML = `<div class="vt-info" style="padding-left:${18 + depth * 13}px">trống</div>`;
+          if (!kids.length) childBox.innerHTML = `<div class="vt-info" style="padding-left:${18 + depth * 13}px">${esc(window.t("cs.vt_empty_dir"))}</div>`;
           else kids.forEach(k => childBox.appendChild(_vtRowEl(k, rel, depth + 1)));
         }
       };
@@ -7549,7 +5347,12 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
       const items = await _vtList(dir);
       for (const it of items) {
         const rel = dir ? dir + "/" + it.name : it.name;
-        if (it.type === "dir") { if (!it.name.startsWith(".") && !SKIP.has(it.name)) queue.push(rel); }
+        if (it.type === "dir") {
+          if (!it.name.startsWith(".") && !SKIP.has(it.name)) {
+            out.push({ name: it.name, type: "dir", ext: "", path: rel, dir: dir });
+            queue.push(rel);
+          }
+        }
         else out.push({ name: it.name, ext: it.ext, path: rel, dir: dir });
       }
     }
@@ -7571,9 +5374,9 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
    * Dùng lại `_vtRebuildReExpand` (vốn viết cho việc tạo file mới) nên không đẻ thêm cơ chế
    * xổ cây thứ hai.
    */
-  async function _vtRevealInTree(path) {
+  async function _vtRevealInTree(path, isDir = false) {
     const p = String(path || "");
-    const dir = p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : (_vtHome || "");
+    const dir = isDir ? p : (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : (_vtHome || ""));
     const input = document.getElementById("vaultSearch");
     if (input) input.value = "";
     const results = document.getElementById("vaultResults"); if (results) results.hidden = true;
@@ -7590,12 +5393,13 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
     box.innerHTML = "";
     list.forEach(it => {
       const el = document.createElement("div"); el.className = "vr-item";
+      const isDir = it.type === "dir";
       const sub = withSnippet ? (it.snippet || "") : _vtRelHome(it.dir);
-      el.innerHTML = `<div class="vr-name"><span class="vt-ico">${_fileIcon(it.ext)}</span>${esc(it.name)}`
-        + `<button class="vr-loc" type="button" title="Xổ cây tới thư mục đang chứa file này">Vị trí</button></div>`
+      el.innerHTML = `<div class="vr-name"><span class="vt-ico">${isDir ? ic("folder") : _fileIcon(it.ext)}</span><span class="vr-label" title="${esc(it.name)}">${esc(it.name)}</span>`
+        + `<button class="vr-loc" type="button" title="${esc(window.t("cs.vt_loc_title"))}">${esc(window.t("cs.fm_loc"))}</button></div>`
         + (sub ? `<div class="vr-snip">${esc(sub)}</div>` : "");
-      el.onclick = () => openNote(it.path, { name: it.name, ext: it.ext, type: "file" });
-      el.querySelector(".vr-loc").onclick = (e) => { e.stopPropagation(); _vtRevealInTree(it.path); };
+      el.onclick = () => isDir ? _vtRevealInTree(it.path, true) : openNote(it.path, { name: it.name, ext: it.ext, type: "file" });
+      el.querySelector(".vr-loc").onclick = (e) => { e.stopPropagation(); _vtRevealInTree(it.path, isDir); };
       box.appendChild(el);
     });
   }
@@ -7612,17 +5416,17 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
   // (404) thì panel vẫn phải tìm được, không bắt người dùng khởi động lại mới dùng được.
   async function _vtNameSearch(q) {
     const box = document.getElementById("vaultResults"); if (!box) return;
-    box.innerHTML = `<div class="vr-empty">Đang tìm…</div>`;
+    box.innerHTML = `<div class="vr-empty">${esc(window.t("cs.vt_searching"))}</div>`;
     let hits = null;
     try {
       const r = await fetch(`/files/search?brain=${encodeURIComponent(fbrain())}`
-        + `&q=${encodeURIComponent(q)}&mode=name&limit=120`);
+        + `&q=${encodeURIComponent(q)}&mode=name&include_dirs=true&limit=120`);
       if (r.ok) {
         const d = await r.json().catch(() => ({}));
         // `path` của /files/search tính theo TRẦN DUYỆT - đúng quy ước openNote/_vtRevealInTree
         // đang dùng, nên không phải đổi gì ở hai chỗ đó.
         if (d && !d.error) hits = (d.items || []).map(it => ({
-          name: it.name, ext: it.ext, path: it.path,
+          name: it.name, ext: it.ext, path: it.path, type: it.type || "file",
           dir: String(it.path || "").includes("/")
             ? it.path.slice(0, it.path.lastIndexOf("/")) : "",
         }));
@@ -7633,55 +5437,95 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
       const nq = _vtNoAccent(q);
       hits = idx.filter(f => _vtNoAccent(f.name).includes(nq)).slice(0, 120);
     }
-    if (!hits.length) { box.innerHTML = `<div class="vr-empty">Không thấy note nào tên khớp "${esc(q)}".</div>`; return; }
+    if (!hits.length) { box.innerHTML = `<div class="vr-empty">${esc(window.t("cs.vt_no_name", { q: q }))}</div>`; return; }
     _vtRenderResults(box, hits, false);
   }
 
   async function _vtSearchContent(q) {
     const box = document.getElementById("vaultResults"); if (!box) return;
-    box.innerHTML = `<div class="vr-empty">Đang tìm…</div>`;
+    box.innerHTML = `<div class="vr-empty">${esc(window.t("cs.vt_searching"))}</div>`;
     let resp, d = {};
     try { resp = await fetch(`/files/search?brain=${encodeURIComponent(fbrain())}&q=${encodeURIComponent(q)}&limit=60`); d = await resp.json().catch(() => ({})); }
     catch (e) { resp = null; }
     if (!resp || resp.status === 404) {
-      box.innerHTML = `<div class="vr-empty">Tìm theo <b>nội dung</b> cần khởi động lại VMOS một lần (chạy start-javis.bat) để bật. Tạm thời hãy tìm theo <b>Tên</b>.</div>`;
+      box.innerHTML = `<div class="vr-empty">${esc(window.t("cs.vt_need_restart_a"))} <b>${esc(window.t("cs.vt_need_restart_b"))}</b> ${esc(window.t("cs.vt_need_restart_c"))} <b>${esc(window.t("cs.vt_need_restart_d"))}</b>.</div>`;
       return;
     }
-    if (!resp.ok) { box.innerHTML = `<div class="vr-empty">Lỗi tìm kiếm (${resp.status}).</div>`; return; }
+    if (!resp.ok) { box.innerHTML = `<div class="vr-empty">${esc(window.t("cs.vt_search_err", { ma: resp.status }))}</div>`; return; }
     const items = (d && d.items) || [];
-    if (!items.length) { box.innerHTML = `<div class="vr-empty">Không thấy note nào chứa "${esc(q)}".</div>`; return; }
+    if (!items.length) { box.innerHTML = `<div class="vr-empty">${esc(window.t("cs.vt_no_content", { q: q }))}</div>`; return; }
     _vtRenderResults(box, items, true);
   }
 
-  // Chrome/Edge coi ô tìm note là ô username (nằm gần đầu trang, cạnh form đăng nhập).
-  // Tự điền "duongcanhquan" → ẩn cây vault. Chỉ tin lần gõ/dán thật, không tin sự kiện input giả.
-  function _vtChanAutofill(input, apply) {
-    if (!input || input.dataset.vtAf === "1") return;
-    input.dataset.vtAf = "1";
-    input.setAttribute("autocomplete", "off");
-    input.setAttribute("readonly", "readonly");
-    const moKhoa = () => { input.removeAttribute("readonly"); };
-    input.addEventListener("focus", moKhoa);
-    input.addEventListener("pointerdown", moKhoa);
-    input.addEventListener("keydown", (e) => {
-      if (e.key === "Tab" || e.key === "Shift" || e.key === "Escape") return;
-      input.dataset.vtUserTyped = "1";
-    });
-    input.addEventListener("paste", () => { input.dataset.vtUserTyped = "1"; });
-    const quet = () => {
-      if (input.dataset.vtUserTyped === "1") return;
-      if ((input.value || "").trim() === "") return;
-      input.value = "";
-      if (typeof apply === "function") apply();
-    };
-    input.addEventListener("animationstart", (e) => {
-      if (e.animationName === "javis-vt-af") quet();
-    });
-    setTimeout(quet, 0);
-    setTimeout(quet, 250);
-    setTimeout(quet, 900);
-    window.addEventListener("pageshow", quet);
+  // ===== Today's daily note (calendar button on the Vault bar + Ctrl/Cmd+D) =====
+  // The Daily Log folder goes by several names in practice ("01 - Daily Log", "Daily Log",
+  // "Daily"), detected exactly like STANDARD_STRUCTURE on the server. Hard-coding one name would
+  // create a second folder next to the one in use.
+  const _VT_DAILY_RE = /^(\d+\s*[-_.]\s*)?daily(\s*log)?$/i;
+  // The date in LOCAL time. toISOString() is UTC: in UTC+7 it is off by a day before 7am.
+  function _vtTodayDate(d) {
+    d = d || new Date();
+    const p = (n) => String(n).padStart(2, "0");
+    return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate());
   }
+  function _vtDailyFolder(items) {
+    const found = (items || []).find(it => it && it.type === "dir" && _VT_DAILY_RE.test(String(it.name || "").trim()));
+    return found ? found.name : "01 - Daily Log";
+  }
+  function _vtDailyTemplate(date) {
+    const [y, m, d] = date.split("-").map(Number);
+    let weekday = "";
+    try { weekday = new Date(y, m - 1, d).toLocaleDateString(LOC(), { weekday: "long" }); } catch (e) {}
+    weekday = weekday ? weekday.charAt(0).toUpperCase() + weekday.slice(1) : "";
+    return "---\ntype: daily\ndate: " + date + "\ntags: [daily]\n---\n\n"
+      + "# " + date + (weekday ? " - " + weekday : "") + "\n\n"
+      + "## " + window.t("cs.vt_daily_tasks") + "\n\n- [ ] \n\n"
+      + "## " + window.t("cs.vt_daily_notes") + "\n\n";
+  }
+  // Open TODAY's note: if it exists just open it, otherwise create it from the template and open it.
+  // Checked with /files/read FIRST: writing the template again on a second click that day would
+  // wipe everything written since morning.
+  let _vtDailyOpening = false;
+  async function _vtOpenTodayNote() {
+    if (_vtDailyOpening) return;          // a held key or a double click does not create twice
+    _vtDailyOpening = true;
+    try {
+      const rootItems = await _vtList(null);
+      const folder = _vtDailyFolder(rootItems);
+      const date = _vtTodayDate();
+      const rel = (_vtHome ? _vtHome + "/" : "") + folder + "/" + date + ".md";
+      // ONLY a 404 means missing. Any other error (500, file too large) is a file that DOES exist;
+      // treating it as missing would write the template over the note. Offline: stop, do not guess.
+      let exists;
+      try {
+        const r = await fetch(`/files/read?brain=${encodeURIComponent(fbrain())}&path=${encodeURIComponent(rel)}`);
+        exists = r.status !== 404;
+      } catch (e) { alert(window.t("cs.vt_daily_fail")); return; }
+      if (!exists) {
+        const fd = new FormData();
+        fd.append("brain", fbrain()); fd.append("path", rel); fd.append("content", _vtDailyTemplate(date));
+        fd.append("create", "1");   // another tab made the note meanwhile: the server keeps it (409) and it opens below
+        let ok = false;
+        try { const w = await fetch("/files/write", { method: "POST", body: fd }); ok = w.ok || w.status === 409; } catch (e) {}
+        if (!ok) { alert(window.t("cs.vt_daily_fail")); return; }
+        _vtCache.clear(); _vtIndex = null;
+        try { await _vtRebuildReExpand((_vtHome ? _vtHome + "/" : "") + folder); } catch (e) {}
+      }
+      openNote(rel, { name: date + ".md", ext: ".md", type: "file" }, { inPlace: true });
+      try { _vtRevealInTree(rel); } catch (e) {}
+    } finally { _vtDailyOpening = false; }
+  }
+  // Cmd+D on Mac, Ctrl+D elsewhere, and only inside the note editor or the Vault panel: the
+  // browser's bookmark shortcut keeps working everywhere else (chat box, other pages).
+  function _vtDailyKey(e) {
+    const mac = /Mac|iPhone|iPad/.test(navigator.platform || "");
+    if (!(mac ? e.metaKey : e.ctrlKey) || e.shiftKey || e.altKey || e.code !== "KeyD") return;
+    if (!(e.target && e.target.closest && e.target.closest("#noteEditor, .hud-left"))) return;
+    e.preventDefault();
+    if (e.repeat) return;
+    _vtOpenTodayNote();
+  }
+  document.addEventListener("keydown", _vtDailyKey);
 
   function _vtWire() {
     if (_vtWired) return; _vtWired = true;
@@ -7700,7 +5544,6 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
       tree.hidden = true; results.hidden = false;
       if (mode === "name") _vtNameSearch(q); else _vtSearchContent(q);
     };
-    _vtChanAutofill(input, apply);
     const deb = () => { clearTimeout(t); t = setTimeout(apply, mode === "name" ? 150 : 280); };
     input.addEventListener("input", deb);
     input.addEventListener("keydown", (e) => {
@@ -7712,21 +5555,16 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
     chipName.onclick = () => setMode("name");
     chipContent.onclick = () => setMode("content");
     const nf = document.getElementById("vtNewFile"), nd = document.getElementById("vtNewDir"), rf = document.getElementById("vtRefresh");
+    const dn = document.getElementById("vtDaily");
+    if (dn) dn.onclick = () => _vtOpenTodayNote();
     if (rf) rf.onclick = () => { _vtCache.clear(); _vtIndex = null; renderVaultTree(); };
-    if (nf) nf.onclick = async () => {
-      let n = prompt("Tên file mới (vd ghi-chu):"); if (!n) return;
-      if (!/\.[a-z0-9]+$/i.test(n)) n += ".md";   // mặc định file markdown
-      const rel = _vtHome ? _vtHome + "/" + n : n;
-      const fd = new FormData(); fd.append("brain", fbrain()); fd.append("path", rel); fd.append("content", "");
-      await fetch("/files/write", { method: "POST", body: fd });
-      await _vtRebuildReExpand(_vtHome || "");   // giữ thư mục đang mở
-      const ext = "." + n.split(".").pop().toLowerCase();
-      openNote(rel, { name: n, ext: ext, type: "file" });
-    };
+    if (nf) nf.onclick = () => _vtCreateMenu(nf, _vtHome || "", true);
     if (nd) nd.onclick = async () => {
-      const n = prompt("Tên thư mục mới:"); if (!n) return;
-      const fd = new FormData(); fd.append("brain", fbrain()); fd.append("path", _vtHome || ""); fd.append("name", n);
-      await fetch("/files/mkdir", { method: "POST", body: fd }); _vtCache.clear(); renderVaultTree();
+      const done = await _askFileName({ title: window.t("cs.fm_new_dir_title"), saveLabel: window.t("cs.fm_create_do") }, (n) => {
+        const fd = new FormData(); fd.append("brain", fbrain()); fd.append("path", _vtHome || ""); fd.append("name", n);
+        return _fileOpError("/files/mkdir", fd);
+      });
+      if (done) { _vtCache.clear(); renderVaultTree(); }
     };
     // Thu gọn panel Vault như sidebar (yêu cầu chủ 27/08): thu → cột trái chỉ còn một nút
     // mở lại; nhớ lựa chọn qua localStorage (boot() áp lại lúc tải trang). Trạng thái chỉ
@@ -7740,16 +5578,30 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
     if (ve) ve.onclick = () => datVaultThu(false);
   }
 
-  async function renderVaultTree() {
+  // Pinned folders come first, in a zone of their own (.vt-pins), then the brain root as it is on disk. The folders
+  // marked "open by default" unfold on a fresh draw; `keepState` (a redraw after an edit) leaves that to the caller,
+  // which reopens exactly what was open, so a folder the user just closed does not spring back.
+  // A fresh draw (page load, Refresh, another brain, a change made on the Files page) also asks the server for the
+  // two lists again, so a pin made on another device or a folder renamed elsewhere shows without reloading the page.
+  async function renderVaultTree(opts) {
     const tree = document.getElementById("vaultTree"); if (!tree) return;
     _vtWire();
     tree.hidden = false;
     const results = document.getElementById("vaultResults"); if (results) results.hidden = true;
-    tree.innerHTML = `<div class="vt-info">Đang tải…</div>`;
-    const items = await _vtList(null);
+    tree.innerHTML = `<div class="vt-info pg-loading">${esc(window.t("common.loading"))}</div>`;
+    const pins = window.JavisVaultPins, fresh = !(opts && opts.keepState);
+    const [items, prefs] = await Promise.all([_vtList(null), pins.load(fbrain(), fresh)]);
     tree.innerHTML = "";
-    if (!items.length) { tree.innerHTML = `<div class="vt-info">Vault trống.</div>`; return; }
-    items.forEach(it => tree.appendChild(_vtRowEl(it, _vtHome || "", 0)));
+    if (!items.length) { tree.innerHTML = `<div class="vt-info">${esc(window.t("cs.vt_vault_empty"))}</div>`; return; }
+    const home = _vtHome || "";
+    const parts = pins.splitRoot(items, prefs, home);
+    if (parts.pinned.length) {
+      const zone = document.createElement("div"); zone.className = "vt-pins";
+      parts.pinned.forEach(p => zone.appendChild(_vtRowEl(p.item, p.parent, 0, pins.toBrain(p.parent, home) || "")));
+      tree.appendChild(zone);
+    }
+    parts.rest.forEach(it => tree.appendChild(_vtRowEl(it, home, 0)));
+    if (fresh) await _vtOpenPaths(pins.openPlan(prefs, home));
   }
 
   function _vtMarkActive(rel) {
@@ -7758,7 +5610,7 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
     tree.querySelectorAll(".vt-node.active").forEach(n => n.classList.remove("active"));
     if (rel) {
       const sel = (window.CSS && CSS.escape) ? CSS.escape(rel) : rel.replace(/"/g, '\\"');
-      const n = tree.querySelector(`.vt-node[data-rel="${sel}"]`); if (n) n.classList.add("active");
+      tree.querySelectorAll(`.vt-node[data-rel="${sel}"]`).forEach(n => n.classList.add("active"));
     }
   }
 
@@ -7770,7 +5622,31 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
     // cả trang dashboard (mà lùi cả trang thì mất luôn hội thoại đang mở).
     else if (e.altKey && e.key === "ArrowLeft") { e.preventDefault(); _neDiLichSu(-1); }
     else if (e.altKey && e.key === "ArrowRight") { e.preventDefault(); _neDiLichSu(1); }
-    else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeNote(); }
+    // Esc khi con trỏ đang ở MỘT Ô NHẬP NGOÀI trình sửa là phím của ô đó (xoá chữ đang gõ,
+    // thu ô tìm lại) - nhường cho nó. Bộ bắt phím này gắn ở mức document + capture nên không
+    // nhường thì ô tìm cột trái trang Cộng sự và ô lọc cây Vault không bao giờ nhận được Esc,
+    // và người dùng bấm Esc để xoá chữ lại bị đóng mất file đang mở.
+    else if (e.key === "Escape") {
+      if (_neBarKeepsEsc(e.target)) return;
+      if (_neOTextNgoai(e.target)) return;
+      e.preventDefault(); e.stopPropagation(); closeNote();
+    }
+  }
+  // Ô nhập này có TỰ XỬ Esc không? Nhường theo dấu `data-esc` do chính ô đó khai, chứ KHÔNG
+  // nhường cho mọi ô nhập: ô chat (#chatInput) là một <textarea> được trang Trò chuyện tự đưa
+  // con trỏ vào và nó KHÔNG có bộ xử Esc nào, nên nhường đại là Esc thành phím chết ở đúng ô
+  // người dùng đang đứng nhiều nhất.
+  // Ô bên TRONG trình sửa không tính: gõ nội dung file rồi bấm Esc thì vẫn phải đóng trình sửa
+  // như trước, đó là đường thoát quen tay.
+  function _neOTextNgoai(el) {
+    if (!el || _neTrongEditor(el)) return false;
+    return !!(el.hasAttribute && el.hasAttribute("data-esc"));
+  }
+  // An open menu of the bar or the rename box on the title takes Esc for itself (editor-bar.js, 2026-11-30): Esc there
+  // closes the menu or cancels the new name, not the file.
+  function _neBarKeepsEsc(el) {
+    if (window.JavisEditorBar && window.JavisEditorBar.isMenuOpen()) return true;
+    return !!(el && el.classList && el.classList.contains("eb-rename"));
   }
   // Chuột có nút lùi/tiến bên hông (button 3/4): dùng được luôn, không phải học gì thêm.
   // Chặn ở `mousedown` mới cắt được hành vi lùi TRANG của trình duyệt (chặn ở mouseup là
@@ -7798,15 +5674,20 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
   }
 
   function closeNote() {
+    _neHideLocationSide();
     const ed = document.getElementById("noteEditor"); if (!ed) return;
+    _neDropPz();
     ed.hidden = true; ed.classList.remove("ne-full"); _neSyncFull();
     // Đóng trình sửa ở trang Trò chuyện = trả chỗ lại cho khung chat. Không trả thì khung chat
     // vẫn bị ẩn và người dùng nhìn vào một trang trống, tưởng chat hỏng.
     _returnNoteEditor();
+    _neDropAssist();   // closing writes what is still unsaved (2026-11-09), read before the editor is emptied
     document.getElementById("neBody").innerHTML = ""; document.getElementById("neActions").innerHTML = "";
+    // Thanh link chia se cua file VUA DONG khong duoc dinh sang file mo ke tiep.
+    const _neSh = document.getElementById("neShare");
+    if (_neSh) { _neSh.innerHTML = ""; _neSh.hidden = true; }
     _neSaveFn = null;
     _neOpenRel = "";
-    try { window.JavisNoteOpenRel = ""; } catch (e) {}
     _neLayNoiDung = null; _neGocText = null;
     // Vệt đường đi SỐNG QUA lần đóng: đóng trình sửa để quay sang chat về chính note đó rồi mở
     // lại là luồng thường gặp nhất, xoá vệt ở đây là bắt người ta đi lại từ đầu.
@@ -7817,14 +5698,23 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
     if (typeof _fmSauKhiDong === "function") { const f = _fmSauKhiDong; _fmSauKhiDong = null; try { f(); } catch (e) {} }
     try { recomputeGraph(); } catch (e) {}   // chạy lại não (đã gate active===home + không lite + studio đóng)
   }
+  // For a page that hosts the editor and must close it itself: the Teams page closes a file when the owner opens another
+  // team, so the team just picked shows instead of the file of the last one.
+  if (typeof window !== "undefined") window.JavisCloseNote = closeNote;
   // Đổi tên file đang mở: lưu nội dung hiện tại trước (giữ chữ đã gõ), đổi tên, rồi mở lại ở tên mới.
-  async function _neRenameCur(rel, it) {
+  async function _neRenameCur(rel, it, newName) {
     const oldname = (it && it.name) || rel.split("/").pop();
-    const nn = prompt("Tên mới:", oldname);
+    // The name turns into a box right on the title bar (2026-11-30, editor-bar.js); prompt() only without that bar.
+    const EB = window.JavisEditorBar;
+    if (newName === undefined && EB && _neTitleCtl && EB.renameInline(_neTitleCtl, oldname, (v) => _neRenameCur(rel, it, v))) return;
+    const nn = newName === undefined ? prompt(window.t("cs.fm_new_name"), oldname) : newName;
     if (!nn || nn === oldname) return;
     if (_neSaveFn) { try { await _neSaveFn(); } catch (e) {} }
     const fd = new FormData(); fd.append("brain", fbrain()); fd.append("path", rel); fd.append("newname", nn);
-    try { await fetch("/files/rename", { method: "POST", body: fd }); } catch (e) {}
+    // A refused rename (the name belongs to another file) stops here: going on would open that other file as if it
+    // were this one. The old name is still on the title bar, and the reason is said.
+    const renameError = await _fileOpError("/files/rename", fd);
+    if (renameError) { toast(renameError, true); return; }
     await _vtRebuildReExpand(null);
     const dir = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "";
     const newRel = dir ? dir + "/" + nn : nn;
@@ -7834,12 +5724,14 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
     _neLichSu.forEach(n => { if (n.rel === rel) { n.rel = newRel; n.name = nn; n.ext = ext; } });
     openNote(newRel, { name: nn, ext: ext, type: "file" });
   }
-  async function _neDeleteCur(rel, it) {
+  async function _neDeleteCur(rel, it, confirmed) {
     const name = (it && it.name) || rel.split("/").pop();
-    if (!confirm(`Xoá "${name}"? Không hoàn tác được.`)) return;
+    // `confirmed`: the More menu already asked, inside the menu (editor-bar.js).
+    if (!confirmed && !confirm(window.t("cs.vt_del_file", { ten: name }))) return;
+    await _neDropAssist(true);   // a pending autosave must not recreate the file after it is deleted
     const fd = new FormData(); fd.append("brain", fbrain()); fd.append("path", rel);
     try { await fetch("/files/delete", { method: "POST", body: fd }); } catch (e) {}
-    // Ghim trỏ tới file vừa xoá thì bỏ, đừng để VMOS đi mở một đường dẫn không còn tồn tại.
+    // Ghim trỏ tới file vừa xoá thì bỏ, đừng để Javis đi mở một đường dẫn không còn tồn tại.
     try {
       const p = window.JavisPin && window.JavisPin.get();
       if (p && p.rel === rel) window.JavisPin.clear();
@@ -7851,89 +5743,125 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
     closeNote();
     await _vtRebuildReExpand(null);
   }
-  function _neCommonBtns(actions, rel, it) {
-    // label là HTML (icon SVG), không phải chữ trơ - dùng innerHTML kẻo in ra mã.
-    const mk = (label, title, fn) => { const b = document.createElement("button"); b.innerHTML = label; if (title) b.title = title; b.onclick = fn; return b; };
-    const ed = document.getElementById("noteEditor");
-    actions.appendChild(mk(ic("pencil"), "Đổi tên file", () => _neRenameCur(rel, it)));
-    actions.appendChild(mk(ic("trash-2"), "Xoá file", () => _neDeleteCur(rel, it)));
-    actions.appendChild(mk("↗", "Mở tab mới", () => _moFileNgoai(rel)));
-    actions.appendChild(mk("⤓ Tải", "Tải file về máy", () => _dlFile(rel)));
-    actions.appendChild(mk(ic("maximize"), "Phóng to / thu nhỏ", () => { ed.classList.toggle("ne-full"); _neSyncFull(); }));
-    const dong = mk(X_ICON, "Đóng (Esc)", closeNote);
-    if (_laHtml(rel)) {
-      dong.className = (dong.className ? dong.className + " " : "") + "ne-back";
-      dong.innerHTML = "← Về VMOS";
-      dong.title = "Đóng và về VMOS (Esc)";
-    }
-    actions.appendChild(dong);
+  function _neHideLocationSide() {
+    const side = document.getElementById("neLocationSide");
+    if (side) { _returnVaultPanel(); side.remove(); }
   }
-  // .html/.htm: mặc định XEM TRANG (iframe /files/raw) chứ không phải mã nguồn.
-  // Skill landing-page giao [Mở landing](...) — người dùng muốn thấy trang chạy,
-  // rồi mới sửa mã. Thanh VMOS luôn còn, nút Về VMOS/Esc không bị landing che.
-  function _neRenderHtmlPage(body, actions, rel, it, content) {
-    body.className = "ne-body ne-html mode-preview";
-    body.innerHTML = `<iframe class="ne-frame" src="${_vtRaw(rel)}" title="${esc(it.name || "landing")}"></iframe>`
-      + `<div class="ne-src"><textarea id="neText" spellcheck="false"></textarea></div>`;
-    const frame = body.querySelector("iframe.ne-frame");
-    const ta = body.querySelector("#neText");
-    ta.value = content || "";
-    try {
-      const hlLang = window.JavisCodeHL ? window.JavisCodeHL.langFromPath(rel) : "";
-      if (hlLang) window.JavisCodeHL.attach(ta, hlLang);
-    } catch (e) {}
-    const napLai = () => { if (frame) frame.src = _vtRaw(rel) + "&_=" + Date.now(); };
-    let curMode = "preview";
-    const seg = document.createElement("span"); seg.className = "ne-seg";
-    [["Xem trang", "preview"], ["Sửa mã", "source"]].forEach(([lbl, mode]) => {
-      const b = document.createElement("button");
-      b.type = "button"; b.textContent = lbl;
-      b.classList.toggle("active", mode === curMode);
-      b.onclick = async () => {
-        if (mode === curMode) return;
-        if (mode === "preview" && _neCoSuaChua()) {
-          if ((await _neSaveFn()) === false) return;
-        }
-        curMode = mode;
-        body.className = "ne-body ne-html mode-" + mode;
-        seg.querySelectorAll("button").forEach(x => x.classList.remove("active"));
-        b.classList.add("active");
-        if (mode === "preview") napLai();
-        else { try { ta.focus(); } catch (e) {} }
-      };
-      seg.appendChild(b);
-    });
-    actions.appendChild(seg);
-    const saveBtn = document.createElement("button");
-    saveBtn.innerHTML = SAVE_ICON + " Lưu"; saveBtn.title = "Lưu (Ctrl+S)";
-    _neLayNoiDung = () => ta.value;
-    try { _neGocText = ta.value; } catch (e) { _neGocText = null; }
-    _neSaveFn = async () => {
-      const text = _neLayNoiDung();
-      const fd = new FormData(); fd.append("brain", fbrain()); fd.append("path", rel); fd.append("content", text);
-      try {
-        const r = await (await fetch("/files/write", { method: "POST", body: fd })).json();
-        if (r.ok) {
-          saveBtn.innerHTML = CHECK_ICON + " Đã lưu"; saveBtn.classList.add("ne-saved");
-          setTimeout(() => { saveBtn.innerHTML = SAVE_ICON + " Lưu"; saveBtn.classList.remove("ne-saved"); }, 1400);
-          _neGocText = text;
-          if (curMode === "preview") napLai();
-          return true;
-        }
-        saveBtn.innerHTML = WARN_ICON + " Lỗi";
-      } catch (e) { saveBtn.innerHTML = WARN_ICON + " Lỗi"; }
-      return false;
+
+  async function _neShowLocation(rel) {
+    const editor = document.getElementById("noteEditor");
+    if (editor) { editor.classList.remove("ne-full"); _neSyncFull(); }
+    const workspace = document.getElementById("wsPage");
+    const chat = document.getElementById("chatPage");
+    const files = document.getElementById("fmEdit");
+    if (workspace) {
+      // Từ 0.142.0 trang Cộng sự không còn tab Thư mục (thay bằng Công việc): "Vị trí file" mở trang Tệp tin, nơi có
+      // cây thư mục thật, rồi soi file trong cây đó.
+      if (window.JavisNav && window.JavisNav.go) {
+        window.JavisNav.go("files");
+        await new Promise((r) => setTimeout(r, 350));
+      }
+      document.body.classList.remove("vault-thu");
+    } else if (chat) {
+      window.JavisChatSide?.tab("files");
+      chat.classList.remove("side-thu");
+      chat.classList.add("side-open");
+    } else if (files) {
+      let side = document.getElementById("neLocationSide");
+      if (!side) {
+        side = document.createElement("aside"); side.id = "neLocationSide";
+        side.className = "ne-location-side cside-pane";
+        const close = document.createElement("button"); close.type = "button";
+        close.className = "ws-ico"; close.innerHTML = X_ICON;
+        close.setAttribute("aria-label", window.t("common.close"));
+        close.onclick = _neHideLocationSide;
+        side.appendChild(close); files.prepend(side);
+        _borrowVaultPanel(side);
+      }
+    } else {
+      document.body.classList.remove("vault-thu");
+    }
+    await _vtRevealInTree(rel);
+  }
+
+  // The path as people think of it ("05 - Projects/x.md"), the brain's own folder taken off the front. For display only:
+  // what is copied, pinned or opened stays `rel`.
+  function _neShownPath(rel) {
+    const home = typeof _vtHome === "string" ? _vtHome : "";
+    return home && String(rel).indexOf(home + "/") === 0 ? String(rel).slice(home.length + 1) : rel;
+  }
+  function _neCommonBtns(actions, rel, it) {
+    // One row for every file type (owner 30/11/2026, editor-bar.js): Share stays on the row on a computer; the file
+    // actions used a few times a week (copy path, file location, open in a tab, download, rename, delete) live in the
+    // More button, a popup on a computer and a sheet from the bottom on a phone, Delete last, in red, asking again
+    // inside the menu. Maximize is for a computer: a phone already shows the editor full screen.
+    // label là HTML (icon SVG), không phải chữ trơ - dùng innerHTML kẻo in ra mã.
+    const mk = (label, title, fn, cls) => {
+      const b = document.createElement("button"); b.type = "button"; b.innerHTML = label;
+      if (title) { b.title = title; b.setAttribute("aria-label", title); }
+      if (cls) b.className = cls;
+      b.onclick = fn; return b;
     };
-    saveBtn.onclick = _neSaveFn;
-    actions.appendChild(saveBtn);
-    _neCommonBtns(actions, rel, it);
-    _vtMarkActive(null);
+    const ed = document.getElementById("noteEditor");
+    const EB = window.JavisEditorBar;
+    // CHIA SE: cung cai nut cua trinh sua modal (window.JavisShareBtn), chi khac cho ve thanh
+    // link ra la #neShare cua khung nay. Truoc ban 0.59.40 nut chi co o modal, nen nguoi dung
+    // mo file tu cay vault - duong pho bien nhat - khong thay nut dau ca.
+    // eb-wide: a narrow bar (a chat column) moves it into the More menu, which then clicks this same button.
+    let share = null;
+    if (window.JavisShareBtn) {
+      const hop = document.getElementById("neShare");
+      if (hop) { hop.innerHTML = ""; hop.hidden = true; }
+      share = window.JavisShareBtn(fbrain(), rel, hop, "eb-ib eb-wide");
+      actions.appendChild(share);
+    }
+    if (EB) {
+      const name = (it && it.name) || rel.split("/").pop();
+      const shown = (el) => !!(el && el.getClientRects && el.getClientRects().length);
+      // Built at press time: the word count, the mode switch and the hidden header buttons are read as they are now.
+      // Copy path copies `rel`, the path inside the brain that JavisOpenNoteAt, wikilinks and Javis's file tools take.
+      const items = () => {
+        const count = _neTitleCtl && _neTitleCtl.countEl;
+        const fwd = document.querySelector("#neNav button:last-child");
+        return [
+          { header: { icon: _fileIcon(it && it.ext), title: name, sub: _neShownPath(rel), meta: (count && count.dataset.full) || "" } },
+          actions.querySelector(".ne-seg") ? { modes: actions.querySelector(".ne-seg") } : null,
+          share && !shown(share) ? { icon: "share-2", label: window.t("fedit.share_title"), short: window.t("ebar.share"), tile: true, run: () => share.click() } : null,
+          { icon: "copy", label: window.t("common.copy_path"), tile: true, run: () => { if (window.JavisCopy) window.JavisCopy(rel, more); } },
+          { icon: "folder", label: window.t("cs.ne_file_location"), run: () => _neShowLocation(rel) },
+          { icon: "external-link", label: window.t("cs.ne_open_tab"), tile: true, run: () => window.open(_vtRaw(rel), "_blank") },
+          { icon: "download", label: window.t("cs.ne_dl_link"), tile: true, run: () => _dlFile(rel) },
+          fwd && !shown(fwd) ? { icon: "chevron-right", label: window.t("cs.ne_fwd"), disabled: fwd.disabled, run: () => fwd.click() } : null,
+          { sep: true },
+          { icon: "pencil", label: window.t("cs.ne_rename_file"), run: () => _neRenameCur(rel, it) },
+          { sep: true },
+          { icon: "trash-2", label: window.t("cs.ne_del_file"), danger: true, confirm: window.t("cs.vt_del_file", { ten: name }),
+            run: () => _neDeleteCur(rel, it, true) },
+        ];
+      };
+      const more = EB.menuButton("ellipsis", window.t("ebar.more"), items);
+      actions.appendChild(more);
+    } else {
+      // editor-bar.js did not load: the same file actions as plain buttons, so none of them goes missing.
+      const name = (it && it.name) || rel.split("/").pop();
+      [["copy", window.t("common.copy_path"), (b) => { if (window.JavisCopy) window.JavisCopy(rel, b); }],
+       ["folder", window.t("cs.ne_file_location"), () => _neShowLocation(rel)],
+       ["pencil", window.t("cs.ne_rename_file"), () => _neRenameCur(rel, it)],
+       ["trash-2", window.t("cs.ne_del_file") + ": " + name, () => _neDeleteCur(rel, it)],
+       ["external-link", window.t("cs.ne_open_tab"), () => window.open(_vtRaw(rel), "_blank")],
+       ["download", window.t("cs.fm_dl_title"), () => _dlFile(rel)]].forEach(([icon, label, run]) => {
+        const b = mk(ic(icon), label, () => run(b));
+        actions.appendChild(b);
+      });
+    }
+    actions.appendChild(mk(ic("maximize"), window.t("cs.ne_zoom"), () => { ed.classList.toggle("ne-full"); _neSyncFull(); }, "eb-desk"));
+    actions.appendChild(mk(X_ICON, window.t("cs.ne_close"), closeNote));
   }
   function _neRenderDownload(body, actions, rel, it) {
     body.className = "ne-body";
     body.innerHTML = `<div class="ne-dl"><div class="ne-dl-ico">${_fileIcon(it.ext)}</div>`
-      + `<div>Loại file này không xem trực tiếp - hãy tải về.<br><b>${esc(it.name)}</b></div>`
-      + `<div><a href="${_vtRaw(rel, 1)}">⤓ Tải về</a> &nbsp;·&nbsp; <a href="${_vtRaw(rel)}" target="_blank">↗ Mở tab mới</a></div></div>`;
+      + `<div>${esc(window.t("cs.ne_dl_note"))}<br><b>${esc(it.name)}</b></div>`
+      + `<div><a href="${_vtRaw(rel, 1)}">⤓ ${esc(window.t("cs.ne_dl_link"))}</a> &nbsp;·&nbsp; <a href="${_vtRaw(rel)}" target="_blank">↗ ${esc(window.t("cs.ne_open_tab"))}</a></div></div>`;
     _neCommonBtns(actions, rel, it);
   }
   // File KHÔNG TỒN TẠI là chuyện khác hẳn file không xem trực tiếp được, nhưng trước bản này cả
@@ -7944,14 +5872,14 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
   function _neRenderMissing(body, actions, rel, it, loi) {
     body.className = "ne-body";
     body.innerHTML = `<div class="ne-dl"><div class="ne-dl-ico">${_fileIcon(it.ext)}</div>`
-      + `<div><b>${esc(loi || "Không tìm thấy file")}</b><br>`
-      + `Link trỏ tới <code>${esc(rel)}</code> nhưng chỗ đó không có gì.<br>`
-      + `File có thể đã đổi tên, bị xoá, hoặc link ghi sai đường dẫn.</div>`
-      + `<div class="ne-hits" id="neMissHits"><span class="dim">Đang tìm file tên gần giống…</span></div></div>`;
+      + `<div><b>${esc(loi || window.t("cs.ne_notfound"))}</b><br>`
+      + `${esc(window.t("cs.ne_miss_a"))} <code>${esc(rel)}</code> ${esc(window.t("cs.ne_miss_b"))}<br>`
+      + `${esc(window.t("cs.ne_miss_c"))}</div>`
+      + `<div class="ne-hits" id="neMissHits"><span class="dim">${esc(window.t("cs.ne_miss_wait"))}</span></div></div>`;
     const ed = document.getElementById("noteEditor");
     actions.innerHTML = "";
     const b = document.createElement("button");
-    b.innerHTML = X_ICON; b.title = "Đóng (Esc)"; b.onclick = closeNote;
+    b.innerHTML = X_ICON; b.title = window.t("cs.ne_close"); b.onclick = closeNote;
     actions.appendChild(b);
     if (ed) ed.classList.remove("ne-full");
     _neSyncFull();
@@ -7968,8 +5896,8 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
       items = ((await r.json()) || {}).items || [];
     } catch (e) {}
     if (!host.isConnected) return;
-    if (!items.length) { host.innerHTML = `<span class="dim">Tìm cả brain cũng không có file nào tên gần giống.</span>`; return; }
-    host.innerHTML = `<span class="dim">${items.length === 1 ? "Có lẽ là file này:" : "Có lẽ là một trong các file này:"}</span>`;
+    if (!items.length) { host.innerHTML = `<span class="dim">${esc(window.t("cs.ne_miss_none"))}</span>`; return; }
+    host.innerHTML = `<span class="dim">${esc(window.t(items.length === 1 ? "cs.fm_miss_one" : "cs.fm_miss_many"))}</span>`;
     items.forEach(hit => {
       const b = document.createElement("button");
       b.type = "button";
@@ -7991,24 +5919,9 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
   function _ensureTurndown() {
     if (window.TurndownService) return Promise.resolve();
     if (_tdPromise) return _tdPromise;
-    const load = (src) => new Promise((res, rej) => {
-      const s = document.createElement("script");
-      s.src = src;
-      s.onload = () => res();
-      s.onerror = () => rej(new Error("load " + src));
-      document.head.appendChild(s);
-    });
-    const loadFirst = (urls) => {
-      if (!urls.length) return Promise.reject(new Error("no urls"));
-      return urls.slice(1).reduce((p, u) => p.catch(() => load(u)), load(urls[0]));
-    };
-    _tdPromise = loadFirst([
-      "/static/vendor/turndown/turndown.js",
-      "https://unpkg.com/turndown@7.2.0/dist/turndown.js",
-    ]).then(() => loadFirst([
-      "/static/vendor/turndown/turndown-plugin-gfm.js",
-      "https://unpkg.com/turndown-plugin-gfm@1.0.2/dist/turndown-plugin-gfm.js",
-    ])).catch(() => {});
+    const load = (src) => new Promise((res) => { const s = document.createElement("script"); s.src = src; s.onload = res; s.onerror = res; document.head.appendChild(s); });
+    _tdPromise = load("https://unpkg.com/turndown@7.2.0/dist/turndown.js")
+      .then(() => load("https://unpkg.com/turndown-plugin-gfm@1.0.2/dist/turndown-plugin-gfm.js"));
     return _tdPromise;
   }
   // HTML (bản render đang sửa) → markdown. GIỮ [[wikilink]] và ![[ảnh]] qua luật riêng theo data-vault-path.
@@ -8027,10 +5940,22 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
             const alias = n.getAttribute("data-wiki-alias");
             return "[[" + p + (alias ? "|" + alias : "") + "]]";
           }
-          return "[" + (c || p) + "](" + p + ")";                    // link markdown vault: giữ dạng [chữ](đường-dẫn)
+          // Vault markdown link: keep [text](path), with the line suffix chat-render.js split off (#L66-L75) put back.
+          return "[" + (c || p) + "](" + p + (n.getAttribute("data-vault-line") || "") + ")";
         } });
+      // Vault image: keep the ORIGINAL syntax. ![[a|300]] (dragged size or alt text after |) saves
+      // back as-is; ![text](a) stays ![text](a). Only a ![](..) image that was resized switches to
+      // ![[..|size]], since ![](..) has nowhere to store a size - keeping it would drop the resize.
       _td.addRule("wikiimg", { filter: (n) => n.nodeName === "IMG" && n.getAttribute("data-vault-path") != null,
-        replacement: (c, n) => "![[" + n.getAttribute("data-vault-path") + "]]" });
+        replacement: (c, n) => {
+          const p = n.getAttribute("data-vault-path");
+          const size = n.getAttribute("data-img-size");
+          const alias = n.getAttribute("data-img-alias");
+          if (size) return "![[" + p + "|" + size + "]]";
+          if (n.getAttribute("data-img-wiki") === "1") return "![[" + p + (alias ? "|" + alias : "") + "]]";
+          // A space ends the link target in markdown: "![a](my pic.webp)" is not an image elsewhere.
+          return "![" + (n.getAttribute("alt") || "") + "](" + p.replace(/ /g, "%20") + ")";
+        } });
       // Các khối render đặc biệt của mdToHtml phải TRẢ VỀ đúng fence gốc khi lưu bản WYSIWYG,
       // nếu không nội dung note bị phá (mất truy vấn dataview, mất code). Round-trip:
       // Frontmatter: trả lại NGUYÊN VĂN khối `---...---`. Thiếu luật này thì mỗi lần lưu một
@@ -8068,10 +5993,18 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
   // Bảng lệnh nay ở editor-cmds.js (window.JavisEditorCmds), KHÔNG còn nằm trong hàm này:
   // cùng một bảng đó nuôi luôn phím tắt và menu gõ "/". Để mỗi nơi giữ bảng riêng là ba chỗ
   // trôi khỏi nhau ngay lần thêm lệnh đầu tiên. Hàm này giờ chỉ còn việc vẽ nút.
-  function _neBuildToolbar(host, ctx) {
-    if (!host) return;
+  // 2026-11-30: the bar is drawn by editor-bar.js (dropdowns for paragraph style, lists and inserts; Bold, Italic and
+  // Link as buttons; on a phone it only shows while typing, on the keyboard, with OK). Returns its {micSlot}. The loop
+  // below, one button per command, stays only for a page without editor-bar.js.
+  function _neBuildToolbar(host, ctx, opts) {
+    if (!host) return null;
     const EC = window.JavisEditorCmds;
-    if (!EC) { host.innerHTML = ""; return; }   // index.html nạp editor-cmds.js TRƯỚC console.js
+    if (!EC) { host.innerHTML = ""; return null; }   // index.html nạp editor-cmds.js TRƯỚC console.js
+    if (window.JavisEditorBar) {
+      const bar = window.JavisEditorBar.formatBar(host, ctx, opts);
+      if (ctx.wys) window.JavisEditorBar.selectionBar(ctx.wys, ctx);
+      return bar;
+    }
     host.innerHTML = "";
     EC.CMDS.forEach((c) => {
       const b = document.createElement("button"); b.type = "button";
@@ -8082,9 +6015,42 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
       b.innerHTML = EC.btnHtml(c);
       if (c.btn.style) b.style.cssText += c.btn.style;
       b.onmousedown = (e) => e.preventDefault();
-      b.onclick = () => EC.run(c.id, ctx);
+      // Lệnh định dạng chèn chữ thẳng vào ô soạn mà không bắn sự kiện input, nên báo bộ đếm từ.
+      b.onclick = () => { EC.run(c.id, ctx); if (ctx.onChange) ctx.onChange(); };
       host.appendChild(b);
     });
+  }
+
+  // Bộ đếm "N từ · M ký tự" trên thanh công cụ của trình sửa (0.65.32, chủ dự án xin 02/10).
+  // `doc()` trả {text, md}: md=true thì bỏ cú pháp markdown trước khi đếm (word-count.js).
+  // Đếm lại sau mỗi lần gõ, gom 250 ms để file dài không giật. Trả hàm "đếm lại" cho chỗ gọi.
+  // 2026-11-30: `host` can be the .ne-count span of the status line under the file name (editor-bar.js title()). There
+  // the line shows the words only ("6.313 từ"); the full "words · characters" goes in its tooltip and in the More
+  // menu's header (dataset.full).
+  function _neGanDemTu(host, doc, nguon) {
+    if (!host || !window.JavisWordCount) return () => {};
+    const inLine = !!(host.classList && host.classList.contains("ne-count"));
+    const el = inLine ? host : document.createElement("span");
+    el.className = "ne-count";
+    let lg = "vi";
+    try { lg = window.JavisI18n.lang(); } catch (e) {}
+    const loc = lg === "en" ? "en-US" : "vi-VN";
+    const so = (n) => Number(n || 0).toLocaleString(loc);
+    const ve = () => {
+      let r;
+      try { const d = doc(); r = window.JavisWordCount.dem(d.text, { md: d.md }); } catch (e) { return; }
+      const full = window.t("cs.ne_count", { words: so(r.words), chars: so(r.chars) });
+      const noSpace = window.t("cs.ne_count_title", { nospace: so(r.charsNoSpace) });
+      el.textContent = inLine ? window.t("cs.ne_count_words", { words: so(r.words) }) : full;
+      el.title = inLine ? full + ". " + noSpace : noSpace;
+      if (el.dataset) el.dataset.full = full;
+    };
+    let timer = null;
+    const hen = () => { clearTimeout(timer); timer = setTimeout(ve, 250); };
+    (nguon || []).forEach((n) => { if (n) n.addEventListener("input", hen); });
+    if (!inLine) host.appendChild(el);
+    ve();
+    return hen;
   }
 
   // Cho khung sua file trong chat (file-editor.js) dung LAI dung bo may WYSIWYG cua editor cay:
@@ -8094,6 +6060,7 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
       ensureTurndown: _ensureTurndown,
       mdFromHtml: _mdFromHtml,
       buildToolbar: _neBuildToolbar,
+      ganDemTu: _neGanDemTu,   // bộ đếm từ + ký tự (0.65.32), khung sửa trong chat dùng chung
     };
   }
 
@@ -8139,7 +6106,7 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
   // Nội dung có khác lúc vừa mở không. So với BẢN ĐÃ VÒNG QUA markdown lúc mở, không phải
   // chữ thô đọc từ đĩa: bản render WYSIWYG đổi lại thành markdown luôn lệch đôi chỗ so với
   // file gốc (turndown chuẩn hoá dấu, xuống dòng). So với file gốc thì mỗi lần chỉ ĐỌC rồi
-  // rời đi cũng bị tính là có sửa, và VMOS sẽ âm thầm ghi đè định dạng của file đó.
+  // rời đi cũng bị tính là có sửa, và Javis sẽ âm thầm ghi đè định dạng của file đó.
   function _neCoSuaChua() {
     if (!_neSaveFn || !_neLayNoiDung || _neGocText == null) return false;
     try { return _neLayNoiDung() !== _neGocText; } catch (e) { return false; }
@@ -8151,8 +6118,8 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
     const truoc = _neViTri > 0 ? _neLichSu[_neViTri - 1] : null;
     const sau = _neViTri >= 0 && _neViTri < _neLichSu.length - 1 ? _neLichSu[_neViTri + 1] : null;
     host.innerHTML = "";
-    [[truoc, -1, "chevron-left", "Lùi về", "Chưa đi đâu để lùi về", "Alt+←"],
-     [sau, 1, "chevron-right", "Tiến tới", "Chưa có note nào ở phía trước", "Alt+→"]]
+    [[truoc, -1, "chevron-left", window.t("cs.ne_back"), window.t("cs.ne_back_none"), "Alt+←"],
+     [sau, 1, "chevron-right", window.t("cs.ne_fwd"), window.t("cs.ne_fwd_none"), "Alt+→"]]
       .forEach(([dich, buoc, icon, nhan, khiTrong, phim]) => {
         const b = document.createElement("button");
         b.type = "button";
@@ -8161,6 +6128,8 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
         b.title = dich ? `${nhan}: ${dich.name} (${phim})` : `${khiTrong} (${phim})`;
         b.setAttribute("aria-label", b.title);
         b.onclick = () => _neDiLichSu(buoc);
+        // Forward leaves the row on a phone and in a narrow bar (2026-11-30); the More menu lists it there.
+        if (buoc > 0) b.className = "eb-wide eb-desk";
         host.appendChild(b);
       });
   }
@@ -8177,8 +6146,11 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
     try { _vtRevealInTree(dich.rel); } catch (e) {}
   }
 
-  async function openNote(rel, it) {
+  async function openNote(rel, it, opts) {
     const ed = document.getElementById("noteEditor"); if (!ed) return;
+    // The toolbar (editor-bar.js) and the Share button (file-editor.js) are the lazy group "editor", so the app opens
+    // lighter; the background load has it ready almost always, and a file opened before that waits for it here.
+    if (!window.JavisEditorBar && window.JavisNapCham) { try { await window.JavisNapCham.cho("editor"); } catch (e) {} }
     it = it || {}; const ext = (it.ext || "").toLowerCase();
     // Rời một file đang sửa dở (bấm [[wikilink]], bấm file khác trong cây) thì lưu lại trước.
     // Trước bản này chữ vừa gõ bay sạch, im lặng - và nút Lùi/Tiến làm chuyện rời file xảy ra
@@ -8186,44 +6158,76 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
     if (_neOpenRel && _neOpenRel !== (rel || "") && _neCoSuaChua()) {
       if ((await _neSaveFn()) === false) return;   // lưu hỏng thì ở lại, lỗi hiện trên nút Lưu
     }
+    // Write what the old file still has pending (also when this same file is opened again, before it is read back).
+    await _neDropAssist();
     const laLichSu = _neDangDiLichSu;
     _neDangDiLichSu = false;
     if (!laLichSu) _neDayLichSu(rel, it);
     _neVeNutLui();
-    ed.hidden = false; ed.classList.remove("ne-full"); _neSyncFull();
+    // 0.432.1: a file opens RIGHT IN the current frame (the middle column of the main screen, the
+    // chat's place on the Chat page, the file list on the Files page), never full screen by itself.
+    // Owner, 01/11/2026: "html hoặc .md khi mở mặc định nó zoom to hết cỡ, anh cần nó zoom trong
+    // khung, ấn mở zoom ra thì mới ra toàn màn hình". The toolbar's maximize button goes full screen,
+    // and moving to another file (a [[wikilink]], Back/Forward) keeps whatever size the owner chose.
+    // `inPlace` still forces the frame (Ctrl+D daily note); `full` forces full screen.
+    const daMo = !ed.hidden;
+    ed.hidden = false;
+    if (opts && opts.full) ed.classList.add("ne-full");
+    else if (!daMo || (opts && opts.inPlace)) ed.classList.remove("ne-full");
+    _neSyncFull();
     _neOpenRel = rel || "";     // để chip "file đang mở" biết có cần nạp lại hay chỉ cần đưa mắt về
-    try { window.JavisNoteOpenRel = _neOpenRel; } catch (e) {}
     _neLayNoiDung = null; _neGocText = null;   // file mới: mốc so sánh dựng lại ở dưới
     // Đang ở trang Trò chuyện thì trình sửa chiếm chỗ khung chat thay vì đè lên visual não
     // (thứ không hề hiện ở trang này). Trang Tệp tin cũng vậy: chiếm chỗ danh sách file.
-    if (document.body.classList.contains("on-chat")) _borrowNoteEditor();
+    // The Teams page (2026-11-15) hosts it in place of the team chat, the way the Partners page does.
+    if (document.body.classList.contains("on-chat") || document.body.classList.contains("on-teams")) _borrowNoteEditor();
     else if (document.body.classList.contains("on-files")) _borrowNoteEditor(document.getElementById("fmEdit"));
     document.removeEventListener("keydown", _neKeyHandler, true);
     document.addEventListener("keydown", _neKeyHandler, true);
     try { if (window.__javisGraph && window.__javisGraph.pause) window.__javisGraph.pause(); } catch (e) {}
-    try { if (window.JavisStarfield && window.JavisStarfield.pause) window.JavisStarfield.pause(); } catch (e) {}
-    try { if (window.JavisBrainWaves && window.JavisBrainWaves.pause) window.JavisBrainWaves.pause(); } catch (e) {}
-    document.getElementById("neTitle").innerHTML = `<span class="vt-ico">${_fileIcon(ext)}</span>${esc(it.name || rel)}`;
+    // File name with a small line under it for the save state and the word count (editor-bar.js, 2026-11-30).
+    const titleEl = document.getElementById("neTitle");
+    _neTitleCtl = window.JavisEditorBar
+      ? window.JavisEditorBar.title(titleEl, { icon: _fileIcon(ext), name: it.name || rel,
+          path: _neShownPath(rel) })
+      : null;
+    if (!_neTitleCtl) titleEl.innerHTML = `<span class="vt-ico">${_fileIcon(ext)}</span>${esc(it.name || rel)}`;
     const actions = document.getElementById("neActions"); const body = document.getElementById("neBody");
+    _neDropPz();
     actions.innerHTML = ""; body.innerHTML = ""; body.className = "ne-body"; _neSaveFn = null;
 
     if (VT_IMG_EXTS.includes(ext)) {
-      body.innerHTML = `<div class="ne-img"><img src="${_vtRaw(rel)}" alt="${esc(it.name || "")}"></div>`;
+      body.innerHTML = `<div class="ne-img"><img src="${_vtRaw(rel)}" alt="${esc(it.name || "")}" draggable="false"></div>`;
+      // 0.405.0: zoom and pan (pan-zoom.js) once the picture knows its size; the page itself cannot pinch-zoom.
+      const pic = body.querySelector(".ne-img img");
+      pic.onload = () => {
+        if (!window.JavisPanZoom || !pic.isConnected || !pic.naturalWidth) return;
+        _nePz = window.JavisPanZoom.attach(pic.parentNode, pic, { w: pic.naturalWidth, h: pic.naturalHeight });
+      };
       _neCommonBtns(actions, rel, it); _vtMarkActive(null); return;
     }
     // .pdf: trình duyệt tự đọc được, nên xem NGAY tại chỗ thay vì mời tải về. Popup cũ của trang
     // Tệp tin có sẵn khung xem này; bỏ popup mà không mang theo là mất một thứ đang chạy tốt.
-    if (VT_FRAME_EXTS.includes(ext)) {
-      // PDF cuộn trong hộp riêng; điện thoại có nút X nổi (port upstream 0.332).
-      body.innerHTML =
-        `<div class="ne-pdf"><iframe class="ne-frame" src="${_vtRaw(rel)}"></iframe></div>` +
-        `<button type="button" class="pdf-float-close" title="Đóng" aria-label="Đóng">${X_ICON}</button>`;
-      const fab = body.querySelector(".pdf-float-close");
-      if (fab) fab.onclick = closeNote;
-      _neCommonBtns(actions, rel, it); _vtMarkActive(null); return;
+    // 0.332.0 (owner, phone): Safari on an iPhone grows a PDF iframe to the whole document, so scrolling
+    // through it carried the toolbar (and its close button) off the top with no way back. The PDF now
+    // scrolls inside its own box, and on a phone a round close button floats over it (.pdf-float-close).
+    // 2026-12-14 (owner): Excel, Word and PDF are drawn by doc-view.js (lazy group "docview"): a grid, a reading page,
+    // and for a PDF the browser's own viewer in its scrolling box (0.332.0) or, where a browser has none, its text.
+    if (VT_DOC_EXTS.includes(ext) || VT_FRAME_EXTS.includes(ext)) {
+      const draw = (mode) => {
+        actions.innerHTML = ""; body.className = "ne-body";
+        body.innerHTML = `<div class="dv"><div class="vt-info" style="padding:16px">${esc(window.t("cs.ne_opening"))}</div></div>`;
+        const host = body.firstChild;
+        _neCommonBtns(actions, rel, it); _vtMarkActive(null);
+        _goiNhom("docview", () => host.isConnected && window.JavisDocView.open({ host, body, actions, mode, draw, rel, ext,
+          brain: fbrain(), name: it.name || rel, icon: _fileIcon(ext), rawUrl: _vtRaw(rel), dlUrl: _vtRaw(rel, 1),
+          close: closeNote, closeIcon: X_ICON, missing: () => _neRenderMissing(body, actions, rel, it) }))
+          .catch(() => { if (host.isConnected) { actions.innerHTML = ""; _neRenderDownload(body, actions, rel, it); } });
+      };
+      draw(""); return;
     }
     if (VT_TEXT_EXTS.includes(ext)) {
-      body.innerHTML = `<div class="vt-info" style="padding:16px">Đang mở…</div>`;
+      body.innerHTML = `<div class="vt-info" style="padding:16px">${esc(window.t("cs.ne_opening"))}</div>`;
       let resp, d = {};
       try { resp = await fetch(`/files/read?brain=${encodeURIComponent(fbrain())}&path=${encodeURIComponent(rel)}`); d = await resp.json().catch(() => ({})); }
       catch (e) { _neRenderDownload(body, actions, rel, it); return; }
@@ -8235,10 +6239,6 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
       // nên chỉ cần gọi set() ở đây, không phải dọn ghim cũ. Đóng trình sửa KHÔNG bỏ ghim:
       // đóng ra để quay sang chat về chính file đó là luồng thường gặp nhất.
       try { if (window.JavisPin && d.abs) window.JavisPin.set({ name: d.name || it.name || rel, rel, abs: d.abs }); } catch (e) {}
-      if (ext === ".html" || ext === ".htm") {
-        _neRenderHtmlPage(body, actions, rel, it, d.content || "");
-        return;
-      }
       const isMd = ext === ".md";
       if (isMd) { try { await _ensureTurndown(); } catch (e) {} }   // để lưu bản render (WYSIWYG) → markdown
       const wysOk = isMd && !!window.TurndownService;
@@ -8248,27 +6248,51 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
         : `<div class="ne-src"><textarea id="neText" spellcheck="false"></textarea></div>`;
       const ta = document.getElementById("neText"); ta.value = d.content || "";
       let mdGetter = null;
+      let auto = null;                                 // this file's autosave, created below
+      const pokeAuto = () => { if (auto) auto.poke(); };
+      let applyText = (txt) => { ta.value = txt; };    // puts a restored draft into the editor
+      let micTarget = () => ({ kind: "ta", el: ta });
+      let fmtBar = null;                               // the .md format bar (editor-bar.js), its mic slot
+      let typingAreas = [ta];                          // where the caret means "typing" (phone keyboard bar)
       if (isMd) {
         const wys = document.getElementById("neWys");
+        // Thu muc chua CHINH file nay: de ![](anh.jpg) trong note nam o thu muc con tim anh
+        // canh no, dung nhu Obsidian, chu khong di tim <goc brain>/anh.jpg roi hien o xam.
+        const neThuMuc = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "";
         // {trinhSua:true}: khối code dài giữ nguyên hình khối code thay vì thu thành thẻ
         // artifact - trong trình sửa, nội dung phải nhìn thấy và sửa được tại chỗ.
-        wys.innerHTML = window.mdToHtml ? window.mdToHtml(ta.value, null, { trinhSua: true }) : esc(ta.value);
+        wys.innerHTML = window.mdToHtml ? window.mdToHtml(ta.value, null, { trinhSua: true, thuMuc: neThuMuc }) : esc(ta.value);
         let curMode = wysOk ? "wys" : "source";
         // Tick checkbox task trong bản render -> tự lưu ngay (như Obsidian), khỏi bấm nút Lưu
         wys.addEventListener("jv-task-toggle", () => { if (_neSaveFn) _neSaveFn(); });
         const wysToSrc = () => { const md = _mdFromHtml(wys.innerHTML); if (md != null) ta.value = md; };
-        const srcToWys = () => { wys.innerHTML = window.mdToHtml ? window.mdToHtml(ta.value, null, { trinhSua: true }) : esc(ta.value); };
-        _neBuildToolbar(body.querySelector(".ne-fmt"), { mode: () => curMode, ta, wys });   // thanh công cụ chạy cả 2 chế độ
+        const srcToWys = () => { wys.innerHTML = window.mdToHtml ? window.mdToHtml(ta.value, null, { trinhSua: true, thuMuc: neThuMuc }) : esc(ta.value); };
+        applyText = (txt) => { ta.value = txt; srcToWys(); if (demLai) demLai(); };
+        micTarget = () => (curMode === "wys" ? { kind: "wys", el: wys } : { kind: "ta", el: ta });
+        let demLai = null;
+        // OK (phone keyboard bar) saves now; the bar itself lets the keyboard go down.
+        fmtBar = _neBuildToolbar(body.querySelector(".ne-fmt"), { mode: () => curMode, ta, wys,
+          onChange: () => { if (demLai) demLai(); pokeAuto(); } },   // thanh công cụ chạy cả 2 chế độ
+          { onDone: () => { if (_neSaveFn) _neSaveFn(); } });
+        typingAreas = [wys, ta];
+        // Đếm chữ HIỆN RA: chế độ Sửa lấy chữ của bản render, chế độ Mã nguồn bỏ cú pháp markdown.
+        // 2026-11-30: the count sits in the line under the file name; the format bar only without editor-bar.js.
+        demLai = _neGanDemTu(_neTitleCtl ? _neTitleCtl.countEl : body.querySelector(".ne-fmt"),
+          () => (curMode === "wys" ? { text: wys.innerText, md: false } : { text: ta.value, md: true }), [ta, wys]);
         mdGetter = () => (curMode === "wys" ? (_mdFromHtml(wys.innerHTML) != null ? _mdFromHtml(wys.innerHTML) : ta.value) : ta.value);
-        const seg = document.createElement("span"); seg.className = "ne-seg";
-        [["Sửa", "mode-wys"], ["Nguồn", "mode-source"]].forEach(([lbl, cls]) => {
-          const b = document.createElement("button"); b.textContent = lbl; b.classList.toggle("active", cls === (curMode === "wys" ? "mode-wys" : "mode-source"));
+        // eb-desk: on a phone the switch moves into the More sheet (editor-bar.js draws it from this one).
+        const seg = document.createElement("span"); seg.className = "ne-seg eb-desk";
+        [[window.t("common.edit"), "mode-wys"], [window.t("cs.ne_source"), "mode-source"]].forEach(([lbl, cls]) => {
+          const b = document.createElement("button"); b.type = "button"; b.textContent = lbl; b.classList.toggle("active", cls === (curMode === "wys" ? "mode-wys" : "mode-source"));
           b.onclick = () => {
             const toSrc = cls === "mode-source";
             if (toSrc && curMode === "wys") wysToSrc();
             else if (!toSrc && curMode === "source") srcToWys();
             curMode = toSrc ? "source" : "wys";
             body.className = "ne-body ne-md " + cls;
+            if (demLai) demLai();
+            if (fmtBar && fmtBar.refresh) fmtBar.refresh();
+            try { if (window.JavisEditorBar) window.JavisEditorBar.hideSelectionBar(); } catch (e) {}
             seg.querySelectorAll("button").forEach(x => x.classList.remove("active")); b.classList.add("active");
           };
           seg.appendChild(b);
@@ -8282,37 +6306,121 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
           const hlLang = window.JavisCodeHL ? window.JavisCodeHL.langFromPath(rel) : "";
           if (hlLang) window.JavisCodeHL.attach(ta, hlLang);
         } catch (e) {}
+        // File chữ khác không có thanh định dạng: bộ đếm đếm nguyên văn, nằm ở dòng dưới tên file (2026-11-30);
+        // không có editor-bar.js thì đứng đầu thanh nút phía trên như trước.
+        _neGanDemTu(_neTitleCtl ? _neTitleCtl.countEl : actions, () => ({ text: ta.value, md: false }), [ta]);
+        // .html (0.430.2): opens on the PREVIEW, like an artifact, with a Code tab (html-preview.js).
+        if (window.JavisHtmlPreview && window.JavisHtmlPreview.isHtmlPath(rel)) _neHtmlTabs(body, actions, ta, rel);
       }
-      const saveBtn = document.createElement("button"); saveBtn.innerHTML = SAVE_ICON + " Lưu"; saveBtn.title = "Lưu (Ctrl+S)";
       // Mốc so sánh "đã sửa gì chưa": lấy SAU khi dựng xong khung soạn, tức là bản đã vòng
       // qua markdown một lượt - xem chú thích ở `_neCoSuaChua`.
-      _neLayNoiDung = () => (mdGetter ? mdGetter() : ta.value);
+      const getter = () => (mdGetter ? mdGetter() : ta.value);
+      _neLayNoiDung = getter;
       try { _neGocText = _neLayNoiDung(); } catch (e) { _neGocText = null; }
-      // Trả true/false chứ không nuốt kết quả: chỗ gọi tự động (rời file, bấm Lùi) phải biết
-      // lưu có ăn không để quyết định có đi tiếp hay ở lại.
-      _neSaveFn = async () => {
-        const content = _neLayNoiDung();
+      // One write of the file. Autosave, Save, Ctrl+S and every "save before leaving" path go through it. Returns
+      // true/false: the automatic callers (leaving the file, Back) decide from it whether to go on or stay.
+      const write = async (content, o) => {
         const fd = new FormData(); fd.append("brain", fbrain()); fd.append("path", rel); fd.append("content", content);
         try {
-          const r = await (await fetch("/files/write", { method: "POST", body: fd })).json();
+          const r = await (await fetch("/files/write", { method: "POST", body: fd, keepalive: !!(o && o.keepalive) })).json();
           if (r.ok) {
-            saveBtn.innerHTML = CHECK_ICON + " Đã lưu"; saveBtn.classList.add("ne-saved");
-            setTimeout(() => { saveBtn.innerHTML = SAVE_ICON + " Lưu"; saveBtn.classList.remove("ne-saved"); }, 1400);
-            _neGocText = content;   // vừa lưu = mốc mới, không thì rời file lại lưu lần nữa
+            if (_neLayNoiDung === getter) _neGocText = content;   // vừa lưu = mốc mới, không thì rời file lại lưu lần nữa
             return true;
           }
-          saveBtn.innerHTML = WARN_ICON + " Lỗi";
-        } catch (e) { saveBtn.innerHTML = WARN_ICON + " Lỗi"; }
+        } catch (e) { /* the autosave keeps the words and tries again */ }
         return false;
       };
-      saveBtn.onclick = _neSaveFn;
-      actions.appendChild(saveBtn);
+      // No Save button since 2026-11-30 (owner: autosave on a pause, OK, X, leaving the screen and Ctrl+S is enough).
+      // The line under the file name shows the autosave state like Google Docs: Saved, Saving..., or a red "not saved,
+      // tap to retry". Without editor-bar.js a plain Save button stands in.
+      const titleCtl = _neTitleCtl;
+      let saveBtn = null;
+      if (!titleCtl) {
+        saveBtn = document.createElement("button"); saveBtn.type = "button";
+        saveBtn.innerHTML = SAVE_ICON + " " + esc(window.t("common.save")); saveBtn.title = window.t("cs.ne_save_title");
+      }
+      const paintSave = (st) => {
+        if (titleCtl) { titleCtl.save(st); return; }
+        saveBtn.innerHTML = st === "saved" ? CHECK_ICON + " " + esc(window.t("cs.ne_saved"))
+          : st === "saving" ? SAVE_ICON + " " + esc(window.t("cs.ne_saving"))
+          : st === "error" ? WARN_ICON + " " + esc(window.t("cs.ne_save_err"))
+          : SAVE_ICON + " " + esc(window.t("common.save"));
+        saveBtn.title = window.t(st === "error" ? "cs.ne_save_err_title" : "cs.ne_save_title");
+      };
+      if (window.JavisAutosave) {
+        auto = window.JavisAutosave.attach({
+          key: fbrain() + "::" + rel,
+          original: d.content || "",
+          get: getter,
+          baseline: _neGocText,
+          save: write,
+          sources: [ta, document.getElementById("neWys")],
+          apply: applyText,
+          onStatus: paintSave,
+          onRestored: () => { try { toast(window.t("cs.ne_draft_restored")); } catch (e) {} },
+        });
+        _neAuto = auto;
+        _neSaveFn = () => auto.flush();
+      } else {
+        _neSaveFn = async () => { const ok = await write(getter()); paintSave(ok ? "saved" : "error"); return ok; };
+      }
+      if (titleCtl) { titleCtl.save("idle"); titleCtl.onRetry(() => _neSaveFn && _neSaveFn()); }
+      else { saveBtn.onclick = () => _neSaveFn(); actions.appendChild(saveBtn); }
+      // Mic: speak and the words land at the cursor (editor-dictate.js), same recorder as the chat box. Prose files
+      // only (.md, .txt): dictating into JSON or code is not something anyone asked for. A .md file has it in the
+      // format bar (on a phone, the keyboard bar); a .txt file on the title row.
+      if (window.JavisEditorDictate && (isMd || ext === ".txt")) {
+        _neMic = window.JavisEditorDictate.attach({
+          host: (fmtBar && fmtBar.micSlot) || body.querySelector(".ne-fmt") || actions,
+          target: micTarget,
+          onChange: pokeAuto,
+        });
+        if (fmtBar) _neMic.button.classList.add("eb-ib");
+        else if (saveBtn && !body.querySelector(".ne-fmt")) actions.insertBefore(_neMic.button, saveBtn);
+      }
       _neCommonBtns(actions, rel, it);
+      // Phone: the format bar (or, for other text files, a bar with only OK) shows while the caret is in the text.
+      if (window.JavisEditorBar) {
+        _neTyping = window.JavisEditorBar.typing(document.getElementById("noteEditor"), typingAreas,
+          { onDone: () => { if (_neSaveFn) _neSaveFn(); }, dockHost: isMd ? null : document.getElementById("noteEditor") });
+      }
       _vtMarkActive(isMd ? rel : null);
-      ta.focus();
+      // A preview needs no keyboard, and on a phone a file opens for reading: the keyboard comes when the text is tapped.
+      const phone = !!(window.JavisEditorBar && window.JavisEditorBar.isPhone());
+      if (!body.classList.contains("mode-preview") && !phone) ta.focus();
       return;
     }
     _neRenderDownload(body, actions, rel, it); _vtMarkActive(null);
+  }
+
+  // Preview / Code tabs for an .html file in the editor. The preview draws the code in the editor
+  // right now, so an edit shows on the next switch back without saving first.
+  function _neHtmlTabs(body, actions, ta, rel) {
+    const HP = window.JavisHtmlPreview;
+    const prev = document.createElement("div");
+    prev.className = "ne-prev ne-html-prev";
+    body.appendChild(prev);
+    body.className = "ne-body mode-preview";
+    let shown = null;
+    const draw = () => {
+      if (shown === ta.value) return;
+      shown = ta.value;
+      HP.render(prev, ta.value, rel, (p) => _vtRaw(p));
+    };
+    // eb-desk: on a phone the switch moves into the More sheet (editor-bar.js draws it from this one).
+    const seg = document.createElement("span"); seg.className = "ne-seg eb-desk";
+    [["preview", window.t("crender.ap_preview")], ["source", window.t("crender.ap_source")]].forEach(([mode, lbl]) => {
+      const b = document.createElement("button"); b.type = "button"; b.textContent = lbl;
+      b.classList.toggle("active", mode === "preview");
+      b.onclick = () => {
+        body.className = "ne-body mode-" + mode;
+        seg.querySelectorAll("button").forEach(x => x.classList.toggle("active", x === b));
+        if (mode === "preview") draw(); else ta.focus();
+      };
+      seg.appendChild(b);
+    });
+    actions.insertBefore(seg, actions.firstChild);
+    draw();
   }
 
   // Tooltip NHANH cho rail khi thu gọn (native title trễ ~500ms). 1 node body-level, thoát mọi overflow clip.
@@ -8323,6 +6431,17 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
       const st = window.Alpine && Alpine.store("nav");
       if (st) st.i18nTick++;
     } catch (e) { /* Alpine chưa dựng xong - lát nữa nó đọc từ điển đã đầy rồi */ }
+    // Trang Cộng sự dựng khung bằng t() và không tự nghe sự kiện này. Trang cuối được khôi phục
+    // NGAY lúc khởi động, nên từ điển về chậm một nhịp là khung kẹt ở mã khoá (`ws.tab_agent`,
+    // `sess.new_chat`...) tới khi người dùng đổi trang. Dựng lại tại chỗ một lần: đường này đã có
+    // sẵn (đổi brain cũng gọi thẳng renderPage). Cờ tự hạ sau lần dựng, nên không lặp.
+    try {
+      const st = window.Alpine && Alpine.store("nav");
+      if (st && st.active === "workspace" && window.JavisWorkspace
+          && window.JavisWorkspace.dungKhiChuaCoTuDien && window.JavisWorkspace.dungKhiChuaCoTuDien()) {
+        renderPage("workspace");
+      }
+    } catch (e) { /* dựng lại hỏng thì giữ khung cũ, phần quét nhãn tĩnh bên dưới vẫn phải chạy */ }
     try { window.JavisI18n && JavisI18n.applyDom(); } catch (e) { /* noop */ }
     // Hai ô chọn ngôn ngữ (đáy rail + trang Cài đặt) phải chỉ cùng một giá trị: đổi ở đâu
     // thì ô kia tự nhảy theo, không cần F5.
@@ -8340,19 +6459,12 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
     if (!tip) { tip = document.createElement("div"); tip.id = "railTip"; tip.className = "rail-tip"; document.body.appendChild(tip); }
     let timer = null, cur = null;
     const collapsed = () => document.body.classList.contains("rail-collapsed");
-    const desk = window.matchMedia("(min-width: 861px)");
-    const railWide = () => {
-      const r = document.querySelector(".rail.collapsed");
-      return !!(r && (r.matches(":hover") || r.matches(":focus-within")));
-    };
     nav.addEventListener("mouseover", (e) => {
-      if (desk.matches) return;
-      const btn = e.target.closest(".rail-item"); if (!btn || !collapsed() || railWide() || btn === cur) return;
+      const btn = e.target.closest(".rail-item"); if (!btn || !collapsed() || btn === cur) return;
       cur = btn;
       if (btn.hasAttribute("title")) { btn.dataset.tip = btn.getAttribute("title"); btn.removeAttribute("title"); }  // chặn tooltip native chậm
       clearTimeout(timer);
       timer = setTimeout(() => {
-        if (railWide() || !collapsed()) { tip.classList.remove("show"); return; }
         const label = btn.dataset.tip || ""; if (!label) return;
         const r = btn.getBoundingClientRect();
         tip.textContent = label;
@@ -8362,7 +6474,6 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
       }, 90);
     });
     nav.addEventListener("mouseout", (e) => {
-      if (desk.matches) return;
       const btn = e.target.closest(".rail-item"); if (!btn) return;
       if (e.relatedTarget && btn.contains(e.relatedTarget)) return;
       clearTimeout(timer); tip.classList.remove("show");
@@ -8371,59 +6482,52 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
     });
   }
 
-  // Vault: thu cột trái để hội thoại / não rộng hơn. Mặc định THU để khung chat dài/rộng hơn.
-  function initVaultCollapse() {
-    const btn = document.getElementById("vtToggle");
-    if (!btn || btn._vtWired) return;
-    btn._vtWired = true;
-    const apply = (on) => {
-      document.body.classList.toggle("vault-collapsed", !!on);
-      btn.setAttribute("aria-expanded", on ? "false" : "true");
-      btn.title = on ? "Mở cột Vault" : "Thu gọn Vault";
-      btn.setAttribute("aria-label", btn.title);
-      try { localStorage.setItem("javis_vault_collapsed", on ? "1" : "0"); } catch (e) {}
-    };
-    let start = true;   // mặc định thu
-    try {
-      const v = localStorage.getItem("javis_vault_collapsed");
-      if (v === "0") start = false;
-      else if (v === "1") start = true;
-    } catch (e) {}
-    apply(start);
-    btn.addEventListener("click", () => apply(!document.body.classList.contains("vault-collapsed")));
-  }
-
   // ── Đèn báo não: bộ não (Claude/Codex) mất đăng nhập thì thắp dải đỏ trên thanh trạng thái.
   // Não chết thì chính não không tự báo được, nên server probe + cắm cờ, UI chỉ việc hỏi.
   // Thông báo phải NGẮN và nói được VIỆC CẦN LÀM. Bản cũ ghép tên engine với câu báo lỗi
   // của server rồi nối thêm hướng dẫn, ra một chuỗi dài hơn cả thanh trạng thái nên bị cắt
   // cụt, và nó còn chỉ sai chỗ ("mở terminal gõ /login") vì giờ kết nối ở trang Models.
   // Người dùng cũng không cần biết "bộ não claude" là gì: với họ chỉ có một sự thật là chưa
-  // dùng được VMOS, và một việc phải làm là vào Models.
-  async function refreshEngineBanner() {
+  // dùng được Javis, và một việc phải làm là vào Models.
+  // The dead engines of the last health answer, kept so the banner can be redrawn without asking the server again.
+  let _engineDead = [];
+  // `shared` (2026-12-13) is the read at start-up only: the composer's + menu asks /connect/health at the same moment,
+  // and the two then share one request (fetch-gop.js). Every later poll asks for the newest answer on its own.
+  async function refreshEngineBanner(shared) {
     const b = document.getElementById("engineBanner");
     if (!b) return;
     let d;
     try {
-      const r = await fetch("/connect/health", { cache: "no-store" });
+      const r = await fetch("/connect/health", shared === true ? undefined : { cache: "no-store" });
       if (!r.ok) return;   // chưa đăng nhập dashboard thì thôi, đừng nháy lỗi
       d = await r.json();
     } catch (e) { return; }
-    const dead = Object.entries(d.engines || {}).filter(([, rec]) => rec && rec.ok === false);
+    _engineDead = Object.entries(d.engines || {}).filter(([, rec]) => rec && rec.ok === false);
+    drawEngineBanner();
+  }
+
+  // Drawing is separate from fetching: the health answer often lands BEFORE the dictionary on a cold load, and the
+  // banner then showed the raw key `cs.eng_nomodel` until the next 90 second poll. The dictionary event (first load
+  // and every language change) redraws it from the kept answer.
+  function drawEngineBanner() {
+    const b = document.getElementById("engineBanner");
+    if (!b) return;
+    const dead = _engineDead;
     if (!dead.length) { b.hidden = true; return; }
-    b.innerHTML = WARN_ICON + " Chưa kết nối Model AI - bấm để kết nối";
+    b.innerHTML = WARN_ICON + " " + esc(window.t("cs.eng_nomodel"));
     // Chi tiết kỹ thuật (engine nào, lỗi gì) chuyển vào tooltip: cần khi đi hỏi, nhưng
     // không đáng chiếm chỗ trên thanh trạng thái.
     const [name, rec] = dead[0];
-    b.title = `Chưa dùng được: ${name} - ${rec.message || "không phản hồi"}. `
-      + "Vào trang Models để kết nối và sử dụng VMOS.";
+    b.title = window.t("cs.eng_dead", { ten: name, loi: rec.message || window.t("cs.eng_noresp") })
+      + " " + window.t("cs.eng_gotomodels");
     b.hidden = false;
   }
+  window.addEventListener("javis:i18n", drawEngineBanner);
 
-  async function boot() {
-    await napUpdatesUiFlag();
-    await napOrgFlag();
+  function boot() {
     document.body.classList.add("has-rail");
+    loadPluginMenu();   // E2: the plugins' menu items (none: nothing changes)
+    loadMenuOrder();    // D7: an account's own menu order (the owner keeps the app's)
     // Áp lại trạng thái thu gọn panel Vault ĐÃ LƯU ngay lúc tải trang (nút bấm gắn trong
     // _vtWire, nhưng chờ tới đó mới áp thì panel nháy to rồi mới thu).
     try { if (localStorage.getItem("javis_vault_thu") === "1") document.body.classList.add("vault-thu"); } catch (e) {}
@@ -8437,50 +6541,34 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
     if (cct) cct.onclick = () => datChatColThu(true);
     if (ccm) ccm.onclick = () => datChatColThu(false);
     try { if (localStorage.getItem("javis_chatcol_thu") === "1") document.body.classList.add("chatcol-thu"); } catch (e) {}
-    refreshEngineBanner();
+    refreshEngineBanner(true);
     setInterval(refreshEngineBanner, 90000);
     // Báo "chưa kết nối" mà không đưa được người ta tới chỗ kết nối thì chỉ là than phiền.
     const _eb = document.getElementById("engineBanner");
     if (_eb) _eb.addEventListener("click", () => navigateTo("models"));
     const ver = document.getElementById("railVersion");
     if (ver) {
-      // Nhãn chủ máy + bản đang deploy (VERSION trên máy chủ).
-      ver.textContent = "Quan.Duong";
-      ver.title = "Đang tải số bản…";
-      fetch("/app-version", { credentials: "same-origin", cache: "no-store" })
-        .then(function (r) { return r.ok ? r.json() : null; })
-        .then(function (d) {
-          var v = (d && d.version) ? String(d.version).trim() : "";
-          if (!v) return;
-          ver.innerHTML =
-            '<span class="rf-host">Quan.Duong</span>' +
-            '<span class="rf-deploy" title="Bản đang chạy trên máy chủ">v' +
-            v.replace(/[<>&"']/g, "") +
-            "</span>";
-          ver.title = "Máy chủ đang chạy v" + v;
-        })
-        .catch(function () { /* giữ Quan.Duong nếu mất mạng */ });
+      // Hiện tạm, thay ngay bằng phiên bản thật từ server. Số tạm lấy từ khối javis-fresh mà index.html (luôn mới) mang
+      // theo: /version mà trượt (máy chủ đang khởi động) thì vẫn đúng số, không phải con số dự phòng cũ v0.4.3 như ảnh khách.
+      let verTam = APP_VERSION;
+      try { verTam = JSON.parse(document.getElementById("javis-fresh").textContent).version || APP_VERSION; } catch (e) {}
+      ver.textContent = "v" + verTam;
+      fetch("/version").then(r => r.json()).then(d => { if (d && d.current) ver.textContent = "v" + d.current; }).catch(() => {});
     }
     // Theo dõi Studio mở/đóng → bật/tắt graph theo
     const st = document.getElementById("studio");
     if (st) new MutationObserver(recomputeGraph).observe(st, { attributes: true, attributeFilter: ["class"] });
     // Màn hình co/giãn qua ngưỡng mobile → tính lại (chỉ tắt/bật graph, KHÔNG tự nhảy trang:
-    // đang đứng ở màn VMOS mà tự bị đẩy sang Trò chuyện là mất chỗ đang xem)
+    // đang đứng ở màn Javis mà tự bị đẩy sang Trò chuyện là mất chỗ đang xem)
     window.matchMedia("(max-width: 860px)").addEventListener("change", recomputeGraph);
     // Đổi brain (Select Brain) → nạp lại trang quản lý đang xem theo brain mới (không cần F5)
     const gs = document.getElementById("graphSource");
     if (gs) gs.addEventListener("change", () => {
       const active = Alpine.store("nav").active;
-      if (active !== "home") {
-        // Rời trang cũ trước (đóng SSE / gỡ cview-flush) — nếu chỉ renderPage thì
-        // cloneNode bỏ node cũ mà _pageLeave/_bgLeave không chạy → EventSource mồ côi.
-        const leave = _pageLeave; _pageLeave = null;
-        if (leave) { try { leave(); } catch (e) {} }
-        renderPage(active);
-      }
+      if (active !== "home") renderPage(active);
       // Cây vault ở cột trái sống ngoài hệ cview → tự làm mới theo brain mới
       _vtCache.clear(); _vtIndex = null; _vtActivePath = null; renderVaultTree();
-      // Ghim của brain cũ trỏ ra ngoài brain mới → bỏ, kẻo VMOS sửa nhầm file brain khác.
+      // Ghim của brain cũ trỏ ra ngoài brain mới → bỏ, kẻo Javis sửa nhầm file brain khác.
       try { if (window.JavisPin) window.JavisPin.clear(); } catch (e) {}
       // Vệt đường đi cũng thuộc brain cũ: mọi bước trong đó trỏ vào file của brain kia.
       _neLichSu = []; _neViTri = -1; _neVeNutLui();
@@ -8489,16 +6577,74 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
     // Cột trái = Vault explorer (luôn có trong DOM ở màn home) → nạp cây ngay khi khởi động
     renderVaultTree();
     initRailTooltip();   // tooltip nhanh cho rail thu gọn
-    initVaultCollapse(); // thu/mở cột Vault, ưu tiên khung hội thoại
+    // Trang đầu của thiết bị là Trò chuyện; các lần sau quay lại đúng khung đang dùng.
+    // Khôi phục ngay, trước các lời gọi mạng ở freshSettings, để tránh nháy màn Javis.
+    khoiPhucTrang();
+    // 2026-11-09: the start-up screen waits from here for the first page's own "Loading..." lines to go (boot-splash.js).
+    try { if (window.JavisBoot) window.JavisBoot.pageStarted(); } catch (e) {}
+    // 2026-11-12: the brain graph is built only once the home screen is in view (app.js ensureGraph). Opening on Chat
+    // or Partners no longer downloads the graph and runs its physics behind that page.
+    try { if (window.JavisCockpit && window.JavisCockpit.firstPage) window.JavisCockpit.firstPage(Alpine.store("nav").active); } catch (e) {}
 
-    freshSettings().then(s => {
+    // Deep links in the URL hash: #open=<vault path> (file links in chat), #cs=<agent|workflow:slug[:session]> (a
+    // partner's chat), #p=<page id> (a dashboard page, issue 1346) and #task=<id> (one item of the Tasks page). Read once on load, after settings (below), and
+    // again each time the hash changes in an open tab, so a link followed there works too. A hash is handled once, so
+    // the load read and a hashchange racing it never open the same thing twice. Nothing here writes the hash, so a
+    // hash the app sets itself (the #p= fallbacks of other modules) cannot loop back into this.
+    let deepHashDone = null;
+    const runDeepLink = () => {
+      const h = location.hash || "";
+      if (h === deepHashDone) return;
+      deepHashDone = h;
+      // #open= goes through openVaultPath, NOT openFilesAt: an editable file opens straight in the editor, exactly like
+      // a plain click on the link (before 0.30.2 the two paths gave two different results).
+      try {
+        const m = /^#open=(.+)$/.exec(h);
+        if (m) openVaultPath(decodeURIComponent(m[1]));
+        const c = /^#cs=(.+)$/.exec(h);
+        if (c) moCongSu(decodeURIComponent(c[1]));
+        const p = deepLinkPage(h);
+        if (p) Alpine.store("nav").go(p);
+        const tk = deepLinkTask(h);
+        if (tk) openTaskLink(tk);
+        const cv = deepLinkConv(h);
+        if (cv) openConvLink(cv);
+      } catch (e) {}
+    };
+    window.addEventListener("hashchange", runDeepLink);
+
+    freshSettings().then(async s => {
+      // Máy này CHƯA chọn ngôn ngữ (i18n đang đoán theo trình duyệt): ngôn ngữ đã lưu trên
+      // server thắng phần đoán. Không có bước này thì người dùng Việt cũ có trình duyệt để
+      // tiếng Anh sẽ bị đổi sang tiếng Anh trong im lặng khi lên 0.66.0. Server chưa lưu gì
+      // (bản cài mới, `ui_lang` rỗng) thì ngược lại: ghi ngôn ngữ vừa đoán lên, để Telegram
+      // và việc nền cũng biết chủ máy đọc tiếng gì.
+      try {
+        const I = window.JavisI18n;
+        const langs0 = s.lang_list || [];
+        const srv = String((s.locale && s.locale.ui_lang) || "");
+        // Giá trị do dashboard TỰ GHI theo trình duyệt (ui_lang_nguon = "tu_dong") không được áp
+        // lên thiết bị khác: nó chỉ nói thiết bị ghé đầu tiên đọc tiếng gì, không phải chủ máy
+        // đã chọn. Giá trị không có nguồn là của bản cài cũ, coi như đã chọn.
+        const srvChon = srv && (s.locale && s.locale.ui_lang_nguon) !== "tu_dong";
+        if (I && !I.daChon()) {
+          if (srvChon && langs0.some(l => l.ma === srv)) {
+            if (srv !== I.lang()) await I.setLang(srv);
+          } else if (!srv && uiLangChoices(s).some(l => l.ma === I.lang())) {
+            // A dashboard-only language (German since 0.99.0) is stored on the server as English,
+            // see uiLangForServer. Saving nothing there left `ui_lang` empty, so Telegram, background
+            // work, the voice and the default brain fell back to Vietnamese for a German reader.
+            saveSetting("locale", { ui_lang: uiLangForServer(I.lang(), s), tu_dong: true });
+          }
+        }
+      } catch (e) { /* lỗi thì giữ ngôn ngữ đang hiện, không chặn phần còn lại */ }
       // Ô đổi ngôn ngữ giao diện dưới đáy rail. Danh sách từ sổ đăng ký phía server
       // (s.lang_list) - cùng nguồn với trang Cài đặt, không khai lại ở client. Chỉ hiện khi
       // có từ 2 ngôn ngữ: một ngôn ngữ thì ô chọn là đồ trang trí.
       try {
         const wrap = document.getElementById("railLangWrap");
         const sel = document.getElementById("railLang");
-        const langs = s.lang_list || [];
+        const langs = uiLangChoices(s);
         if (wrap && sel && langs.length > 1) {
           const cur = (window.JavisI18n && JavisI18n.lang()) || "vi";
           sel.innerHTML = langs.map(l =>
@@ -8507,25 +6653,38 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
             // Đổi NGAY trên máy này trước rồi mới lưu lên server - ngôn ngữ giao diện là lựa
             // chọn theo thiết bị, trải nghiệm không được chờ mạng (giống ô ở trang Cài đặt).
             try { await JavisI18n.setLang(sel.value); } catch (e) { /* noop */ }
-            saveSetting("locale", { ui_lang: sel.value });
+            saveSetting("locale", { ui_lang: uiLangForServer(sel.value, s) });
           };
           wrap.hidden = false;
         }
       } catch (e) { /* thiếu ô thì rail vẫn sống */ }
       graphEnabled = !(s.dashboard && s.dashboard.graph_enabled === false);
-      // MỞ APP LÀ VÀO MÀN VMOS, kể cả lite-mode (cờ graph tắt hoặc màn hẹp): màn VMOS đã có
-      // sẵn ô chat, chỉ khác là không vẽ khoang não. Bản trước tự đẩy sang trang Trò chuyện,
-      // hoá ra rối hơn - mỗi lần tải lại là mỗi lần rơi vào một trang khác.
       recomputeGraph();
-      // Deep-link mở tab mới từ link file trong chat: #open=<đường-dẫn-vault>.
-      // Đi qua openVaultPath chứ KHÔNG phải openFilesAt: file sửa được thì mở thẳng trình sửa,
-      // đúng như cú bấm thường. Trước bản này hai đường cho ra hai kết quả khác nhau.
-      try {
-        const m = /^#open=(.+)$/.exec(location.hash || "");
-        if (m) openVaultPath(decodeURIComponent(m[1]));
-      } catch (e) {}
+      // Deep link the tab was opened with (#open=, #cs=, #p=): see runDeepLink above.
+      runDeepLink();
     });
   }
+
+  // 2026-12-13: what the page files split out of this one (console-settings.js, and since 2026-12-14 console-models.js
+  // and console-apps.js) share with it. Names are passed as they are; the values that change over time are read and
+  // written through functions or through the accessors at the end, so a page file never holds a stale copy.
+  window.JavisConsoleKit = {
+    esc, infoBtn, infoBody, WARN_ICON, OK_ICON, SAVE_ICON, UPD_WAIT_MS, UPD_LONG_MS, AC_TAB_KEY,
+    toast, saveSetting, navigateTo, freshSettings, parkQuickSet, recomputeGraph, renderPage, fbrain,
+    uiLangChoices, uiLangForServer, _taiLaiKhiSan, _updCause, _goiNhom, _injectExtraCss,
+    // 2026-12-14: what connect-accounts.js (the account rows of the Apps page) borrows.
+    X_ICON, PERM_META, iconInner, safeHref, connModal, mHead, closeConnModal, postJson,
+    renderGen: () => _renderGen,
+    setSettings: (v) => { _settings = v; },
+    setGraphEnabled: (v) => { graphEnabled = v; },
+    // 2026-12-14: what console-models.js and console-apps.js take on top of the names above.
+    CHECK_ICON, LOC, SECRET_ATTRS, VIEW_META, _shield, hangTabKho, placeholder, forgetModelLists,
+    // The Apps page hands its waiting QR sign-in to the dialog (closing the dialog stops it), and sends the owner to
+    // one view of the Tools page.
+    get connPoll() { return _connPoll; }, set connPoll(v) { _connPoll = v; },
+    get qrCancel() { return _qrCancel; }, set qrCancel(v) { _qrCancel = v; },
+    set plView(v) { _plView = v; },
+  };
 
   if (window.Alpine && Alpine.version) boot();           // Alpine đã sẵn (hiếm)
   else document.addEventListener("alpine:initialized", boot);

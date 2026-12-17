@@ -13,8 +13,8 @@ const path = require("path");
 
 const ROOT = path.join(__dirname, "..", "..");
 const D = (f) => fs.readFileSync(path.join(ROOT, "dashboard", f), "utf8");
-const APP = D("app.js").replace(/\r\n/g, "\n");
-const CSS = D("style.css").replace(/\r\n/g, "\n");
+const APP = D("app.js");
+const CSS = D("style.css");
 const VI = JSON.parse(D(path.join("i18n", "vi.json")));
 const EN = JSON.parse(D(path.join("i18n", "en.json")));
 
@@ -30,9 +30,12 @@ function catHam(ten) {
   const j = APP.indexOf("\n}\n", i);
   return APP.slice(i, j + 3);
 }
-const hang = ["TAI_KET_MS", "TAI_CHO_MAY_CHU_MS", "TAI_THU_LAI"]
-  .map(k => (APP.match(new RegExp("const " + k + " = [^;]*;")) || [""])[0]).join("\n");
-const { guiUpload } = new Function(hang + "\n" + catHam("guiUpload") + "\nreturn { guiUpload };")();
+// The XHR with progress and the stall watch moved to chat-upload.js (JavisUpload.send), shared with the Team chat. The
+// checks below run it with the old option names mapped to the new ones.
+const U = require(path.join(ROOT, "dashboard", "chat-upload.js"));
+const guiUpload = (fd, on, o) => U.send(fd, on, o ? { XHR: o.XHR, clock: o.dongHo, stallMs: o.ketMs, waitMs: o.choMs } : undefined);
+check("app.js uses the shared upload", /function guiUpload\(fd, onTien, opt\) \{ return window\.JavisUpload\.send\(fd, onTien, opt\); \}/.test(APP)
+  && /const TAI_THU_LAI = window\.JavisUpload\.RETRIES;/.test(APP) && U.RETRIES === 2 && U.STALL_MS === 30000 && U.SERVER_WAIT_MS === 90000);
 
 // Đồng hồ giả: tick(ms) đẩy thời gian và chạy bộ canh.
 function dongHoGia() {
@@ -167,13 +170,14 @@ const cho = () => new Promise(r => setImmediate(r));
     XHRHong.prototype.open = function () { throw new TypeError("không mở được"); };
     let loi = null;
     await guiUpload("FD", null, { XHR: XHRHong, dongHo: dongHoGia() }).catch(e => { loi = e; });
-    check("open ném lỗi -> kind=client, kèm chi tiết", loi && loi.kind === "client" && /không mở được/.test(loi.chiTiet || ""),
-      loi && (loi.kind + " " + loi.chiTiet));
+    check("open ném lỗi -> kind=client, kèm chi tiết", loi && loi.kind === "client" && /không mở được/.test(loi.detail || ""),
+      loi && (loi.kind + " " + loi.detail));
   }
   const thanTai = catHam("_taiLen");
   check("_taiLen: lỗi phía trình duyệt báo đúng tên, KHÔNG tự thử lại",
-    /kind === "client"/.test(thanTai) && /lỗi trình duyệt/.test(thanTai)
+    /kind === "client"/.test(thanTai) && /app\.att_client_err/.test(thanTai)
     && thanTai.indexOf('kind === "client"') < thanTai.indexOf("continue;"));
+  check("i18n có att_client_err", !!VI["app.att_client_err"] && !!EN["app.att_client_err"]);
 
   // ============================================================
   // 2. Chỗ gọi
@@ -197,10 +201,14 @@ const cho = () => new Promise(r => setImmediate(r));
   check("không còn forEach(uploadFile) (index lọt vào tham số att)", !/forEach\(uploadFile\)/.test(APP));
   check("CSS có kiểu cho chip lỗi và nút tải lại",
     /\.attach-chip\.loi/.test(CSS) && /\.attach-chip \.chip-retry/.test(CSS));
-  check("chip hiện tiến độ / máy chủ đang lưu (chuỗi VI cứng trên fork)",
-    /đang gửi /.test(than) && /máy chủ đang lưu/.test(than));
-  check("Illegal invocation đã vá (setInterval bọc mũi tên)",
-    /setInterval: \(fn, ms\) => setInterval\(fn, ms\)/.test(APP));
+
+  for (const k of ["app.att_progress", "app.att_progress_mb", "app.att_saving", "app.att_retrying",
+                   "app.att_stalled", "app.att_server_slow", "app.att_retry"]) {
+    check("i18n đủ vi + en: " + k, !!VI[k] && !!EN[k]);
+  }
+  const khongGach = Object.entries(VI).concat(Object.entries(EN))
+    .filter(([k]) => k.startsWith("app.att_")).every(([, v]) => !/[\u2013\u2014]/.test(v));
+  check("chữ mới không có gạch dài", khongGach);
 
   if (fails.length) { console.log("\n" + fails.length + " FAIL"); process.exit(1); }
   console.log("\nTất cả ok");

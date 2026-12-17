@@ -18,66 +18,96 @@ import unicodedata
 # Trang hợp lệ = RAIL_ITEMS trong dashboard/console.js và PAGES trong dashboard/ui-actions.js.
 # Thêm trang mới thì thêm ở cả ba chỗ.
 PAGES = (
-    "home", "chat", "settings", "workspace", "nhac_truong", "skills", "chatbots", "conversations", "files",
-    "drive", "terminal", "selfimprove", "learn", "meetings", "baigiang", "video", "marketing",
-    "kanban", "models", "channels", "mcp", "plugins", "packs", "tool_apis", "logs", "account",
-    "usage", "pet", "share", "org",
-    "guide_what", "guide_connect", "guide_studio", "guide_work",
+    "home", "chat", "settings", "workspace", "teams", "skills", "chatbots", "conversations", "files",
+    "terminal", "coding", "browser", "tasks", "webhooks", "learn", "models", "resources", "channels", "mcp", "plugins",
+    "packs", "logs", "account", "usage", "logins", "pet", "share",
 )
 
 # Bí danh người dùng hay nói, ánh xạ về id trang. Thường hoá không dấu trước khi tra, nên viết
 # khoá ở đây KHÔNG DẤU. Nhãn tiếng Việt đang hiện trên thanh bên phải có mặt trong bảng này.
 ALIASES = {
-    "viec": "kanban", "cong viec": "kanban", "bang viec": "kanban", "task": "kanban", "tasks": "kanban",
+    # 0.422.0: Kanban and Scheduled became the Tasks page ("Nhiem vu"); the old ids stay as aliases.
+    "viec": "tasks", "cong viec": "tasks", "bang viec": "tasks", "task": "tasks", "tasks": "tasks",
+    "nhiem vu": "tasks", "kanban": "tasks", "selfimprove": "tasks", "lap lai": "tasks", "thoi quen": "tasks",
     "tep": "files", "tep tin": "files", "file": "files", "thu muc": "files", "brain": "files",
     "cai dat": "settings", "setting": "settings", "thiet lap": "settings",
+    "tai nguyen may": "resources", "machine resources": "resources",
     "mo hinh": "models", "model": "models", "bo nao": "models", "engine": "models",
     "ket noi": "mcp", "nguon": "mcp", "connect": "mcp", "nguon du lieu": "mcp",
-    "goi": "packs", "kho": "packs", "store": "packs", "pack": "packs",
-    "javis store": "packs", "vmos store": "packs", "kho goi": "packs",
+    # 2026-12-14 (owner): the page is labelled "Ứng dụng" (Apps); the old name keeps working.
+    "ung dung": "mcp", "apps": "mcp", "app": "mcp",
+    "goi": "packs", "kho": "packs", "store": "packs", "pack": "packs", "javis store": "packs",
     "kenh": "channels", "telegram": "channels", "zalo": "channels",
     "muc dung": "usage", "token": "usage", "chi phi": "usage",
-    "tro chuyen": "chat", "hoi thoai": "chat", "trang chu": "home", "javis": "home", "vmos": "home",
-    "do thi": "home", "graph": "home", "khoang nao": "home", "do thi tri thuc": "home",
+    "tro chuyen": "chat", "hoi thoai": "chat", "trang chu": "home", "javis": "home",
+    "do thi": "home", "graph": "home", "mang no ron": "home", "mang no-ron": "home", "no ron": "home", "no-ron": "home", "neural network": "home", "khoang nao": "home", "do thi tri thuc": "home",
     "linh vat": "pet", "mascot": "pet", "con pet": "pet", "pet": "pet", "thu cung": "pet",
     "chia se": "share", "share": "share", "link chia se": "share", "duong link": "share",
     "shared links": "share", "quan ly chia se": "share",
-    "tu hoc": "selfimprove", "self improve": "selfimprove", "hoc": "learn",
-    "viec dinh ky": "selfimprove", "nhac hen": "selfimprove",
+    "tu hoc": "tasks", "self improve": "tasks", "hoc": "learn",
+    "viec dinh ky": "tasks", "nhac hen": "tasks",
+    "webhook": "webhooks", "webhooks": "webhooks", "hook": "webhooks",
+    # 2026-11-09: the page also holds the API tokens of the CLI. 2026-12-14 (owner): labelled "Webhook & API";
+    # the old name "Tích hợp" (Integrations) keeps working.
+    "tich hop": "webhooks", "integration": "webhooks", "integrations": "webhooks", "token api": "webhooks",
+    "api token": "webhooks", "api": "webhooks", "webhook & api": "webhooks", "webhook api": "webhooks",
+    "kho dang nhap": "logins", "dang nhap": "logins", "cookie": "logins", "cookies": "logins",
+    "logins": "logins", "login vault": "logins", "tai khoan dang nhap": "logins",
+    "trinh duyet": "browser", "browser": "browser", "chrome": "browser", "chromium": "browser",
+    "duyet web": "browser", "luot web": "browser",
     "code": "terminal", "ma": "terminal", "nhat ky": "logs", "log": "logs",
+    # "code" trần GIỮ NGUYÊN nghĩa cũ là Terminal: người dùng đã quen từ 0.32, đổi
+    # nghĩa một bí danh đang dùng là lấy đi thứ họ gõ hàng ngày để tặng một trang mới.
+    "coding": "coding", "lap trinh": "coding", "sua code": "coding", "repo": "coding",
     "cap nhat": "logs", "phien ban": "logs",
     "tai khoan": "account", "quy trinh": "workspace", "workflow": "workspace",
     "ky nang": "skills", "skill": "skills", "agent": "workspace", "chatbot": "chatbots", "bot": "chatbots",
+    # Nhãn thanh bên sau khi Việt hoá (0.57.6) - nói sao thấy vậy thì mở được.
     "tro ly": "workspace", "tro ly rieng": "workspace", "vai": "workspace",
     "cong cu": "plugins", "plugin": "plugins", "tien ich": "plugins",
     "bot tra loi khach": "chatbots", "tra loi khach": "chatbots",
+    # Trang Hội thoại (hộp thư khách, Chatbot V2). "hoi thoai" trần vẫn là trang Trò chuyện
+    # (bí danh cũ, người dùng quen nói vậy); phải nói rõ "khách" hoặc "hộp thư" mới tới đây.
     "hoi thoai khach": "conversations", "hop thu khach": "conversations",
     "tin nhan khach": "conversations", "conversations": "conversations", "inbox khach": "conversations",
     "hop thu hoi thoai": "conversations", "khach nhan": "conversations",
+    # Nhãn mới của trang và ba tab (0.62.5): thanh bên gọi trang này là "Chatbot", ba tab là
+    # Hòm thư bot / Tài khoản bot / Tạo chatbot. Nói sao thấy vậy.
+    "hom thu bot": "conversations", "tai khoan bot": "conversations",
+    # Tab đổi tên "Tài khoản bot" -> "Kênh của bot" (0.64.80); tên cũ giữ để lệnh quen tay không chết.
+    "kenh cua bot": "conversations", "kenh bot": "conversations",
+    "tao chatbot": "chatbots",
+    # Trang Trợ lý và Quy trình gộp thành Cộng sự ở 0.59.0, bí danh cũ giữ để lệnh nói quen tay
+    # không chết.
     "cong su": "workspace", "workspace": "workspace", "tro ly va quy trinh": "workspace",
-    "nhac truong": "nhac_truong", "phong ban": "nhac_truong",
+    # Id trang số nhiều cũ (trước 0.59.0) - prompt/bookmark cũ gọi thẳng "agents"/"workflows"
+    # vẫn phải ra đúng trang, không chỉ id chuẩn "workspace".
     "agents": "workspace", "workflows": "workspace",
-    "to chuc": "org", "org": "org", "quan ly": "org", "tenant": "org",
-    "drive": "drive", "google drive": "drive",
-    "cuoc hop": "meetings", "meetings": "meetings", "hop": "meetings",
-    "bai giang": "baigiang", "lop hoc": "baigiang",
-    "video": "video", "marketing": "marketing",
-    "api": "tool_apis", "khoa api": "tool_apis", "tool api": "tool_apis",
-    "huong dan": "guide_what", "javis lam duoc gi": "guide_what", "vmos lam duoc gi": "guide_what",
+    # Trang Nhóm (nhóm chat team, 0.140.0): thanh bên gọi là "Nhóm". "nhom" trơn KHÔNG nằm ở đây (xem _EXACT_PAGE).
+    "nhom chat": "teams", "team": "teams", "teams": "teams",
 }
 
-GROUPS = ("bo_nao", "code", "nang_luc", "viec", "ket_noi", "he_thong", "huong_dan", "quan_tri", "tro_ly")
+# Bí danh chỉ khớp khi CẢ CÂU (sau khi bỏ "mở", "trang"...) đúng bằng nó, không khớp cụm con. "nhom" khớp cụm con thì cướp
+# mọi câu nói về nhóm thanh bên ("nhóm việc" -> Việc, "nhóm code" -> Code), làm hỏng lệnh nói quen tay (review 0.140.0).
+_EXACT_PAGE = {"nhom": "teams"}
+
+# Nhóm trên thanh bên = RAIL_GROUPS trong dashboard/console.js (khoá `id`) và GROUPS trong
+# dashboard/ui-actions.js. Mở NHÓM khác mở TRANG: người dùng hay muốn bung phần đang gập để
+# nhìn xem trong đó có gì, chứ chưa chọn trang nào.
+GROUPS = ("viec", "bo_nao", "nang_luc", "ket_noi", "he_thong")
 
 GROUP_ALIASES = {
-    "tro ly": "tro_ly", "assistant": "tro_ly",
+    # Nhóm "Trợ lý" đã bỏ ở 0.58.0 (gộp vào Bộ não); giữ bí danh cũ trỏ sang Bộ não để
+    # câu lệnh bằng lời quen tay không chết.
+    "tro ly": "bo_nao", "assistant": "bo_nao",
     "bo nao": "bo_nao", "second brain": "bo_nao", "brain": "bo_nao",
-    "code": "code", "lap trinh": "code",
+    # The "Code" group left the rail in 0.347.0; Terminal now sits in Capabilities, so the old
+    # words open that group instead of failing.
+    "code": "nang_luc", "lap trinh": "nang_luc",
     "nang luc": "nang_luc", "kha nang": "nang_luc", "capability": "nang_luc",
-    "viec": "viec", "cong viec": "viec", "task": "viec",
+    "viec": "viec", "cong viec": "viec", "lam viec": "viec", "work": "viec", "task": "viec",
     "ket noi": "ket_noi", "connect": "ket_noi", "ket noi va model": "ket_noi",
     "he thong": "he_thong", "system": "he_thong", "cai dat chung": "he_thong",
-    "huong dan": "huong_dan", "guides": "huong_dan",
-    "quan tri": "quan_tri", "to chuc": "quan_tri", "org": "quan_tri",
 }
 
 # Tiền tố người nói hay kèm theo. Lột LẶP LẠI: "mở trang kỹ năng" có hai lớp, lột một lớp thì
@@ -124,7 +154,10 @@ def _tra(t: str, bang: dict, hop_le) -> str:
 
 def resolve_page(target: str) -> str:
     """Trả id trang hợp lệ hoặc chuỗi rỗng."""
-    return _tra(_lot_tien_to(khong_dau(target), _TIEN_TO_TRANG), ALIASES, PAGES)
+    t = _lot_tien_to(khong_dau(target), _TIEN_TO_TRANG)
+    if t in _EXACT_PAGE:
+        return _EXACT_PAGE[t]
+    return _tra(t, ALIASES, PAGES)
 
 
 def resolve_group(target: str) -> str:
@@ -150,10 +183,9 @@ _HUONG_XUONG = {"bottom", "xuong", "cuoi", "duoi", "down", "het"}
 _TU_CHAT = {"chat", "hoi", "thoai", "tro", "chuyen", "tin", "nhan"}
 _TU_TRANG = {"page", "trang", "noi", "dung", "man", "hinh", "danh", "sach", "bang", "cua", "so",
              "pane", "khung", "list"}
-# "anh"/"em" ghép bằng + để canary xưng hô không bắt nhầm (đây là stopword cuộn UI, không phải xưng hô).
-_TU_THUA = {"cuon", "scroll", "keo", "cai", "nay", "do", "dang", "xem", "giup", "ho", "minh",
-            "e" + "m", "a" + "nh", "chi", "ban", "di", "ve", "toi", "o", "cho", "phan", "muc",
-            "luon", "chut", "ti", "mot", "chuc", "mai", "tiep", "them", "nua", "va", "roi"}
+_TU_THUA = {"cuon", "scroll", "keo", "cai", "nay", "do", "dang", "xem", "giup", "ho", "minh", "em",
+            "anh", "chi", "ban", "di", "ve", "toi", "o", "cho", "phan", "muc", "luon", "chut", "ti",
+            "mot", "chuc", "mai", "tiep", "them", "nua", "va", "roi"}
 # Cụm nói lên PHẠM VI. Tra theo cụm (không theo token rời) vì "khung chat" và "khung nội dung"
 # chung chữ "khung" - tách token là đoán sai ngay.
 _CUM_CHAT = ("chat", "hoi thoai", "tro chuyen", "tin nhan", "cuoc noi chuyen")

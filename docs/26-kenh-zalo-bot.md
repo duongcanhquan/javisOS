@@ -14,7 +14,7 @@ Javis có ba chỗ dính tới Zalo. Đọc bảng này một lần rồi khỏi
 |---|---|---|---|
 | **Kênh Zalo Bot** (trang này) | Kênh | Một bot riêng | **Bạn** nhắn cho Javis |
 | [Chatbot](25-chatbot.md) | Chatbot | Một bot riêng, đứng tên Agent | **Khách** nhắn cho Javis |
-| [Zalo Agent MCP](12-zalo.md) | Kết nối | Chính tài khoản Zalo của bạn | Javis **thao tác thay bạn** |
+| [Zalo Agent MCP](12-zalo.md) | Ứng dụng | Chính tài khoản Zalo của bạn | Javis **thao tác thay bạn** |
 
 Hai cái đầu dùng API chính thức, an toàn, nhưng chỉ thấy được thứ người ta nhắn thẳng cho bot. Cái thứ ba đăng nhập tài khoản thật của bạn nên đọc được hội thoại và nhắn cho bất kỳ ai, đổi lại tài khoản có thể bị hạn chế hoặc khoá.
 
@@ -48,9 +48,7 @@ Mã ghép nối để bạn chắc chắn đang cho phép đúng người khi c�
 
 ### Ô Chat ID trống nghĩa là CHƯA AI được phép
 
-Chỗ này Javis **cố ý làm khác Telegram**, đừng ngạc nhiên.
-
-Bên [Telegram](11-telegram.md), để trống ô Chat ID nghĩa là ai tìm ra bot cũng dùng được, và tài liệu phải dặn bạn đừng để trống. Bên Zalo, để trống nghĩa là **chưa ai được phép cả**, mọi người nhắn tới đều rơi vào hàng chờ.
+Để trống nghĩa là **chưa ai được phép cả**, mọi người nhắn tới đều rơi vào hàng chờ. Bot [Telegram](11-telegram.md) của bạn cũng làm y như vậy từ ngày 15/12/2026 (trước đó để trống bên Telegram là ai tìm ra bot cũng dùng được).
 
 Nếu không làm vậy thì chính cái luồng hướng dẫn ở trên sẽ tạo ra một con bot mà bất kỳ ai cũng chạm được vào brain của bạn, trong khoảng thời gian từ lúc bạn bật bot tới lúc bấm Cho phép.
 
@@ -58,39 +56,39 @@ Nếu không làm vậy thì chính cái luồng hướng dẫn ở trên sẽ t
 
 Giống Telegram gần hết: hỏi số liệu qua MCP, đọc và ghi file trong brain, gọi skill, giao việc nền, đặt nhắc hẹn. Mọi engine đều dùng được vì công cụ đi qua MCP Hub chứ không gắn riêng vào bộ não nào.
 
-Các lệnh gõ nhanh (`/status`, `/reset`, `/stop`, `/model`, `/brain`, `/notes`, `/workflows`, `/run`, `/skills`...) cũng dùng được, nhưng **Zalo không hiện menu lệnh** như Telegram nên bạn phải gõ tay.
-
-### Chạy skill và workflow
-
-- **Skill:** gõ `/tên-skill` hoặc `/tên-skill yêu cầu của bạn`. Xem danh sách bằng `/skills`.
-- **Workflow:** gõ `/workflows` để xem slug, rồi `/run <slug>` và gửi brief ở tin tiếp theo, hoặc `/run <slug> brief ngay trong một tin`.
-- Khi workflow dừng chờ duyệt: `/duyet` hoặc `/huy`. `/stop` cắt luôn workflow đang chạy.
+Các lệnh gõ nhanh (`/status`, `/reset`, `/stop`, `/model`, `/brain`, `/notes`...) cũng dùng được, nhưng **Zalo không hiện menu lệnh** như Telegram nên bạn phải gõ tay.
 
 Kết quả việc nền và nhắc hẹn đặt từ Zalo sẽ **tự về đúng khung chat Zalo đó**, không rơi sang Telegram.
-
-### Gửi ảnh cho bot (kho 3 tầng)
-
-1. Gửi **ảnh** (Zalo Bot nhận ảnh ổn). **PDF / Word / Excel Zalo không chuyển cho bot** - gửi sẽ nhận tin ngắn giải thích ngay, không gọi model.
-2. Ảnh vào `inbox/zalo/` + sổ `Javis/received-index.json`.
-3. Không kèm yêu cầu → bot chỉ báo đã nhận (không gọi model).
-4. Nhắn **phân tích / đọc / giữ / đưa Drive…** (caption hoặc tin sau) → lên `received/` rồi Javis làm theo lệnh.
-5. Lâu dài: bảo lưu Sources hoặc đẩy Drive (cần đã đấu Google Workspace).
-6. Muốn gửi tài liệu gốc: chụp ảnh trang, dán chữ / link Drive, hoặc gửi qua Telegram.
 
 ### Ra lệnh bằng ghi âm (tin thoại)
 
 Bấm giữ micro trong Zalo, nói, thả tay. Javis nghe câu đó thành chữ và làm y như bạn gõ tay.
 
-**Cần API key Google Gemini** (ưu tiên) hoặc OpenAI ở trang **Models** để chuyển giọng thành chữ. Không bắt buộc Groq. Chưa đấu thì gửi tin thoại Javis sẽ nói rõ; dán xong dùng ngay, không cần tắt bot.
+**Cần một bộ nghe** (thứ chuyển giọng nói thành chữ): gói ChatGPT đã nối ở trang **Models**, một API key Groq ([console.groq.com](https://console.groq.com), có gói miễn phí), OpenAI hay Gemini dán ở trang **Models**, hoặc **Bộ nghe offline** cài ở trang **Công cụ**. Chưa có bộ nào thì gửi tin thoại Javis sẽ nói rõ là cần một bộ nghe, không im lặng. Có rồi là dùng được ngay, không cần tắt bật lại bot.
 
-Đây là **cùng một key với kênh Telegram**: đấu một lần là hai kênh cùng nghe được.
+Đây là **cùng các bộ nghe với kênh Telegram**: cài một lần là hai kênh cùng nghe được.
 
 Vài điều nên biết:
 
 - **Việc có tác động ra ngoài thì Javis hỏi lại trước.** Gửi tin, đăng bài, đặt lịch, tiêu tiền, sửa file: Javis mở đầu bằng một dòng "Em nghe: ..." rồi chờ bạn xác nhận. Hỏi số liệu, tra cứu, tóm tắt thì làm thẳng.
 - **File ghi âm không lưu vào brain.** Nghe xong lấy chữ là xong.
-- Nghe không ra chữ, file quá lớn, hay Groq trả lỗi thì bot nói rõ lý do. Không có ngả nào im lặng.
+- Nghe không ra chữ, file quá lớn, hay mọi bộ nghe đều lỗi thì bot nói rõ lý do. Không có ngả nào im lặng.
 - **Một rủi ro riêng của Zalo:** Zalo chưa công bố khuôn dữ liệu của tin thoại, nên có khả năng Javis không tìm thấy đường dẫn file ghi âm trong tin Zalo gửi về. Gặp ca đó, bot nói thẳng là không tải được file, và server ghi một dòng `[zalo voice] không tìm ra đường dẫn file thoại trong payload` kèm mẫu dữ liệu. Gửi dòng đó cho người phát triển là sửa được ngay. Bên Telegram không có rủi ro này vì khuôn dữ liệu đã công bố rõ.
+
+### Gửi file cho bot (PDF, Word, Excel, video)
+
+Ảnh, sticker và tin thoại thì Zalo chuyển cho bot bình thường. **File tài liệu và video thì Zalo chưa có loại tin riêng cho bot**: Zalo gửi về một sự kiện tên là `message.unsupported.received`, và theo tài liệu của Zalo thì sự kiện đó không mang nội dung.
+
+Javis xử lý cả hai khả năng:
+
+- **Zalo có kèm đường dẫn file:** Javis tải file về hộp thư của brain (tối đa 20MB) và đọc luôn nội dung PDF, Word (.docx), Excel (.xlsx) và file chữ (.txt, .csv, .md...). Bạn gửi file kèm một câu hỏi là Javis trả lời dựa trên file đó. Ảnh gửi dưới dạng file thì đi đường ảnh.
+- **Zalo không kèm gì:** bot nói thẳng là chưa nhận được nội dung và nhờ bạn dán chữ hoặc gửi ảnh chụp. Trước đây gặp ca này bot im lặng.
+
+Muốn biết Zalo đang gửi gì cho bot của bạn: gửi thử một file, rồi xem log server. Nếu có dòng `[zalo file] no file link in the payload of ...` thì Zalo không kèm đường dẫn, và dòng đó in luôn mẫu dữ liệu Zalo gửi về. Gửi dòng đó cho người phát triển nếu trong mẫu có đường dẫn mà Javis chưa nhận ra.
+
+Cần đưa file tài liệu qua lại thường xuyên thì hiện có hai đường chắc chắn hơn: [Telegram](11-telegram.md), hoặc [Zalo cá nhân](12-zalo.md) (đọc được PDF, Word, Excel khách gửi).
+
+Với bot của chủ, người **chưa được Cho phép** gửi gì cũng không được tải về: Javis chỉ tải ảnh, tin thoại và file của chat đã nằm trong danh sách được phép.
 
 ## Bốn chỗ Zalo làm được ít hơn Telegram
 

@@ -11,7 +11,8 @@ Bật bot Telegram để hỏi Javis ngay từ điện thoại, không cần m�
 - Có sẵn các lệnh gõ nhanh (bắt đầu bằng dấu `/`) để xem trạng thái, đổi model, dừng câu đang chạy, bắt đầu hội thoại mới, lưu note vào brain.
 - Qua Telegram Javis vẫn có đủ MCP và skill: hỏi số liệu bán hàng, quảng cáo, đọc và ghi file trong vault đều được. Điều này đúng với MỌI engine (Claude Code, ChatGPT/Codex, OpenRouter, Claude API, OpenAI API) vì công cụ của Javis đi qua MCP Hub chứ không gắn riêng vào engine nào.
 - Gửi file được cả hai chiều: bạn gửi ảnh/tài liệu cho bot để Javis đọc, và file Javis tạo ra trong lượt sẽ tự gửi ngược về cho bạn.
-- **Ra lệnh bằng ghi âm**: bấm giữ micro nói một câu, Javis nghe thành chữ rồi làm như bạn gõ tay. Cần dán API key Groq ở trang Models một lần.
+- **Ra lệnh bằng ghi âm**: bấm giữ micro nói một câu, Javis nghe thành chữ rồi làm như bạn gõ tay. Cần một bộ nghe: gói ChatGPT đã nối, một API key (Groq, OpenAI, Gemini) hoặc bộ nghe offline.
+- **Nhận tin thoại từ Javis**: bảo Javis "đọc cho anh nghe" hay bật **Đọc thành tiếng** cho nhắc hẹn, bot gửi về một tin nhắn thoại như người ghi âm.
 - Trả lời chạy nền: đang trả lời câu này bạn vẫn gửi được `/stop` để cắt ngang.
 
 Xem thêm engine và model ở [Models & engine](10-models-va-engine.md), công cụ MCP ở [Kết nối & số liệu kinh doanh](09-mcp-va-so-lieu.md).
@@ -46,23 +47,22 @@ Muốn cho người khác (vợ/chồng, nhân viên...) dùng chung bot: nhờ 
 
 ### Bước 1: Cấu hình và bật bot
 
-1. Vào **Kênh** (nhóm **Kết nối**) trên dashboard, tới thẻ **Telegram**.
-2. Tích ô **Bật bot Telegram**.
-3. Dán chuỗi token vào ô **Bot token**. (Nếu trước đó đã đặt token, cạnh nhãn hiện chữ "(đã đặt)"; để trống ô này nếu không muốn đổi token.)
-4. Dán Chat ID vào ô **Chat ID được phép dùng**. Nhiều người dùng chung thì dán nhiều ID cách nhau dấu phẩy, ví dụ `123456789, 987654321`.
-5. Bấm **Lưu & bật**.
+1. Vào **Kênh Admin** (nhóm **Kết nối**) trên dashboard, chọn tab **Telegram**.
+2. Ở bước **1. Kết nối bot**, dán chuỗi token vào ô **Bot token**. (Token đã lưu thì cạnh nhãn hiện "✓ đã lưu"; để trống ô này nếu không muốn đổi.)
+3. Ở bước **2. Ai được dùng**, dán Chat ID vào ô **Chat ID được phép**. Nhiều người dùng chung thì dán nhiều ID cách nhau dấu phẩy, ví dụ `123456789, 987654321`. Không muốn tra Chat ID thì để trống ô này, bật bot, nhắn cho bot một câu: bot đưa lại mã ghép nối, còn trên tab Telegram hiện một dòng có tên bạn và mã đó, bấm **Cho phép** là xong.
+4. Bấm **Lưu và bật kênh** ở cuối tab.
 
-Javis lưu cấu hình và tự khởi động lại bot ngay sau khi bấm Lưu (bạn không cần bấm nút riêng để restart). Dòng trạng thái dưới thẻ sẽ báo "✅ Đã lưu, đang khởi động bot…" rồi tự cập nhật sau gần 2 giây.
+Javis lưu cấu hình và tự khởi động bot ngay (không cần nút restart riêng). Nhãn cạnh tên kênh chuyển sang "Đang khởi động" rồi "Đang chạy" sau vài giây. Về sau muốn tạm tắt bot thì gạt **công tắc** ở đầu tab: công tắc có tác dụng ngay, không cần bấm Lưu, và token vẫn được giữ.
 
 ### Bước 2: Kiểm tra bot đã nhận tin
 
-Dòng chữ nhỏ ngay dưới 2 nút là trạng thái thật của bot. Ý nghĩa từng dòng:
+Nhãn màu cạnh tên kênh và khung ngay dưới nó là trạng thái thật của bot (chấm màu trên tab cũng vậy, để nhìn lướt cả sáu kênh). Ý nghĩa:
 
 | Dòng trạng thái | Nghĩa |
 |---|---|
-| 🟢 Bot đang nhận tin | Bot chạy tốt, nhắn cho bot là Javis trả lời. Dòng này kèm số chat ID được phép, hoặc cảnh báo "MỌI NGƯỜI nhắn được (chưa giới hạn ID)" |
-| ⚪ Bot CHƯA bật | Chưa tích "Bật bot Telegram" rồi Lưu |
-| ⚪ Chưa có bot token | Đã bật nhưng chưa dán token |
+| 🟢 Bot đang nhận tin | Bot chạy tốt, nhắn cho bot là Javis trả lời. Dòng này kèm số chat ID được phép, hoặc "chưa cho phép ai" khi ô còn trống |
+| ⚪ Chưa cài đặt | Chưa có token. Làm bước 1 rồi bấm Lưu và bật kênh |
+| ⚪ Đang tắt | Đã có token nhưng công tắc đang tắt. Gạt công tắc để bật |
 | ⏳ Đang khởi động bot | Bot vừa được bật, chờ vài giây |
 | 🔴 409 | Cùng token này đang bị chạy (poll) ở nơi khác, hoặc còn webhook. Xem mục Sự cố bên dưới |
 | ⚠ Lỗi bot | Có lỗi khác, dòng sẽ kèm mô tả chi tiết |
@@ -112,10 +112,8 @@ Bot chạy được cả hai chiều file. Đây là cách nhanh nhất để đ
 ### Bạn gửi ảnh/file cho bot
 
 1. Gửi thẳng ảnh hoặc file tài liệu vào chat với bot, kèm caption nếu muốn nói rõ ý.
-2. Gateway tải file về `inbox/telegram/` của brain phiên bạn (đổi bằng `/brain`), ghi sổ nhận ở `Javis/received-index.json`.
-3. **Không kèm yêu cầu** (caption trống / chỉ mô tả nhẹ): bot báo đã nhận, **không** gọi model. File ở tầng trung chuyển.
-4. Caption hoặc tin sau kiểu **phân tích / đọc / giữ / đưa Drive / lưu Sources**: chuyển lên kho làm việc `received/` rồi Javis xử lý.
-5. File trùng tên không bị đè: thêm hậu tố `_1`, `_2`.
+2. Gateway tải file về `inbox/telegram/` **của brain đang chọn cho phiên Telegram của bạn** (đổi bằng `/brain`), rồi đưa đường dẫn đó vào tin nhắn cho engine đọc.
+3. Javis đọc file tại chỗ và trả lời như bình thường. File trùng tên không bị đè: Javis thêm hậu tố `_1`, `_2`.
 
 Giới hạn cần nhớ:
 
@@ -123,29 +121,38 @@ Giới hạn cần nhớ:
 - **Tin thoại (ghi âm) thì Javis nghe được** - xem mục ngay dưới đây.
 - **Video và video note: Javis chưa xem được.** Bot sẽ lịch sự nhờ bạn gõ chữ, gửi tin thoại, hoặc gửi lại dạng file tài liệu.
 - Caption là một lệnh cũng được nhận đúng. Ví dụ chộp ảnh hoá đơn rồi đặt caption `/notes hoá đơn thép hộp hôm nay` thì Javis chạy lệnh `/notes` với đúng tấm ảnh đó, chứ không coi cả cụm là chữ thường.
-- `inbox/` là **cache** (tự dọn ~30 ngày / 300MB). `received/` là **kho làm việc** (không dọn cùng inbox). Lâu dài: Sources hoặc Drive (cần đấu Google). Xem [Quản lý tệp tin](05-quan-ly-tep-tin.md).
+- `inbox/` là **vùng cache**, không phải kho tri thức: file quá **30 ngày** hoặc khi vùng cache vượt **300MB** sẽ bị dọn tự động. Cần giữ lâu dài thì bảo Javis rút nội dung thành ghi chú `.md` hoặc chuyển sang thư mục khác trong brain. Xem [Quản lý tệp tin](05-quan-ly-tep-tin.md).
 
 ### Ra lệnh bằng ghi âm (tin thoại)
 
 Bấm giữ nút micro trong Telegram, nói, rồi thả tay. Javis nghe câu đó thành chữ và làm y như bạn gõ tay - tiện nhất lúc đang lái xe hoặc tay bận.
 
-**Cần một trong:** API key **Google Gemini** (ưu tiên), hoặc OpenAI, ở trang Models. Cloud STT chuyển giọng → chữ cho tin thoại. Chưa có key thì gửi tin thoại Javis sẽ nói rõ và nhờ gõ chữ - không bắt buộc Groq.
+**Cần một bộ nghe** (thứ chuyển giọng nói thành chữ). Có một trong các cách dưới là đủ:
 
-Cách đấu, làm một lần:
+- **Gói ChatGPT** đã nối ở trang **Models**: đăng nhập là xong, không cần key.
+- **API key** của Groq (lấy ở [console.groq.com](https://console.groq.com), có gói miễn phí), OpenAI hoặc Google Gemini, dán ở trang **Models**.
+- **Bộ nghe offline**: vào trang **Công cụ** bấm cài, nghe ngay trên máy, không cần key.
 
-1. Mở dashboard Javis, trang **Models**, mục **Google Gemini (API)**, dán key rồi lưu.
-2. Xong. Gửi tin thoại tiếp theo là nghe được ngay, **không cần tắt bật lại bot**.
+Chưa có bộ nào thì gửi tin thoại Javis sẽ trả lời là cần một bộ nghe, kèm chỉ dẫn, chứ không im lặng. Có rồi thì tin thoại tiếp theo nghe được ngay, **không cần tắt bật lại bot**.
 
 Vài điều nên biết:
 
-- **Key Gemini dùng chung với phần chat API.** Đã đấu Gemini thì tin thoại chạy luôn. Dashboard/cuộc họp vẫn ưu tiên Moonshine local + Web Speech trình duyệt (không cần key).
-- **Javis nghe tiếng Việt** (có gợi ý ngôn ngữ nên câu ngắn ít bị đoán nhầm).
-- **Việc có tác động ra ngoài thì Javis hỏi lại trước.** Gửi tin, đăng bài, đặt lịch, tiêu tiền, sửa file: Javis mở đầu bằng một dòng "Em nghe: ..." rồi chờ bạn xác nhận.
+- **Có nhiều bộ nghe thì Javis thử lần lượt.** Bộ của nhà cung cấp đang làm bộ não chính nghe trước; bộ nào hết hạn mức hay lỗi thì bộ kế tiếp nghe thay. Key dùng chung với phần chat, không bắt buộc đổi model chính.
+- **Javis nghe tiếng Việt** (có gợi ý ngôn ngữ cho Whisper nên câu ngắn không bị đoán nhầm sang tiếng khác rồi dịch luôn).
+- **Việc có tác động ra ngoài thì Javis hỏi lại trước.** Gửi tin, đăng bài, đặt lịch, tiêu tiền, sửa file: Javis mở đầu bằng một dòng "Em nghe: ..." rồi chờ bạn xác nhận. Máy vẫn nghe nhầm được, mà mấy việc đó lỡ làm rồi thì không rút lại. Hỏi số liệu, tra cứu, tóm tắt thì làm thẳng, không hỏi lại.
 - **File ghi âm không được lưu vào brain.** Javis nghe xong lấy chữ, không để lại file `.ogg` trong `inbox/`.
 - Gửi tin thoại kèm caption `/notes` vẫn chạy đúng lệnh, với nội dung là câu bạn vừa nói.
-- Nghe không ra chữ (im lặng, quá ồn) hay API lỗi thì bot nhờ bạn gõ chữ và nói chỗ nghe giọng đang trục trặc. Không đọc nguyên văn lỗi Google (model cũ `gemini-2.5-flash` đã tắt; Javis tự đổi sang `gemini-3.6-flash`). Không có ngả nào im lặng.
+- Nghe không ra chữ (im lặng, quá ồn) hay mọi bộ nghe đều lỗi thì bot nói rõ lý do và nhờ bạn gõ chữ. Không có ngả nào im lặng.
 
-Kênh Zalo cũng nghe được tin thoại, dùng **chung một key Groq** - đấu một lần là hai kênh cùng chạy. Xem [Kênh Zalo Bot](26-kenh-zalo-bot.md).
+Kênh Zalo cũng nghe được tin thoại, dùng **chung các bộ nghe** này: cài một lần là hai kênh cùng chạy. Xem [Kênh Zalo Bot](26-kenh-zalo-bot.md).
+
+### Javis gửi tin thoại cho bạn
+
+Bảo Javis "đọc cho anh nghe", "gửi tin thoại", hoặc bật ô **Đọc thành tiếng** khi tạo nhắc hẹn (nói trong chat cũng được: "7h sáng nhắc anh dậy, đọc thành tiếng"). Bot gửi câu trả lời bằng chữ, kèm một **tin nhắn thoại** đúng như người ghi âm gửi: có sóng âm, có nút tua 1,5x hay 2x, thông báo trên điện thoại ghi "Tin nhắn thoại".
+
+- Tin thoại dài tối đa 1000 ký tự, giọng là giọng đã chọn ở **Cài đặt → Giọng nói**.
+- Máy chủ Javis cần ffmpeg: bản Docker và lệnh cài trên Linux, macOS đã có sẵn; bản cài Windows thì chưa, cài thêm ffmpeg là được. Thiếu ffmpeg, hoặc bạn đã tắt nhận tin nhắn thoại trong cài đặt riêng tư của Telegram, thì bot gửi file mp3 thay thế.
+- Telegram không tự phát tin thoại khi tới, và bot Telegram không gọi điện được (giới hạn của Telegram). Muốn bị gọi dậy thật thì dùng báo thức của điện thoại, hoặc ô **Gọi điện cho tôi** khi đang mở trang Javis.
 
 ### Bot gửi file về cho bạn
 
@@ -185,42 +192,43 @@ Gõ dấu `/` trong chat (hoặc bấm nút Menu của bot) sẽ hiện danh sá
 |---|---|
 | `/help` | Xem hướng dẫn và danh sách lệnh |
 | `/status` | Xem provider, model, brain đang dùng và bot có đang bận trả lời không |
-| `/skills` | Liệt kê các skill có trong vault (gõ `/tên-skill` hoặc `/tên-skill yêu cầu` để gọi) |
+| `/skills` | Liệt kê các skill có trong vault (gõ `/tên-skill` để gọi) |
 | `/notes` | Lưu tin nhắn (kèm ảnh) vào Sources của brain. Gõ `/notes <nội dung>`, hoặc gửi ảnh với caption `/notes ...` |
 | `/agents` | Liệt kê agent và cho biết có lượt nào đang chạy không |
-| `/workflows` | Liệt kê workflow; bấm nút để chọn rồi gửi brief ở tin tiếp theo |
-| `/run` | Chạy workflow: `/run <slug> [brief]`. Thiếu brief thì gửi tin tiếp theo |
-| `/duyet` | Duyệt bước workflow đang chờ (sau khi bot báo dừng chờ duyệt) |
-| `/huy` | Huỷ duyệt bước workflow đang chờ |
+| `/workflows` | Liệt kê workflow |
 | `/model` | Xem hoặc đổi model. Gõ `/model` không kèm gì để mở bảng nút bấm chọn; hoặc gõ thẳng tên (vd `/model sonnet`) |
 | `/brain` | Xem hoặc đổi brain (vault) cho RIÊNG phiên của bạn. Gõ `/brain` để mở bảng nút chọn; hoặc gõ thẳng tên (vd `/brain Kim Khí`). Đổi xong hội thoại reset để nạp đúng bộ nhớ brain mới; người khác và dashboard không bị ảnh hưởng. File bạn gửi lên cũng rơi vào inbox của brain đã chọn |
 | `/retry` | Gửi lại câu hỏi gần nhất |
-| `/stop` | Dừng ngay câu đang trả lời hoặc workflow nền |
+| `/usage` | Token và chi phí Javis đã đo hôm nay và từ trước tới nay, kèm số dư OpenRouter nếu có key |
+| `/tasks` | Việc nền đang chạy, chờ duyệt, bị kẹt hoặc xếp hàng của brain đang chọn cho phiên này. Có cảnh báo nếu "Tự vận hành" đang tắt |
+| `/memory` | Mục lục bộ nhớ dài hạn của brain đang chọn cho phiên này |
+| `/plan <việc>` | Một lượt chỉ đọc và đề xuất kế hoạch, chưa làm gì ra ngoài. Trên Telegram đây là lời dặn cho model, chưa có cổng chặn ở hub như trên web |
+| `/stop` | Dừng ngay câu đang trả lời |
 | `/reset` | Bắt đầu hội thoại mới (quên ngữ cảnh cũ) |
 | `/cli` | Chuyển sang engine Claude (Claude Code) |
 | `/or` | Chuyển sang engine OpenRouter (chat + MCP đa-model) |
 
-`/notes` không có nhánh xử lý riêng trong bot: nó chạy qua đúng đường của một skill. Chi tiết skill này ở [Skills](06-skills.md).
+`/notes` không có nhánh xử lý riêng trong bot: nó chạy qua đúng đường của một skill, nên cũng cần engine khác OpenRouter (xem mục dưới). Chi tiết skill này ở [Skills](06-skills.md).
 
 Chi tiết cách gõ `/model`:
 
 - Bảng nút bấm khi gõ `/model`: chọn nhà cung cấp ĐÃ KẾT NỐI (provider đang dùng có dấu ✓ kèm số model), rồi tới lưới model 2 cột, 8 model một trang, nút ◀ ▶ lật trang. Danh sách model lấy TRỰC TIẾP từ nhà cung cấp (OpenRouter hiện đầy đủ vài trăm model, Antigravity hiện đúng dàn model của Antigravity IDE), không phải danh sách cứng.
 - Gõ thẳng tên cũng được: tên có dấu `/` (vd `openai/gpt-4o`) là model OpenRouter; `gpt-...` hoặc `...-codex` là model ChatGPT (cần đã kết nối OAuth); còn lại (vd `opus`, `sonnet`, `fable`) là model Claude.
-- Từ 0.33.7, bảng nút hiện **đủ nhà cung cấp** như trang Models trên dashboard, gồm cả **Antigravity CLI** và **DeepSeek** - trước đó nó là một danh sách chép tay 5 dòng nên mấy nhà thêm sau không đổi được từ điện thoại. Nhà nào chưa liệt kê được model nào (hay gặp: CLI đã cài nhưng chưa đăng nhập) thì ẩn đi cho gọn, trừ nhà đang dùng.
+- Từ 0.33.7, bảng nút hiện **đủ 10 nhà cung cấp** như trang Models trên dashboard, gồm cả **Antigravity CLI** - trước đó nó là một danh sách chép tay 5 dòng nên mấy nhà thêm sau không đổi được từ điện thoại. Nhà nào chưa liệt kê được model nào (hay gặp: CLI đã cài nhưng chưa đăng nhập) thì ẩn đi cho gọn, trừ nhà đang dùng.
 - Gõ thẳng `/model <tên model>` thì Javis dò tên đó trong danh sách thật của các nhà đã kết nối rồi chuyển đúng nhà. Tên có ở nhiều nhà mà không nhà nào đang dùng thì nó hỏi lại thay vì đoán, vì đoán trượt là âm thầm đổi cả đường tiền (gói thuê bao so với API tính theo lượt gọi).
+- **Từ 0.350.0, đổi model trên Telegram chỉ ghim cho ĐÚNG cuộc trò chuyện đó.** Nó không còn đổi model chính trên web, và các cuộc trò chuyện Telegram khác vẫn đi theo model chính. Cuộc trò chuyện chưa ghim thì đổi theo mỗi khi bạn đổi model trên web. `/model theo` gỡ ghim, `/model ghim` ghim vào model đang chạy; `/status` cho biết cuộc trò chuyện đang ghim hay đang theo model chính.
 
 ## MCP và skill qua Telegram
 
-- **Mọi engine đều dùng được MCP của Javis qua Telegram**, vì công cụ đi qua MCP Hub chứ không gắn cứng vào một engine. Bạn thấy nó chạy thật khi tin trạng thái hiện dòng "⚙ Đang gọi công cụ: ...".
-- Gọi skill bằng cú pháp `/tên-skill` hoặc `/tên-skill yêu cầu của bạn`. Mọi engine có MCP Hub đều gọi được.
-- Chạy workflow: `/workflows` (bấm nút hoặc ghi nhớ slug) rồi `/run <slug> [brief]`. Khi bot báo chờ duyệt: `/duyet` hoặc `/huy`.
-- Đổi engine ngay trong Telegram: gõ `/cli` để về Claude, `/or` để sang OpenRouter. Đổi ở đây cũng đổi luôn cho toàn hệ Javis (dashboard và bot dùng chung một cấu hình model).
-- Muốn dùng `/or` thì cần đã đặt OpenRouter key trong trang [Models & engine](10-models-va-engine.md); chưa có key bot sẽ nhắc.
+- **Mọi engine đều dùng được MCP của Javis qua Telegram**, vì công cụ đi qua MCP Hub chứ không gắn cứng vào một engine. Chính text `/help` của bot cũng ghi: "ChatGPT/Codex và OpenRouter đều dùng được MCP của Javis." Bạn thấy nó chạy thật khi tin trạng thái hiện dòng "⚙ Đang gọi công cụ: ...".
+- Gọi skill bằng cú pháp `/tên-skill`. Cửa này CÓ chặn một trường hợp: đang ở engine OpenRouter mà gõ `/tên-skill` thì bot nhắc "⚠ Skill cần engine Claude CLI. Gửi /cli để đổi, rồi /tên-skill lại."
+- Đổi engine ngay trong Telegram: gõ `/cli` để về Claude (bot đáp "✅ Provider: Anthropic (Claude Code) - đầy đủ MCP, hỏi POS/Ads/vault được."), `/or` để sang OpenRouter (bot đáp "✅ Provider: OpenRouter (`<model>`) - chat + MCP đa-model."). Đổi ở đây cũng đổi luôn cho toàn hệ Javis (dashboard và bot dùng chung một cấu hình model).
+- Muốn dùng `/or` thì cần đã đặt OpenRouter key trong trang [Models & engine](10-models-va-engine.md); chưa có key bot sẽ nhắc "⚠ Chưa có OpenRouter key - đặt trong Models trên dashboard trước."
 
 ## Giới hạn quyền: chỉ mình bạn dùng bot
 
-- Ô **Chat ID được phép dùng** chính là whitelist. Chỉ các tài khoản Telegram có ID trong danh sách mới nhắn được với bot. Người lạ nhắn vào sẽ nhận: "Bạn không có quyền dùng bot Javis này."
-- Nếu để trống ô Chat ID: bất kỳ ai tìm ra bot đều dùng được. Không nên để trống, vì bot có thể chạm vào vault và số liệu của bạn. Luôn đặt ít nhất 1 Chat ID.
+- Ô **Chat ID được phép dùng** chính là whitelist. Chỉ các tài khoản Telegram có ID trong danh sách mới nhắn được với bot. Người lạ nhắn vào nhận một mã ghép nối, và hiện trên tab Telegram kèm tên và mã đó, chờ bạn bấm **Cho phép** hoặc **Bỏ qua**. Chuông thông báo cũng báo khi có người mới chờ.
+- Để trống ô Chat ID nghĩa là **chưa ai dùng được** bot (từ ngày 15/12/2026). Trước đó để trống là ai tìm ra bot cũng dùng được, với đủ quyền như chính bạn. Máy nào đang để trống thì nhận một thông báo trên chuông; bạn chỉ cần nhắn bot một câu rồi bấm Cho phép.
 - Cho thêm người dùng chung 1 bot: thêm Chat ID của họ vào ô, cách nhau dấu phẩy, rồi **Lưu & bật**. Nút **Gửi test** sẽ gửi tin thử tới TẤT CẢ ID và báo rõ ID nào lỗi (thường do người đó chưa bấm Start bot).
 - Mỗi người có **mạch hội thoại riêng**: ngữ cảnh của từng Chat ID tách biệt, không lẫn sang người khác, và hai người có thể nhắn cùng lúc mà không phải chờ nhau. `/reset` và `/stop` chỉ tác động phiên của chính người gõ. Tuy vậy tất cả vẫn **chung một vault và cùng quyền** (ai cũng đọc/ghi được dữ liệu, số liệu, brain của bạn) - chỉ thêm ID người bạn tin tưởng. Cần tách bạch hoàn toàn cả dữ liệu thì dựng Javis + bot riêng cho mỗi người.
 
@@ -264,13 +272,13 @@ Có 2 cách:
 1. Trên dashboard: vào **Kênh** (nhóm **Kết nối**), đọc dòng trạng thái dưới thẻ Telegram (mô tả ở Bước 2). Đây là cách nhanh nhất và dễ đọc nhất.
 2. Trong Telegram: gõ `/status`. Bot trả về provider, model, brain đang dùng, phiên của bạn, và cho biết đang xử lý hay đang rảnh.
 
-Nhóm **Hệ thống** ở đầu trang **Cài đặt** cũng hiện nhanh Telegram "Đang bật" hay "Đang tắt", kèm nút tắt sang thẳng trang **Kênh**; cấu hình chi tiết vẫn nằm ở **Kênh**.
+Nhóm **Hệ thống** ở đầu trang **Cài đặt** cũng hiện nhanh Telegram "Đang bật" hay "Đang tắt", kèm nút tắt sang thẳng trang **Kênh Admin**; cấu hình chi tiết vẫn nằm ở **Kênh Admin**.
 
 ## Bảng tra nhanh nút và trạng thái
 
 | Nút / ô | Ở đâu | Tác dụng |
 |---|---|---|
-| Bật bot Telegram | Thẻ Telegram, trang Kênh | Bật/tắt bot. Phải bấm Lưu & bật mới có hiệu lực |
+| Công tắc Bật kênh | Đầu tab Telegram, trang Kênh Admin | Bật/tắt bot NGAY, không cần bấm Lưu. Token vẫn được giữ khi tắt |
 | Bot token | Thẻ Telegram | Token BotFather cấp. Đã đặt rồi thì để trống nếu không muốn đổi |
 | Chat ID được phép dùng | Thẻ Telegram | Whitelist. Nhiều ID cách nhau dấu phẩy |
 | Lưu & bật | Thẻ Telegram | Lưu cấu hình rồi tự khởi động lại bot ngay |
@@ -295,15 +303,15 @@ Nhóm **Hệ thống** ở đầu trang **Cài đặt** cũng hiện nhanh Teleg
 
 **Gửi test thành công nhưng nhắn cho bot không thấy trả lời.** Test và nhận tin là hai việc khác nhau. Kiểm tra dòng trạng thái có phải 🟢 **Bot đang nhận tin** không. Nếu đang ⚪ hoặc 🔴, xử lý theo dòng đó (bật lại, hoặc sửa lỗi 409).
 
-**Nhắn cho bot bị trả lời "Bạn không có quyền dùng bot Javis này."** Chat ID bạn đặt trong Javis không khớp tài khoản đang nhắn. Lấy lại Chat ID đúng bằng @userinfobot, dán vào ô Chat ID rồi Lưu & bật.
+**Nhắn cho bot bị trả lời "Bạn chưa được cấp quyền dùng Javis này" kèm mã ghép nối.** Tài khoản đang nhắn chưa có trong ô Chat ID. Vào tab Telegram, bấm **Cho phép** ở dòng có đúng mã đó; hoặc lấy Chat ID bằng @userinfobot, dán vào ô rồi Lưu & bật.
 
-**Tin "🤔 Javis đang xử lý…" đứng yên không đổi chữ.** Lượt đó chưa gọi công cụ nào nên chưa có gì để báo, hoặc engine đang chờ. Xong việc nó sẽ đổi thành dòng vết (`⚙ ...` hoặc `✓ Trả lời trực tiếp`). Nếu nó kẹt mãi ở "🤔" mà không có câu trả lời nào theo sau thì lượt đó đã hỏng, xem dòng trạng thái ở trang **Kênh**.
+**Tin "🤔 Javis đang xử lý…" đứng yên không đổi chữ.** Lượt đó chưa gọi công cụ nào nên chưa có gì để báo, hoặc engine đang chờ. Xong việc nó sẽ đổi thành dòng vết (`⚙ ...` hoặc `✓ Trả lời trực tiếp`). Nếu nó kẹt mãi ở "🤔" mà không có câu trả lời nào theo sau thì lượt đó đã hỏng, xem dòng trạng thái ở trang **Kênh Admin**.
 
-**Gõ `/tên-skill` mà skill không chạy.** Kiểm tra `/skills` xem đúng slug chưa; thử kèm yêu cầu: `/slug làm X`. Mọi engine có MCP Hub đều gọi được skill.
+**Gõ `/tên-skill` bị báo cần engine Claude CLI.** Bạn đang ở engine OpenRouter. Gõ `/cli` để chuyển về Claude rồi gọi lại skill.
 
 **Gửi file lên bot mà Javis nói không đọc được.** Kiểm tra 2 thứ: file có quá 20MB không (trần tải về của Telegram bot API), và có phải video/video note không (Javis chưa xem được hai loại này, hãy gửi dạng file tài liệu hoặc gõ chữ).
 
-**Gửi tin thoại mà Javis nói cần API key.** Cần key **Google Gemini** (hoặc OpenAI) ở trang **Models**. Không bắt buộc Groq. Cuộc họp trên dashboard dùng Moonshine / Web Speech, không cần key.
+**Gửi tin thoại mà Javis nói cần một bộ nghe.** Máy chưa có bộ nào chuyển giọng nói thành chữ. Nối gói ChatGPT ở trang **Models**, hoặc dán key Groq (console.groq.com, có gói miễn phí), OpenAI hay Gemini, hoặc cài **Bộ nghe offline** ở trang **Công cụ**. Không cần tắt bật lại bot.
 
 **Javis nghe sai chữ.** Thu lại gần micro hơn, nói chậm và tránh chỗ ồn. Câu quá ngắn (một hai từ) cũng dễ nghe nhầm - nói trọn một câu thì chuẩn hơn hẳn. Với việc có tác động ra ngoài, Javis đọc lại câu nghe được rồi mới làm, nên bạn có cơ hội bắt lỗi trước.
 
@@ -311,7 +319,7 @@ Nhóm **Hệ thống** ở đầu trang **Cài đặt** cũng hiện nhanh Teleg
 
 **Ảnh cũ trong hội thoại hiện ô xám "Ảnh đã hết hạn".** Vùng cache media (`attachments/` và `inbox/`) đã dọn file quá 30 ngày hoặc vượt trần 300MB. Nội dung đã rút thành ghi chú `.md` vẫn còn nguyên.
 
-**Đổi cấu hình xong bot vẫn như cũ.** Chờ vài giây rồi tải lại trang **Kênh** để dòng trạng thái cập nhật. Nếu vẫn không lên 🟢, xem thêm [Khắc phục sự cố & FAQ](17-khac-phuc-su-co.md).
+**Đổi cấu hình xong bot vẫn như cũ.** Chờ vài giây rồi tải lại trang **Kênh Admin** để dòng trạng thái cập nhật. Nếu vẫn không lên 🟢, xem thêm [Khắc phục sự cố & FAQ](17-khac-phuc-su-co.md).
 
 ## Mức tiết kiệm token áp dụng luôn cho Telegram
 

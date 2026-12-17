@@ -13,9 +13,11 @@ restarts Javis in exactly those states. A real Docker daemon is not available in
 drives the guard against an in-memory Docker that answers the same API calls.
 """
 from _paths import ROOT  # noqa: E402,F401  (also points tempfile at a per-run folder)
+import ast
 import copy
 import http.server
 import importlib.util
+import io
 import json
 import os
 import socketserver
@@ -23,6 +25,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import tokenize
 
 import yaml
 
@@ -44,7 +47,7 @@ guard.GRACE = 120
 guard.log = lambda msg: None
 
 OLD_IMAGE, NEW_IMAGE = "sha256:" + "1" * 64, "sha256:" + "2" * 64
-REF = "ghcr.io/blogminhquy/javis-os:latest"
+REF = "git.javisos.com/javis-os:latest"
 IMAGE_CONFIG = {   # what the old image itself sets (Dockerfile ENV, CMD, VOLUME, EXPOSE, LABEL)
     "Env": ["PATH=/usr/local/bin:/usr/bin", "JAVIS_PORT=7777", "JAVIS_CODEX_SANDBOX=off"],
     "Cmd": ["sh", "-c", "python -m uvicorn main:app"],
@@ -282,7 +285,7 @@ g.check()
 clock.t += 121
 check("image missing: pulled, then created", g.check() == "recreated" and d.made("/images/create"))
 check("pull asks for the repository and the tag separately",
-      d.made("/images/create")[0][1] == "/images/create?fromImage=ghcr.io%2Fblogminhquy%2Fjavis-os&tag=latest")
+      d.made("/images/create")[0][1] == "/images/create?fromImage=git.javisos.com%2Fjavis-os&tag=latest")
 
 del d.containers["javis"]
 g.check()
@@ -403,21 +406,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
 
 
-if hasattr(socketserver, "UnixStreamServer"):
-    class UnixServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
-        daemon_threads = True
+class UnixServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    daemon_threads = True
 
-    server = UnixServer(sock_path, Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    guard.api, guard.SOCKET = REAL_API, sock_path
-    status, body = guard.api("GET", "/containers/javis/json")
-    check("talks HTTP over the unix socket and decodes JSON", status == 200 and body["State"]["Status"] == "running")
-    status, body = guard.api("POST", "/containers/x/start", {"a": 1})
-    check("POST sends a JSON body; an empty 204 answer decodes to None", status == 204 and body is None
-          and seen == [("/containers/x/start", {"a": 1})])
-    server.shutdown()
-else:
-    check("unix socket talk is skipped on this OS (no UnixStreamServer)", True)
+
+server = UnixServer(sock_path, Handler)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+guard.api, guard.SOCKET = REAL_API, sock_path
+status, body = guard.api("GET", "/containers/javis/json")
+check("talks HTTP over the unix socket and decodes JSON", status == 200 and body["State"]["Status"] == "running")
+status, body = guard.api("POST", "/containers/x/start", {"a": 1})
+check("POST sends a JSON body; an empty 204 answer decodes to None", status == 204 and body is None
+      and seen == [("/containers/x/start", {"a": 1})])
+server.shutdown()
 
 # ------------------------------------------------------------------
 # 6. Shipped inside both compose files, the way Hostinger receives it
@@ -426,11 +427,39 @@ source = (ROOT / "docker" / "guard.py").read_text(encoding="utf-8")
 check("guard.py has no '$' (compose would read it as a variable)", "$" not in source)
 r = subprocess.run([sys.executable, str(ROOT / "tools" / "sync_guard.py"), "--check"], capture_output=True, text=True)
 check("both compose files carry the current guard.py (else: python tools/sync_guard.py)", r.returncode == 0)
-for name in ("docker-compose.yml",):
+
+# The compose files carry a compact copy (hPanel refuses a compose over 32,768 characters, owner
+# report 2026-11-14). It must be the very same program: same syntax tree once docstrings are gone.
+sync_spec = importlib.util.spec_from_file_location("sync_guard", ROOT / "tools" / "sync_guard.py")
+sync_guard = importlib.util.module_from_spec(sync_spec)
+sync_spec.loader.exec_module(sync_guard)
+compact = sync_guard.compact(source)
+
+
+def without_docstrings(code):
+    tree = ast.parse(code)
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and node.body:
+            first = node.body[0]
+            if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str):
+                node.body = node.body[1:]
+    return ast.dump(tree)
+
+
+check("the compact copy is the same program as guard.py", without_docstrings(source) == ast.dump(ast.parse(compact)))
+compact_tokens = list(tokenize.generate_tokens(io.StringIO(compact).readline))
+check("the compact copy drops docstrings, comments and blank lines",
+      '"""' not in compact and "\n\n" not in compact
+      and not any(tok.type == tokenize.COMMENT for tok in compact_tokens))
+check("the compact copy is much smaller than guard.py", len(compact) < len(source) * 0.8)
+check("the compact copy has no '$' either", "$" not in compact)
+check("compact() keeps a '#' inside a string and cuts a real comment",
+      sync_guard.compact('x = "a#b"  # note\nif x:\n    y = 1\n') == 'x = "a#b"\nif x:\n  y = 1\n')
+for name in ("docker-compose.yml", "docker-compose.hostinger.yml"):
     services = yaml.safe_load((ROOT / name).read_text(encoding="utf-8"))["services"]
     svc = services.get("guard") or {}
     check(f"{name}: has the guard service", bool(svc))
-    check(f"{name}: guard runs the inline copy of guard.py", svc.get("command") == [source]
+    check(f"{name}: guard runs the compact copy of guard.py", svc.get("command") == [compact]
           and svc.get("entrypoint") == ["python", "-u", "-c"])
     check(f"{name}: guard has no network at all", svc.get("network_mode") == "none")
     check(f"{name}: guard reaches the Docker socket and keeps its snapshot on a volume",

@@ -65,8 +65,16 @@ The starting brain is named **Brain Default** and cannot be deleted (it is the "
 ### Choosing the working brain
 
 1. Click the brain selector in the left corner of the top bar.
-2. Pick the brain you want. Each row shows as `🧠 Brain name · 128`, the number being how many `.md` notes Javis counted in that brain. If the count hits the counting ceiling (5000) a `+` is appended, meaning "at least this many" rather than the true total.
+2. Pick the brain you want. Each row shows the brain's name with its note count underneath (the `.md` notes Javis counted). If the count hits the counting ceiling (5000) a `+` is appended, meaning "at least this many" rather than the true total. On a computer the list drops down under the button; on a phone it slides up from the bottom of the screen. A long list gets a search box.
 3. All of Javis (chat, graph, memory, agents) switches to that brain immediately. No page reload needed.
+
+### Ordering your brains
+
+1. Open the brain selector and press **Reorder**.
+2. Drag the handle (the two-way arrow at the start of a row), or press the up / down arrow at the end of a row.
+3. Press **Done**. The order is saved on the Javis server, so your phone and computer show the same list.
+
+Until you set an order, brains sort by their shown name with numbers read by value: "2-..." comes before "10-...". A brain created after you set an order goes to the end of the list.
 
 ### Creating a new brain
 
@@ -208,10 +216,26 @@ If you have piled up unprocessed sources, you can hand Javis a **loop** running 
 3. Under **Job type**, keep **🔁 Loop**.
 4. Set a **Name** (for example "Digest new sources").
 5. Fill in **Task description (each cycle Javis does exactly this)**, for example: "Each cycle read 1 unprocessed source in sources and propose the Wiki page to create".
-6. Choose the **Mode**: **Suggest (read only)** for suggestions only, or **Auto (safe)** to let it write draft files in the brain.
+6. Choose the **Mode**: **Full power** (the default) lets it act for real, **Auto (drafts)** limits it to writing draft files in the brain, **Suggest (read only)** gives suggestions only.
 7. Set the **Cycle (minutes, minimum 5)**, choose the **Brain (where the job is stored)**, then click **💾 Save**.
 
 Details of each mode, how to enable and disable, reading the log and safety tips: [Recurring jobs and reminders](08-recurring-jobs.md).
+
+## Asking the Wiki: search first, read after
+
+When you ask about something already in the brain ("what does the wiki say about pricing", "compare these two frameworks"), Javis no longer reads the whole `wiki/index.md` and then every page in full. It uses the `javis_wiki` tool to fetch just the passages it needs, so each question costs far fewer tokens once the Wiki is thick.
+
+There is nothing to switch on. On the first question Javis indexes every note in `wiki/` and `sources/`; after that it only rereads files that changed.
+
+The tool does three things:
+
+- **Search** (`op=search`): returns the best matching passages, Wiki pages ranked ahead of sources, plus the pages linked to them by `[[link]]`. Typing without Vietnamese accents still finds accented words.
+- **Read** (`op=read`): one passage with the text around it, or just one section of a page (as in `[[Page#Section]]`). For a long page with no section named, Javis gets its outline to choose from instead of the whole page.
+- **Map** (`op=map`): an overview of about 1,500 characters with page counts, the most linked pages, folders, orphan pages and broken links.
+
+Each answer from the tool has a character ceiling (6,000 by default for search, 8,000 for read). Over the ceiling the best match is always kept, and whatever was cut is named along with how many characters would fetch it all, so Javis knows what it is missing.
+
+The index lives in Javis's state folder (the file `wiki_recall.db`), not in the brain. Delete that file and Javis rebuilds it on the next question. To turn it off entirely, set `JAVIS_WIKI_RECALL=0` in `.env` and restart; Javis goes back to reading `wiki/index.md` as before. Customer-facing bots do not see this tool.
 
 ## Wiki linting (LINT)
 
@@ -223,7 +247,7 @@ The standalone "LINT Wiki" button of old is gone. LINT now runs inside the **Cur
 2. Click **🧹 Curator now** to run one pass immediately. The button changes to "Cleaning...".
 3. Or click the status button under **Curator (periodic maintenance)** to flip it from "○ Off" to "● On", then click **💾 Save configuration** so Javis runs it on a cycle (the Curator is off by default, and the cycle when on is 24 hours).
 
-The result changes nothing, it only pours into the **Learning log** block as "Wiki LINT (suggestions, nothing changed)". It looks for: duplicate pages, pages nobody links to (orphans), broken `[[...]]` links, unresolved contradictions, and thin areas of knowledge (gaps). Read the list and decide yourself what to fix, do not let Javis fix everything at once.
+The result changes nothing, it only pours into the **Learning log** block as "Wiki LINT (suggestions, nothing changed)". It looks for: duplicate pages, pages nobody links to (orphans), broken `[[...]]` links, unresolved contradictions, and thin areas of knowledge (gaps). Read the list and decide yourself what to fix, do not let Javis fix everything at once. For a quick look at orphan pages and broken links without a full pass, ask Javis for the "wiki map" (the `javis_wiki` tool, op=map).
 
 ## Quick reference of buttons and states
 

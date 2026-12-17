@@ -7,8 +7,8 @@ vá ĐÃ lên main và máy chủ ĐÃ cập nhật. Hoá ra trình duyệt ch�
 khi dòng chữ ngay cạnh chính cái ô đó lại là chữ MỚI. Hai thứ đi hai đường khác nhau:
 
     từ điển i18n   -> fetch kèm `cache: no-cache`          -> LUÔN hỏi lại máy chủ, luôn mới
-    file .js/.css  -> `/asset/<phiên bản>/file.js` + cache 1 năm immutable.
-                     Trước đây chỉ `?v=` nên tầng cache bỏ qua query thì giữ meetings.js cũ.
+    file .js/.css  -> `?v=<phiên bản>` + cache 1 năm immutable -> đứng yên nếu có tầng cache
+                                                                 nào bỏ qua phần `?v=`
 
 Đây là kiểu hỏng tệ nhất vì nó CÂM: người dùng thấy bản vá "không ăn" rồi kết luận code
 sai, còn người sửa thì không tài nào tái hiện. Repo đã vấp đúng chuyện này một lần trước
@@ -65,37 +65,26 @@ check("CANARY: /app-version KHÔNG chạm mạng (khác /version đi hỏi GitHu
       "httpx" not in _av_ma and "AsyncClient" not in _av_ma, _av_ma[:120])
 check("và trả cả phiên bản lẫn vân tay", '"version"' in _av and '"assets"' in _av)
 
-_prep = MAIN.split("def _dash_prepare()", 1)[1].split("\n@app.", 1)[0]
-check("trang nhúng khối javis-fresh", 'id="javis-fresh"' in _prep)
-# Regex tìm vân tay bám vào `?v=` trên file nguồn index.html, nên tính SAU khi đổi
-# URL sang /asset/<ver>/ là ra rỗng sạch.
-check("CANARY: vân tay tính TRƯỚC khi viết lại URL tĩnh (tính sau là ra rỗng)",
-      _prep.index("_asset_fps(html)") < _prep.index("re.sub("), _prep[:200])
-check("CANARY: viết lại sang /asset/<phiên bản>/ (không chỉ ?v=; cache hay bỏ query)",
-      '"/asset/"' in _prep or "/asset/" in _prep)
-check("CANARY: segment URL gồm VERSION + vân tay nội dung (CDN miss khi file đổi)",
-      "asset_ver" in _prep and "fp_sig" in _prep)
-check("có cổng /asset/{ver}/{path} (tách khỏi /static, không bị route tĩnh nuốt)",
-      '@app.get("/asset/{ver}/{path:path}")' in MAIN)
-check("CANARY: /static dùng route đọc RAM (tránh FileResponse 500 trên tenant lệch)",
-      '@app.get("/static/{path:path}")' in MAIN and "_dashboard_file_response" in MAIN)
-# CANARY: VPS public + mật khẩu → HTML `/` public nhưng CSS/JS đi /asset/…; nếu
-# /asset không nằm trong _AUTH_PUBLIC_PREFIX thì màn đăng nhập 401 hết style (UI vỡ).
-_pub = MAIN.split("_AUTH_PUBLIC_PREFIX = (", 1)[1].split(")", 1)[0]
-check("CANARY: /asset cùng mức public với /static (màn login cần CSS trước cookie)",
-      '"/asset"' in _pub or "'/asset'" in _pub, _pub[:120])
 _root = MAIN.split("async def root()", 1)[1].split("\n@app.", 1)[0]
-check("root dùng _dash_prepare (cache HTML)", "_dash_prepare()" in _root)
+check("trang nhúng khối javis-fresh", 'id="javis-fresh"' in _root)
+# Regex tìm vân tay bám vào `?v=`, nên tính SAU khi đã đổi `?v=` là ra rỗng sạch.
+# 0.444.4: lời gọi đi qua asyncio.to_thread(_asset_fps, html) (lần đầu nó nén gọn mọi file), nên nhận cả hai dạng.
+_fp_goi = re.search(r"_asset_fps(?:\(|, )html", _root)
+check("CANARY: vân tay tính TRƯỚC khi viết lại ?v= (tính sau là ra rỗng)",
+      bool(_fp_goi) and _fp_goi.start() < _root.index("re.sub("), _root[:200])
 check("index.html vẫn trả no-store (điểm tựa phải luôn mới)",
       "no-cache, no-store, must-revalidate" in _root)
 
 # ============================================================
 # 2. Người gác cổng không được phép cũ theo
 # ============================================================
-# So với PHÉP so path freshness (không bám request.url.path — sau 0.56.40 dùng duong_dan_router).
+# Canary bám vào PHÉP SO với tên file, không bám vào cách lấy đường dẫn: 0.59.16 đã đổi
+# `request.url.path` thành duong_dan_router() (scope["path"]) ở cả ba middleware vì header
+# Host bẻ được url.path - xem test_host_header_khong_lach_dang_nhap.py. Hành vi đóng dấu
+# no-cache không đổi, nên canary phải ghim cái Ý, đừng ghim tên biến.
+_MOC_FRESH = '== "/static/freshness.js"'
 check("CANARY: freshness.js được đóng dấu no-cache",
-      '== "/static/freshness.js"' in MAIN
-      and MAIN.split('== "/static/freshness.js"', 1)[1][:200].count("no-cache") >= 1)
+      _MOC_FRESH in MAIN and MAIN.split(_MOC_FRESH, 1)[1][:200].count("no-cache") >= 1)
 check("CANARY: index.html nạp freshness.js KHÔNG kèm ?v=",
       '<script src="/static/freshness.js"></script>' in INDEX)
 # Nạp sau các file khác thì một file phía trên hỏng vì chạy bản cũ là nó chết theo, đúng
@@ -139,22 +128,17 @@ check("và khớp cả trên chuỗi UTF-8 có dấu (băm theo byte, không the
 # ============================================================
 # 4. Hành vi: đo đúng thứ cần đo, và không tự ý cướp trang của người dùng
 # ============================================================
-# Ép làm mới là đo file trên MÁY CHỦ (hoặc CDN miss); lần đo ĐẦU phải để nguyên cache
-# mặc định để biết đúng bản trình duyệt đang chạy.
-check("CANARY: lần đo đầu KHÔNG ép làm mới (doLech(m, false))",
-      "doLech(m, false)" in FRESH)
-check("CANARY: freshness đo /asset/<ver>/file chứ không /static/file?v=",
-      '"/asset/"' in FRESH and "/static/" not in FRESH.split("function doLech", 1)[-1].split("function veDai", 1)[0])
+# Ép làm mới là đo file trên MÁY CHỦ, tức đo nhầm đầu: cần đo đúng bản trình duyệt đang
+# chạy, nghĩa là để nguyên chế độ cache mặc định.
+check("CANARY: tải file KHÔNG ép làm mới (phải đo đúng bản đang chạy)",
+      'cache: "reload"' not in FRESH and 'cache: "no-cache"' not in FRESH)
 check("nhưng /app-version thì hỏi thẳng máy chủ", 'cache: "no-store"' in FRESH)
 # Tự tải lại là cướp mất câu người dùng đang gõ dở - tệ hơn hẳn cái nó chữa.
-# (xoaCacheRoiTaiLai chỉ chạy khi người bấm nút, hoặc khi đã chứng minh origin đúng/cache bẩn.)
-check("CANARY: KHÔNG tự động tải lại trang lúc mở, chỉ mời",
-      "KHÔNG tự tải lại trang" in FRESH and "xoaCacheRoiTaiLai" in FRESH)
+check("CANARY: KHÔNG tự động tải lại trang, chỉ mời",
+      "location.reload()" in FRESH and "KHÔNG tự tải lại trang" in FRESH)
 check("có chống vòng lặp tải lại vô tận", "javis-fresh-reloaded" in FRESH)
-check("tải lại rồi vẫn cũ thì có nút xóa cache (CDN/Cloudflare)",
-      "Xóa cache" in FRESH and "Purge" in FRESH)
-check("URL asset mang asset_ver (VERSION + vân tay) để CDN miss khi file đổi",
-      "asset_ver" in FRESH and "assetVer" in FRESH)
+check("tải lại rồi vẫn cũ thì đổi sang câu chỉ thẳng cách làm",
+      "Ctrl+Shift+R" in FRESH)
 check("gọi ĐÚNG TÊN file đang cũ (để còn lần ra tầng cache nào giữ)",
       "ds.slice(0, 3).join" in FRESH)
 check("đo SAU khi trang dựng xong, không làm chậm lúc mở app",

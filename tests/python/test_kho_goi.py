@@ -103,6 +103,35 @@ check("size không phải số thì về 0",
 # index và chỉ nhận ảnh. Thẻ về ô chữ cái chứ KHÔNG BAO GIỜ vẽ ảnh từ host lạ.
 check("bộ đọc giữ lại icon để lưới vẽ logo",
       packs_store._lam_sach({"id": "a", "icon": "packs/a/assets/a.png"})["icon"] == "packs/a/assets/a.png")
+# Recommended repos (0.370.0): `upstream` becomes a github.com link on the card, so only a plain owner/name passes.
+up = packs_store._lam_sach({"id": "a", "upstream": {"repo": "remotion-dev/skills", "ref": "main",
+                                                   "commit": "30d4553ecd46fbc5212fd0ff006ae43af522158b",
+                                                   "synced": "2026-10-28", "extra": "x"}})["upstream"]
+check("upstream keeps repo, ref, commit and date", up == {"repo": "remotion-dev/skills", "ref": "main",
+      "commit": "30d4553ecd46fbc5212fd0ff006ae43af522158b", "synced": "2026-10-28"})
+for bad in ("https://evil.dev/x", "a/b/c", "javascript:alert(1)", "../x", "a/..", "", None):
+    check(f"upstream with a repo that is not owner/name is dropped: {bad!r}",
+          packs_store._lam_sach({"id": "a", "upstream": {"repo": bad}})["upstream"] == {})
+odd = packs_store._lam_sach({"id": "a", "upstream": {"repo": "a/b", "commit": "<b>", "synced": "hôm qua",
+                                                    "ref": "x y"}})["upstream"]
+check("odd commit, date and ref are blanked, the repo stays", odd == {"repo": "a/b", "ref": "", "commit": "", "synced": ""})
+check("a pack without upstream has an empty one", packs_store._lam_sach({"id": "a"})["upstream"] == {})
+# 2026-12-14: the inbox channels an entry lists reach the page. "Update all" shows them on the pack's row and refuses
+# a download with a channel that is not listed, so dropping the field here made it refuse every channel pack.
+chan = packs_store._lam_sach({"id": "a", "provides": {"connectors": ["zernio"], "channels": ["zernio"],
+                                                     "plugins": ["x"]}})["provides"]
+check("provides keeps the connectors and the listed channels, nothing else",
+      chan == {"connectors": ["zernio"], "channels": ["zernio"]})
+check("an entry that lists no channel says so with an empty list",
+      packs_store._lam_sach({"id": "a"})["provides"]["channels"] == [])
+check("channel names are plain names only, capped in count",
+      packs_store._lam_sach({"id": "a", "provides": {"channels": ["ok_1", "../x", "a b", 7, "<b>"] + ["c"] * 40}}
+                            )["provides"]["channels"] == ["ok_1"] + ["c"] * 15)
+check("a name with a trailing newline or written as a path is not a channel name",
+      packs_store._lam_sach({"id": "a", "provides": {"channels": ["zernio\n", "channels/zernio.py", "zernio"]}}
+                            )["provides"]["channels"] == ["zernio"])
+check("channels that are not a list are dropped",
+      packs_store._lam_sach({"id": "a", "provides": {"channels": "zernio"}})["provides"]["channels"] == [])
 
 # ─────────────── 4. Kho: đọc, cache, và suy biến ───────────────
 INDEX_TOT = json.dumps({
@@ -215,8 +244,13 @@ check("lưới kho có ô tìm kiếm", 'id="pkQ"' in src_js)
 check("và cột nhóm bấm lọc được", "data-kho-nhom" in src_js)
 check("gói đã cài hiện 'Đã cài' thay vì mời cài lại", "Đã cài" in src_js)
 check("có bản mới thì đổi nhãn nút", "Có bản mới" in src_js)
+# Từ 0.55.54 câu này dời vào từ điển i18n, giao diện chỉ còn gọi tw("store.catalog_failed_hint").
+# Soi đủ hai vế: packs.js gọi đúng khoá, VÀ vi.json giữ đúng câu trấn an ("cài từ tệp .zip vẫn
+# chạy"). Chỉ kiểm một vế thì gỡ chữ khỏi giao diện, hoặc đổi nội dung khoá, vẫn xanh.
+_VI = json.loads((DASHBOARD / "i18n" / "vi.json").read_text(encoding="utf-8"))
 check("kho hỏng KHÔNG làm hỏng phần gói đã cài",
-      "Bạn vẫn cài được gói từ tệp" in src_js)
+      'tw("store.catalog_failed_hint")' in src_js
+      and "Bạn vẫn cài được gói từ tệp" in _VI.get("store.catalog_failed_hint", ""))
 
 
 # ============================================================
@@ -227,8 +261,20 @@ check("kho hỏng KHÔNG làm hỏng phần gói đã cài",
 check("kho mặc định trỏ sang repo riêng, không phải repo Javis OS",
       "javis-store" in packs_store.STORE_MAC_DINH
       and "javis-os" not in packs_store.STORE_MAC_DINH)
-check("và đọc qua raw.githubusercontent (không phải trang HTML của GitHub)",
-      packs_store.STORE_MAC_DINH.startswith("https://raw.githubusercontent.com/"))
+check("the store is read as a raw file through git.javisos.com (GitHub, GitLab or R2 behind it), not an HTML page",
+      packs_store.STORE_MAC_DINH == "https://git.javisos.com/javis-store/raw/index.json")
+import config as _cfg_store  # noqa: E402
+_saved_store = _cfg_store.read_settings()
+try:
+    _cfg_store.write_settings({**_saved_store, "packs": {**(_saved_store.get("packs") or {}),
+                               "store_url": packs_store.LEGACY_STORE_URLS[0]}})
+    check("a machine that saved the old GitHub default gets the new default store",
+          packs_store.url_kho() == packs_store.STORE_MAC_DINH)
+    _cfg_store.write_settings({**_saved_store, "packs": {**(_saved_store.get("packs") or {}),
+                               "store_url": "https://example.com/my-store/index.json"}})
+    check("a custom store the owner chose is kept", packs_store.url_kho() == "https://example.com/my-store/index.json")
+finally:
+    _cfg_store.write_settings(_saved_store)
 
 idx = json.loads((ROOT / "system" / "pack-index.json").read_text(encoding="utf-8"))
 check("repo có sẵn tệp danh mục", idx.get("format") == "javis-pack-index")
@@ -279,10 +325,11 @@ check("loại lọc sẵn bị XOÁ ngay sau khi dùng, không dính lại lần
       '_loaiCho = "";' in src_js.split("const loaiDau = _loaiCho;")[-1][:200])
 
 src_con = (DASHBOARD / "console.js").read_text(encoding="utf-8")
-check("năm trang năng lực đều có đường sang kho",
-      all(x in src_con for x in ('agents: "agent"', 'skills: "skill"',
-                                 'workflows: "workflow"', 'plugins: "tool"',
-                                 'mcp: "connector"')))
+src_ws = (DASHBOARD / "workspace.js").read_text(encoding="utf-8")
+check("mọi loại năng lực có đường sang kho, trợ lý và quy trình đi qua Cộng sự",
+      all(x in src_con for x in ('skills: "skill"', 'plugins: "tool"', 'mcp: "connector"'))
+      and 'window.JavisPacks.moKho(S.loai, "workspace",' in src_ws
+      and 'data-loai="agent"' in src_ws and 'data-loai="workflow"' in src_ws)
 # Năm bản sao của lưới kho là năm thứ sẽ lệch nhau sau vài tháng. Tab chỉ ĐIỀU HƯỚNG.
 check("tab kho điều hướng sang kho chứ không nhúng bản sao lưới",
       "JavisPacks.moKho(kind" in src_con and "veKho" not in src_con)
@@ -312,9 +359,13 @@ check("CANARY: vẽ lại sau khi cài/gỡ KHÔNG đi qua render (đường v�
 # Kho có mặt trên thanh bên từ 0.55.37. Lý do ẩn nó trước đây - "đường vào đúng là cái tab
 # trên chính trang bạn đang đứng" - sai ngay khi kho thành chỗ chứa phần lớn kết nối của
 # Javis: người mới cài chưa đấu gì thì không có trang nào để mà bấm tab.
-check("kho hiện trên thanh bên (không nằm RAIL_AN)",
-      '"packs"' in src_con and "RAIL_AN.add(\"packs\")" not in src_con)
-check("và nằm trong nhóm Kết nối", '"mcp", "packs", "channels", "models"' in src_con)
+# 0.61.0: RAIL_AN không còn rỗng (id trang cũ "chatbots" ẩn đi vì đã gộp vào trang Hội thoại),
+# nên canh đúng ý: "packs" KHÔNG nằm trong tập ẩn.
+import re as _re
+_an = _re.search(r"const RAIL_AN = new Set\((.*?)\);", src_con)
+check("kho hiện trên thanh bên", _an is not None and '"packs"' not in _an.group(1))
+# 0.251.0: the Login vault joined the same group, between Channels and Models.
+check("và nằm trong nhóm Kết nối", '"mcp", "packs", "channels", "logins"' in src_con)
 check("vẫn giữ trong danh sách trang (nguồn icon và nhãn)",
       '"packs", "logs", "account", "usage",' in src_con)
 # VIEW_META thiếu "packs" từ đầu nên header trang kho ghi nhầm là tiêu đề Trang chủ.
@@ -330,8 +381,21 @@ check("bật/tắt tạm chuyển lên thẻ chứ không mất",
       'data-kho-act="tat"' in src_js and '"/packs/toggle"' in src_js)
 # Nút chọn tệp nằm TRONG thanh công cụ của lưới, tức trên đầu - không phải cuối trang.
 check("nút cài từ tệp .zip nằm trên thanh công cụ của lưới",
-      src_js.index('id="pkChon2"') < src_js.index('id="pkGrid"'))
-check("tên hiển thị là VMOS Store", "◆ VMOS Store" in src_js)
+      src_js.index('data-kho-zip="1"') < src_js.index('id="pkGrid"'))
+# 0.384.0: the page header (VIEW_META) already reads "Javis Store", so the page body must not
+# repeat it as a second heading (owner, 2026-10-28).
+check("không lặp tiêu đề Javis Store trong thân trang", "◆ Javis Store" not in src_js)
+check("thanh tab của kho cố định khi cuộn",
+      ".kho-thanh { position: sticky;" in (DASHBOARD / "console.css").read_text(encoding="utf-8"))
+check("phân trang 18 mục một trang", "const MOI_TRANG = 18;" in src_js)
+# 0.386.0 (owner): on phones the kind tabs are a dropdown, in the pinned bar next to the group one.
+# 0.390.0 (owner): at most three card columns, and the card keeps only the "runs code" chip.
+_css = (DASHBOARD / "console.css").read_text(encoding="utf-8")
+check("lưới kho tối đa 3 cột", "calc((100% - 24px) / 3)" in _css)
+check("thẻ kho không còn nhãn loại, chỉ chip chạy mã", "kho-chip-ma" in src_js
+      and "' <span class=\"prov-kind\">' + esc(tw(lo.nhan))" not in src_js)
+check("điện thoại chọn loại bằng ô thả xuống", 'id="pkLoai"' in src_js and "sl.onchange" in src_js
+      and src_js.index('id="pkLoai"') < src_js.index('id="pkNhom"') < src_js.index('class="kho-than"'))
 
 # Mục trong danh mục trỏ vào tệp NGAY TRONG REPO thì tệp đó phải có thật và đúng dấu vân tay.
 # Đây là lỗi khó thấy nhất của một kho: index đã trỏ sang bản mới mà tệp thì quên chưa đẩy,

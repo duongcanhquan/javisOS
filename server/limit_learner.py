@@ -29,6 +29,7 @@ import re
 import threading
 import time
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone, tzinfo
 
 # Hạn mức học được sống bao lâu trước khi coi là cũ. Nhà cung cấp đổi gói, nâng tier, hoặc
 # hạn mức khác nhau theo giờ - giữ vĩnh viễn là tự khoá mình vào một con số đã lỗi thời.
@@ -289,6 +290,10 @@ _SUB_PATTERNS: tuple[tuple[str, str, str, re.Pattern], ...] = (
      re.compile(r"(weekly|per\s+week)\s+limit\s+reached|reached\s+your\s+weekly\s+limit", re.I)),
     ("claude_5h", "claude-code", "5 giờ",
      re.compile(r"\b5[\s-]?hour\s+limit\s+reached", re.I)),
+    # "You've hit your 5-hour limit · resets 5:20pm (UTC)" names the window but not the
+    # provider, so the engine comes from the caller's engine_hint (PR #961, @hwangrin).
+    ("sub_5h_hit", "", "5 giờ",
+     re.compile(r"you'?ve\s+(?:hit|reached)\s+your\s+5[\s-]?hour\s+limit\b", re.I)),
     ("claude_usage", "claude-code", "",
      re.compile(r"claude\s+(ai\s+)?(usage|api)?\s*limit\s+reached", re.I)),
     ("claude_reached", "claude-code", "",
@@ -297,6 +302,29 @@ _SUB_PATTERNS: tuple[tuple[str, str, str, re.Pattern], ...] = (
      re.compile(r"(you'?ve\s+)?(hit|reached)\s+your\s+(usage|plan|weekly)\s+limit", re.I)),
     ("codex_quota", "codex", "",
      re.compile(r"usage\s+limit\s+reached|quota\s+exceeded\s+for\s+your\s+plan", re.I)),
+    # "You've hit your session limit · resets 12pm (UTC)". Câu này KHÔNG tự nói nhà nào, nên
+    # engine để rỗng: gọi nó là "gói ChatGPT" khi thật ra là gói Claude thì người dùng đi sửa
+    # nhầm chỗ. Rỗng thì `engine_hint` của chỗ gọi quyết, không có hint thì hiện nhãn chung
+    # "gói thuê bao đang dùng" - thà nói ít hơn là nói sai.
+    ("sub_session", "", "",
+     re.compile(r"(you'?ve\s+)?(hit|reached)\s+your\s+session\s+limit", re.I)),
+    # "You've hit your limit · resets 1:50am (Asia/Bangkok)": the Pro plan form, no window named
+    # (field report 0.270, code 25). Same reason as above for the empty engine.
+    ("sub_limit", "", "",
+     re.compile(r"you'?ve\s+hit\s+your\s+limit\b", re.I)),
+    # "You're out of extra usage · resets 3pm (Asia/Saigon)": Claude Code once the plan's paid
+    # extra usage is spent too. Unmatched, a Kanban job read it as its report and went to Done
+    # (field report 30/10/2026). No engine named in the text, so the caller's hint decides.
+    ("sub_extra", "", "",
+     re.compile(r"you'?re\s+out\s+of\s+extra\s+usage", re.I)),
+    # "You've hit your monthly spend limit · raise it at https://claude.ai/settings/usage?from=cc_cli_limit_message ·
+    # your 5-hour limit resets 7am (UTC)": the plan window is spent and so is the extra-usage cap the owner set.
+    # Unmatched, a customer chatbot sent it to a customer as its reply (field report 08/11/2026). The link's
+    # `cc_cli_limit_message` tag marks any later wording of the same notice. "monthly spend" stays required: an ads
+    # report saying "you've reached your spending limit" is about an ad account, not about Javis's plan. No engine
+    # named, so the hint decides.
+    ("sub_spend", "", "",
+     re.compile(r"(?:hit|reached)\s+your\s+monthly\s+spend\s+limit|cc_cli_limit_message", re.I)),
     # Gemini CLI. Câu chữ lấy từ chính bundle @google/gemini-cli và từ lỗi backend Google trả
     # về ("Quota exceeded for quota metric...", RESOURCE_EXHAUSTED). Gói đăng nhập Google có
     # hạn mức theo NGÀY, nên nói được "hết lượt hôm nay" là đúng chuyện đang xảy ra.
@@ -308,12 +336,105 @@ _SUB_PATTERNS: tuple[tuple[str, str, str, re.Pattern], ...] = (
                 r"|RESOURCE_EXHAUSTED", re.I)),
 )
 
-# "resets at 3pm", "resets in 2 hours 15 minutes", "try again in 45 minutes"
+# "resets at 3pm", "resets in 2 hours 15 minutes", "try again in 45 minutes", và dạng KHÔNG có
+# giới từ mà nhà cung cấp hay in: "resets 12pm (UTC)". Bắt buộc có "at|in|on" thì mốc reset duy
+# nhất người dùng được cho biết lại rơi mất, và câu báo hoá ra "không biết lúc nào reset".
+# Nhưng bỏ hẳn giới từ thì "Please reset your API key at console.anthropic.com" cũng lọt, và
+# Javis đi khoe "Nhà cung cấp nói: reset your API key at console" - nên dạng không giới từ phải
+# có NGAY một mốc thời gian đằng sau (số, midnight, noon, tomorrow).
 _RESET_TEXT_RE = re.compile(
-    r"(resets?\s+(?:at|in|on)\s+[^.\n|]{1,60}|try\s+again\s+in\s+[^.\n|]{1,40})", re.I)
+    r"(resets?\s+(?:at|in|on)\s+[^.\n|]{1,60}"
+    r"|try\s+again\s+at\s+\d{1,2}(?::\d{2})?(?:\s*[ap]\.?m\b\.?)?(?:\s*\([^()\n]{1,40}\))?"
+    r"|resets?\s+(?=\d|midnight|noon|tomorrow)[^.\n|]{1,60}"
+    r"|try\s+again\s+in\s+[^.\n|]{1,40})", re.I)
 _RESET_IN_RE = re.compile(
     r"\b(?:resets?|try\s+again)\s+in\s+"
     r"(?:(\d+)\s*(?:hours?|hrs?|h|giờ)\s*)?(?:(\d+)\s*(?:minutes?|mins?|m|phút))?", re.I)
+
+
+# A clock time instead of a delay: "resets 1:50am (Asia/Bangkok)", "resets 1am", "resets 13:50",
+# "reset at 5pm (America/New_York)", "resets Oct 24, 1am (UTC)". Before this only "resets in ..."
+# gave a time, so the Pro plan message, which only ever names a clock time, read as "the provider
+# did not say when it reopens" and no automatic retry was scheduled (field report 0.270, code 25).
+# A bare hour with neither am/pm nor minutes ("resets 5 hours") is not a clock time.
+_MONTHS = {"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6, "jul": 7, "aug": 8,
+           "sep": 9, "oct": 10, "nov": 11, "dec": 12}
+# "try again at 8:42 AM" is the ChatGPT plan's form (Codex CLI and ChatGPT Live, owner's screenshot 06/11/2026).
+# A reset days away carries the year too: "try again at Nov 13th, 2026 3:32 PM". Without the optional year the
+# whole sentence matched nothing and the reset read as "unknown".
+_RESET_CLOCK_RE = re.compile(
+    r"\b(?:resets?\s+(?:at\s+|on\s+)?|try\s+again\s+(?:at|on)\s+)"
+    r"(?:(?P<mon>jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(?P<day>\d{1,2})"
+    r"(?:st|nd|rd|th)?(?:,?\s+(?P<year>\d{4}))?,?\s+(?:at\s+)?)?"
+    r"(?:(?P<word>midnight|noon)\b"
+    r"|(?P<h>\d{1,2})(?::(?P<m>\d{2}))?\s*(?P<ap>[ap])\.?m\b\.?"
+    r"|(?P<h24>\d{1,2}):(?P<m24>\d{2})\b)"
+    r"(?:\s*\((?P<tz>[^()\n]{1,40})\))?", re.I)
+_UTC_OFFSET_RE = re.compile(r"^(?:utc|gmt)?\s*([+-])(\d{1,2})(?::?(\d{2}))?$", re.I)
+
+
+def _zone(name: str) -> tzinfo | None:
+    """The tz named in "(Asia/Bangkok)", "(UTC)", "(GMT+7)". None = unknown, read as local time."""
+    raw = str(name or "").strip()
+    if not raw:
+        return None
+    try:
+        from zoneinfo import ZoneInfo
+        return ZoneInfo(raw)
+    except Exception:   # noqa: BLE001 - unknown name or no tzdata on this machine
+        pass
+    if raw.upper() in ("UTC", "GMT", "Z"):
+        return timezone.utc
+    m = _UTC_OFFSET_RE.match(raw)
+    if m and int(m.group(2)) <= 14:
+        delta = timedelta(hours=int(m.group(2)), minutes=int(m.group(3) or 0))
+        return timezone(-delta if m.group(1) == "-" else delta)
+    return None
+
+
+def _reset_clock_epoch(text: str, now: float) -> float:
+    """Epoch of the NEXT occurrence of the clock time in "resets <time> (<tz>)". 0 = none found.
+
+    The time is read in the tz in parentheses; without one (or with a name this machine cannot
+    resolve), in this machine's local time, which is the clock the CLI itself printed in. A time
+    already past today means tomorrow; a past date means next year, unless the text names the year itself
+    (then a date already past reads as "unknown")."""
+    m = _RESET_CLOCK_RE.search(text or "")
+    if not m:
+        return 0.0
+    if m.group("word"):
+        hour, minute = (0 if m.group("word").lower() == "midnight" else 12), 0
+    elif m.group("ap"):
+        hour, minute = int(m.group("h")), int(m.group("m") or 0)
+        if not 1 <= hour <= 12:
+            return 0.0
+        hour = hour % 12 + (12 if m.group("ap").lower() == "p" else 0)
+    else:
+        hour, minute = int(m.group("h24")), int(m.group("m24"))
+        if hour > 23:
+            return 0.0
+    if minute > 59:
+        return 0.0
+    tz = _zone(m.group("tz") or "")
+    # Naive local datetimes when no tz: `.timestamp()` then applies the local DST rules.
+    base = datetime.fromtimestamp(now, tz) if tz else datetime.fromtimestamp(now)  # server clock on purpose
+    cand = base.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    try:
+        if m.group("mon"):
+            month, day = _MONTHS[m.group("mon")[:3].lower()], int(m.group("day"))
+            if m.group("year"):
+                cand = cand.replace(year=int(m.group("year")), month=month, day=day)
+                if cand <= base:
+                    return 0.0      # the stated date is already past: never roll a stated year forward
+            else:
+                cand = cand.replace(month=month, day=day)
+                if cand <= base:
+                    cand = cand.replace(year=cand.year + 1)
+        elif cand <= base:
+            cand = cand + timedelta(days=1)
+    except ValueError:
+        return 0.0      # "Feb 30" and the like: say "unknown", never guess
+    return cand.timestamp()
 
 
 def _reset_seconds(text: str) -> float:
@@ -326,6 +447,76 @@ def _reset_seconds(text: str) -> float:
     return float(hours * 3600 + minutes * 60)
 
 
+def _plain_quotes(text) -> str:
+    """`text` with the typographic apostrophe as a plain one, so "You’ve hit your limit" matches like "You've".
+    One character for one, so a span found here is a span in the original text too."""
+    return str(text or "").replace("’", "'")
+
+
+def subscription_span(text: str) -> tuple[int, int] | None:
+    """Vị trí (đầu, cuối) của ĐÚNG câu báo hết lượt trong `text`. None = không có.
+
+    Vì sao cần: chỗ gọi phải phân biệt được "cả output là câu báo hết lượt" với "một bài viết
+    có TRÍCH câu đó trong ngoặc kép". Muốn cân được thì phải biết câu ấy chiếm bao nhiêu, nằm
+    ở đâu. Dùng CHUNG bộ mẫu với `parse_subscription_limit` (không đẻ bộ nhận dạng thứ hai),
+    nên thêm mẫu mới là cả hai hàm cùng biết.
+    """
+    raw = _plain_quotes(text)
+    if not raw.strip():
+        return None
+    for _name, _engine, _scope, pattern in _SUB_PATTERNS:
+        m = pattern.search(raw)
+        if m:
+            return m.span()
+    m = _CLAUDE_EPOCH_RE.search(raw)
+    return m.span() if m else None
+
+
+# Nhà chạy agent (AGENT_PROVIDERS trong main.py) -> tên engine mà bộ nhận dạng ở đây hiểu. Nhà
+# không có trong bảng (API key thuần) thì để rỗng: gói thuê bao chỉ là chuyện của bốn nhà này,
+# gán bừa một cái tên là câu báo lỗi nói sai tên gói người dùng phải đi gia hạn. Đặt ở đây (chứ
+# không ở main.py) để hàng đợi Kanban (tasks.py, không import được main) dùng CÙNG một bảng.
+ENGINE_HINT_BY_PROVIDER = {
+    "anthropic-cli": "claude-code",
+    "openai-oauth": "codex",
+    "grok-cli": "grok-cli",
+    "antigravity-cli": "antigravity-cli",
+}
+
+# Trần chữ của một output được coi là "chỉ có câu báo hết lượt". Dài hơn thế thì bước đã LÀM
+# RA việc thật, câu tiếng Anh kia chỉ là một đoạn trích trong đó.
+DOMINATES_MAX_CHARS = 400
+# Câu báo được coi là mở đầu dòng nếu nằm trong ngần này ký tự đầu dòng (chừa chỗ cho "Error: ",
+# "⚠ ", dấu đầu dòng).
+DOMINATES_LINE_START = 12
+
+
+def subscription_dominates(raw: str) -> bool:
+    """Câu báo hết lượt có CHIẾM output này không, hay chỉ được trích trong một bài viết?
+
+    Đây là hàng rào chống chính cái loại hỏng mà bản vá hết lượt sinh ra để dập. Một agent viết
+    bài hoàn toàn có thể viết: Khi gặp thông báo "You have reached your session limit" thì nên
+    chờ. Nhận nhầm câu đó là bước bị vứt nguyên bài viết thật và người dùng bị báo là hết gói
+    trong khi gói vẫn còn - tệ hơn hẳn lỗi cũ.
+
+    Ba điều kiện, phải đúng cả: output ngắn (bài thật thì dài hơn nhiều), câu báo mở đầu dòng
+    của nó HOẶC chiếm quá nửa dòng đó. Câu nhà cung cấp in ra luôn thoả; câu trích giữa một câu
+    văn thì không. Dùng chung cho bước workflow (main.py) và việc Kanban (tasks.py).
+    """
+    raw = str(raw or "")
+    span = subscription_span(raw)
+    if not span:
+        return False
+    if len(raw.strip()) > DOMINATES_MAX_CHARS:
+        return False
+    dau_dong = raw.rfind("\n", 0, span[0]) + 1
+    het_dong = raw.find("\n", span[1])
+    dong = raw[dau_dong: het_dong if het_dong >= 0 else len(raw)].strip()
+    if not dong:
+        return False
+    return (span[0] - dau_dong) <= DOMINATES_LINE_START or (span[1] - span[0]) * 2 >= len(dong)
+
+
 def parse_subscription_limit(text: str, engine_hint: str = "",
                              now: float | None = None) -> SubscriptionLimit | None:
     """Nhận ra lỗi "gói thuê bao hết lượt". None nghĩa là không phải loại lỗi này.
@@ -333,7 +524,7 @@ def parse_subscription_limit(text: str, engine_hint: str = "",
     engine_hint dùng khi câu chữ không tự nói nó là engine nào (vd Codex chỉ in "usage limit
     reached"). Không có hint thì để mẫu tự quyết.
     """
-    raw = str(text or "")
+    raw = _plain_quotes(text)
     if not raw.strip():
         return None
     ts = time.time() if now is None else float(now)
@@ -353,6 +544,8 @@ def parse_subscription_limit(text: str, engine_hint: str = "",
             delta = _reset_seconds(raw)
             if delta > 0:
                 epoch = ts + delta
+        if epoch <= 0:
+            epoch = _reset_clock_epoch(raw, ts)
         note = _RESET_TEXT_RE.search(raw)
         return SubscriptionLimit(
             engine=(engine_hint or engine), source=name,

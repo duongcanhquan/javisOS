@@ -190,7 +190,8 @@ check("main tiem aux_swap cho moi tinh nang nen", main_src.count("aux_swap=_aux_
 check("main: ingest cung dung engine nen", '_aux_swap(cli, mode="auto", tag="ingest")' in main_src)
 check("main: luu ca provider cho auxiliary", 'aux["provider"]' in main_src)
 
-console = (root.parent / "dashboard" / "console.js").read_text(encoding="utf-8")
+# 2026-12-14: the Models page moved from console.js to console-models.js and the Apps page to console-apps.js (lazy groups "models" and "apps").
+console = (root.parent / "dashboard" / "console-models.js").read_text(encoding="utf-8")
 check("UI: khong con khoa cung vao anthropic-cli",
       'providers.find(p => p.id === "anthropic-cli") || {}).models' not in console)
 check("UI: luu kem ca provider", "auxiliary: { provider: prov, model: mod }" in console)
@@ -202,8 +203,10 @@ check("UI: khong con day chip model viec nen", "auxGroups" not in console)
 check("UI: co hang tom tat lua chon hien tai", 'class="aux-now"' in console)
 # 0.9.293: danh sach provider duoc sap xep (da ket noi len dau) roi moi truyen vao picker,
 # nen bien la provList chu khong con la providers tho.
-check("UI: nut mo picker", 'id="auxChange"' in console and "openModelPicker(provList, { provider: auxProv" in console)
-check("UI: co duong ve mac dinh", 'id="auxReset"' in console)
+# 0.351.0 (spec 2.4.4): the picker lists signed-in providers only; there is no "back to default" (owner: the
+# background model starts on the provider's default and then stays fixed).
+check("UI: nut mo picker", 'id="auxChange"' in console and "openModelPicker(c.connList, { provider: c.bgCfg.provider" in console)
+check("UI: khong con nut ve mac dinh", 'id="auxReset"' not in console)
 check("UI: picker nhan tuy chon (dung chung cho model chinh va model nen)",
       "function openModelPicker(providers, main, onDone, opts)" in console)
 check("UI: picker luu qua SAVE cua nguoi goi", "await SAVE(selProv, selModel)" in console)

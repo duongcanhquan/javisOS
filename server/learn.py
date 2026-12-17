@@ -7,8 +7,7 @@ Triết lý an toàn (mạnh hơn cả kế hoạch gốc, theo review đối kh
     "model ghi đè / thoát scope / clobber MEMORY.md".
   - Cô lập: aux model rẻ + 0 MCP (file rỗng ĐÃ assert + --strict-mcp-config) + disallow
     Bash/Web/Task + cwd ghim brain + cap wall-clock.
-  - Fail-closed ghi: secret-scan + injection-scan + scope guard (chỉ memory/Wiki/skills/Javis,
-    kể cả thư mục Wiki đánh số kiểu `03 - Wiki`). Git KHÔNG bắt buộc để ghi; có git thì commit để undo.
+  - Fail-closed: auto-write CHỈ chạy khi brain là git repo (git_brain). Không thì → dry-run.
   - Trước khi commit: secret-scan + injection-scan nội dung MỚI, verify theo tầng.
   - Rate-limit CỨNG (min-interval + trần fork/token mỗi ngày) độc lập với debounce.
   - Curator + /reflect + learn dùng CHUNG BrainLock (serialize cả với backup ngoài).
@@ -38,8 +37,11 @@ from fastapi import APIRouter, Form, Query
 from claude_cli import claude_engine, cancel_all, _empty_mcp_file
 import system_sync   # is_system_skill: chặn tự học ghi đè skill do app ship
 import git_brain
+import turn_origin    # SELF_STARTED_TURN: who opened the turn
+import identity      # OWNER_ID: an account's chat is never learned into the owner's memory
 import aux_engine   # engine viec nen theo model phu nguoi dung chon
 import skill_router
+import agent_rules   # sửa agent chỉ THÊM luật + chốt chặn giữ dòng của chủ
 
 
 def _now_vn() -> datetime:
@@ -50,7 +52,23 @@ def _today() -> str:
     return _now_vn().strftime("%Y-%m-%d")
 
 
-# Dấu thời gian ở đầu mỗi mục nhật ký học: "## [2026-08-31 06:13] learn — ...". Đọc ra để SẮP,
+# Daily token cap of the learning loop, in REAL tokens (see LearnFeature.DEFAULT["rate"]).
+TOKEN_DAY_DEFAULT = 15_000_000
+
+
+def _roll_day(cfg: dict) -> dict:
+    """The day counters in cfg["_state"], reset when the day changed. Returns that dict."""
+    st = cfg.setdefault("_state", {})
+    today = _today()
+    if st.get("day") != today:
+        st["day"] = today; st["fork_count"] = 0; st["token_est"] = 0
+        st["hold_logged"] = ""
+    return st
+
+
+# Dấu thời gian ở đầu mỗi mục nhật ký học: "## [2026-08-31 06:13] learn - ...". Đọc ra để SẮP,
+# (mục ghi trước 0.55.65 dùng gạch dài ở chỗ đó; regex chỉ bám phần dấu thời gian nên cả hai
+# vẫn đọc được.)
 # nên mục nào không đọc được phải rơi xuống ĐÁY (chuỗi rỗng nhỏ hơn mọi dấu thời gian thật)
 # chứ không nhảy lên đầu - một mục hỏng định dạng mà chiếm chỗ mới nhất là đúng thứ người dùng
 # đang cần tránh.
@@ -118,11 +136,15 @@ def _skill_frontmatter(name: str, desc: str, group: str, today: str) -> str:
 #   3. Giữ nguyên những thứ THUỘC VỀ CHỦ: tên hiển thị, trạng thái bật/tắt, model đã chọn,
 #      và MỌI field lạ chủ tự thêm trong frontmatter (merge chứ không render đè).
 #   4. Chủ ghim `learn_lock: true` vào frontmatter là tự học cấm đụng file đó.
+# AGENT từ 0.105.0 chặt hơn nữa: sửa vai chỉ được THÊM (add_rules vào mục "Bổ sung (tự học)",
+# owner_rules vào mục "Luật chủ dặn" của bộ nhớ agent), không bao giờ thay cả thân, và mọi dòng
+# chủ viết phải còn nguyên sau khi ghi (agent_rules.missing_owner_lines). Lý do: fork chỉ thấy
+# slug + vai trò, viết lại cả thân là làm rơi luật chủ dặn (sự cố 13/10, luật Zalo).
 # Cộng thêm git-commit sẵn có nên vẫn hoàn tác được bằng một chạm.
 #
 # SKILL có thêm HAI rào nữa, vì hai đường hỏng dưới đây không tồn tại với agent/workflow:
 #   5. Skill HỆ THỐNG (javis-builder, ingest-source, query-wiki, lint-wiki, notes,
-#      html-to-webcake) là CẤM. Chúng do app ship và tự cập nhật theo bản mới; đụng vào một
+#      html-to-webcake, security-audit) là CẤM. Chúng do app ship và tự cập nhật theo bản mới; đụng vào một
 #      cái là nó thành bản của người dùng và app ngừng cập nhật đè lên - mất im lặng một
 #      năng lực mặc định. `system_sync.is_system_skill` là nguồn chuẩn duy nhất.
 #   6. Skill user đã TẮT (nằm trong `.disabled/`) cũng cấm - sửa nó là hồi sinh thứ người
@@ -155,21 +177,16 @@ def learn_locked(fm: dict) -> bool:
 
 
 def status_workflow(fm: dict) -> str:
-    """Trạng thái workflow theo từ vựng app: "active" | "off".
+    """Trạng thái workflow theo ĐÚNG từ vựng app: "active" = đang chạy, "off" = tắt.
 
-    YAML 1.1 nuốt `status: on`/`off` thành boolean True/False. App + Studio chỉ so
-    chuỗi "active", nên trước đây True bị coi là tắt dù chủ/gói caps muốn bật.
-    Chuẩn hoá: True/"on"/"true"/"1"/"yes"/"active" → active; còn lại → off.
+    KHÔNG chuẩn hoá tuỳ tiện. App chỉ coi đúng chuỗi "active" là bật (main.toggle_workflow,
+    workflows_index), nên mọi giá trị khác - kể cả True, do YAML 1.1 nuốt dòng `status: on`
+    chủ viết tay trong Obsidian thành boolean - hiện đang là TẮT dưới mắt app. Sửa một
+    workflow tuyệt đối không được nhân tiện bật nó lên hay tắt cái đang chạy, nên hàm này
+    giữ nguyên nghĩa app đang thấy, đồng thời trả về từ vựng chuẩn để file thôi mang một
+    giá trị boolean khó hiểu.
     """
-    raw = (fm or {}).get("status")
-    if raw is True:
-        return "active"
-    if raw is False or raw is None:
-        return "off"
-    s = str(raw).strip().lower()
-    if s in ("active", "on", "true", "1", "yes", "enable", "enabled"):
-        return "active"
-    return "off"
+    return "active" if str((fm or {}).get("status") or "").strip() == "active" else "off"
 
 
 def is_update(item: dict) -> bool:
@@ -184,15 +201,13 @@ def dump_fm(data: dict) -> str:
 
 
 def _split_history(body: str) -> Tuple[List[str], List[str], List[str]]:
-    """(phần trước mục lịch sử, các dòng lịch sử, phần sau mục)."""
-    lines = (body or "").splitlines()
-    i0 = next((i for i, l in enumerate(lines) if l.strip() == _HISTORY_HEADER), None)
-    if i0 is None:
-        return lines, [], []
-    i1 = next((i for i in range(i0 + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
-    return (lines[:i0],
-            [l.rstrip() for l in lines[i0 + 1:i1] if l.strip().startswith("- ")],
-            lines[i1:])
+    """(phần trước mục lịch sử, các dòng lịch sử, phần sau mục).
+
+    Dùng chung ranh giới với chốt chặn (agent_rules.split_section, 0.172.0): mục chỉ gồm dải gạch
+    đầu dòng ngay dưới tiêu đề. Bản cũ kéo tới `## ` kế tiếp rồi chỉ giữ dòng "- ", nên đoạn chủ
+    viết sau mục này (luật đánh số, `###`, đoạn văn) bị xoá im lặng ở lần sửa kế tiếp.
+    """
+    return agent_rules.split_section(body, _HISTORY_HEADER)
 
 
 def append_history(body: str, reason: str, today: str, old_body: str = "") -> str:
@@ -220,6 +235,23 @@ def append_history(body: str, reason: str, today: str, old_body: str = "") -> st
     if sau:
         out += [""] + sau
     return "\n".join(out).strip()
+
+
+# Mục do Javis quản trong THÂN agent: ngoài hai mục này là của chủ, chốt chặn
+# agent_rules.missing_owner_lines bắt mọi lần ghi phải giữ nguyên.
+_AGENT_MANAGED = (_HISTORY_HEADER, agent_rules.LEARNED_ADDITIONS_HEADER)
+# Mục bài học trong bộ nhớ agent (main._BAI_HOC_HEADER), quay vòng 15 dòng nên được phép mất dòng.
+_AGENT_MEMORY_MANAGED = ("## Bài học (tự học)",)
+
+
+def _rule_list(raw) -> List[str]:
+    """add_rules/owner_rules từ manifest: chỉ chuỗi, đã cắt, tối đa 5 mục mỗi lần."""
+    if isinstance(raw, str):
+        raw = [raw]
+    if not isinstance(raw, list):
+        return []
+    return [str(r).strip()[:agent_rules.RULE_MAX_CHARS] for r in raw
+            if isinstance(r, str) and str(r).strip()][:5]
 
 
 # Dòng mục lục trong MEMORY.md: "- [Tên](facts/<slug>.md) - mô tả ngắn".
@@ -343,26 +375,20 @@ def _extract_json(raw: str) -> Optional[dict]:
     """Bóc manifest JSON từ output fork (ưu tiên fenced ```json, rồi {...} cân bằng cuối)."""
     if not raw:
         return None
-    candidates: List[str] = []
-    m = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", raw, re.IGNORECASE)
-    if m:
-        candidates.append(m.group(1).strip())
-    start = raw.find("{")
-    end = raw.rfind("}")
-    if start >= 0 and end > start:
-        candidates.append(raw[start:end + 1])
-    seen = set()
-    for cand in candidates:
-        if not cand or cand in seen:
-            continue
-        seen.add(cand)
-        try:
-            d = json.loads(cand)
-            if isinstance(d, dict):
-                return d
-        except Exception:
-            continue
-    return None
+    m = re.search(r"```json\s*(\{.*?\})\s*```", raw, re.DOTALL)
+    cand = m.group(1) if m else None
+    if not cand:
+        # lấy khối {...} lớn nhất
+        start = raw.find("{"); end = raw.rfind("}")
+        if start >= 0 and end > start:
+            cand = raw[start:end + 1]
+    if not cand:
+        return None
+    try:
+        d = json.loads(cand)
+        return d if isinstance(d, dict) else None
+    except Exception:
+        return None
 
 
 # ============================================================
@@ -385,14 +411,29 @@ class LearnDeps:
     # Đổi engine việc nền theo model phụ người dùng chọn (Claude / Codex / API rẻ).
     # None = giữ nguyên Claude như trước (test dựng deps tối giản không cần tiêm).
     aux_swap: Optional[Callable] = None
+    # M5: stage_agent_procedure(brain, slug, text) -> procedure id when the assistant has an active procedure
+    # overlay (its additions then wait for the owner instead of going live), None otherwise. Raises ValueError
+    # when the host checks refuse the text.
+    stage_agent_procedure: Optional[Callable] = None
+    # pick_agent_model(meta, body) -> {model, model_provider[, reasoning]} for a NEW learned assistant (owner,
+    # 27/11/2026: a new assistant gets a model that fits, from the cards the machine runs). None or {} = "Default".
+    pick_agent_model: Optional[Callable] = None
+    # side_work_paused() -> a short reason when work Javis starts on its own must wait (the plan's 5-hour
+    # allowance is nearly used up), "" otherwise. None = never paused (tests with minimal deps).
+    side_work_paused: Optional[Callable] = None
+    # learning_lessons(brain) -> the lessons about HOW to learn that Javis Core holds for this brain (what the
+    # owner said, later what Core concluded), as ready prompt text; "" when there are none. None = not wired.
+    learning_lessons: Optional[Callable] = None
 
 
-# Prefix cứng: luôn được ghi. Wiki/wiki thêm ở đây vì hay gặp; thư mục đánh số
-# (vd `03 - Wiki`) được _write_allow_prefixes() bổ sung theo brain thật - trước đây
-# thiếu nên mọi note wiki vào thư mục đánh số bị hard_reset ngay sau khi ghi.
-ALLOWED_WRITE_PREFIXES = ["memory", "Memory", "Wiki", "wiki", "skills", ".claude/skills", "Javis",
+ALLOWED_WRITE_PREFIXES = ["memory", "Memory", "Wiki", "skills", ".claude/skills", "Javis",
                           "agents", "workflows"]
-_WIKI_DIR_RE = re.compile(r"^(\d+\s*[-_.]\s*)?wiki$", re.IGNORECASE)
+
+
+# Set by the host around a chat turn Javis started by itself: the follow-up after background work, a rerun at the plan's
+# reset or after a restart, a GitHub fix round. Its text is learned with the conversation, but it is not the owner
+# writing: it starts no batch and does not move the owner's clock (2026-12-06).
+SELF_STARTED_TURN = turn_origin.SELF_STARTED_TURN
 
 
 class LearnFeature:
@@ -411,10 +452,24 @@ class LearnFeature:
             # lớn (hiện thẳng trong Studio) nên mặc định TẮT, chủ bật ở trang Tự học. Khác
             # quyết định 16/08 (cấm loop nền quét-nâng-cấp hàng loạt): đây chỉ học từ batch
             # hội thoại vừa diễn ra, tạo MỚI không ghi đè, và có vòng verify như skill.
-            "capabilities": {"memory": True, "wiki": True, "skill": True, "task": False,
+            # skill=False (owner, 10/11/2026): out of the box Javis learns memories and wiki notes only.
+            # Skill learning adds a second verify session per batch and switches on the whole
+            # auto-learning judge (auto_learning follows this switch), which is where much of the
+            # plan allowance went while nobody was typing. One switch on the Tự học page brings it back.
+            "capabilities": {"memory": True, "wiki": True, "skill": False, "task": False,
                              "agent": False, "workflow": False},
-            "debounce": {"k": 3, "idle_min": 10, "dense_idle_min": 3},
-            "rate": {"min_interval_s": 90, "fork_day": 40, "token_day": 300000},
+            # WHEN a batch runs (owner, 2026-12-06): only from an owner chat turn, never from a timer. A
+            # turn that comes idle_min minutes or more after the owner's previous one starts a batch for
+            # what is queued: the earlier conversation is learned in one pass when the owner comes back.
+            # Owner chatting without such a pause: a batch at most every max_wait_min minutes. Before,
+            # the scheduler started a batch 15 minutes after the last event, so the plan was called
+            # while nobody was there. Customer chats with a bot are never queued (see enqueue).
+            # min_turns is a knob of Javis Core's loop (core_loop.py), moved by `min_turns_rule` from how many
+            # recent batches learned nothing; nobody sets it by hand.
+            "debounce": {"idle_min": 15, "max_wait_min": 120, "min_turns": 1},
+            # No daily cap (2026-11-10): a heavy user and a light one cannot share one number. fork_count and
+            # token_est in _state are still counted, for the figures on the Tự học page only.
+            "rate": {"min_interval_s": 90},
             # stale_days: brain im lặng quá ngần này ngày thì curator BỎ QUA (0 = không lọc).
             # Danh sách brains chỉ có thêm chứ không bớt (mỗi brain từng chat một lần là nằm đó
             # mãi), nên không có mốc này thì curator cứ 24h lại chạy LINT Wiki - một phiên agent
@@ -430,14 +485,32 @@ class LearnFeature:
             "last_run": 0.0, "last_summary": "", "last_status": "",
         }
         self.lock = asyncio.Lock()             # serialize batch trong-process
-        self._pending: Dict[str, dict] = {}    # brain -> {count, dense, urgent, last_ts, convs:set, jobs:list}
+        self._tasks: set = set()               # automatic batches started from a turn (a reference keeps them alive)
+        # brain -> {count, dense, urgent, last_ts, first_ts, asked, convs:set, jobs:list}; `asked`: an owner turn asked
+        # for a batch that has not run yet (another was running, the minimum gap, the plan hold).
+        self._pending: Dict[str, dict] = {}
+        self._turns: Dict[tuple, int] = {}     # (brain, conversation) -> turns since the last batch read it
+        self._owner_ts: Dict[str, float] = {}  # brain -> the owner's last chat turn (self-started turns do not count)
+        self._leftover: Dict[str, int] = {}    # conversation -> turns the last digest had no room for
+        self._last_batch_end = 0.0              # a chained batch waits the minimum gap after this too
         self._pending_lock = asyncio.Lock()
+        self.queue_path = Path(deps.state_dir) / "learn_queue.json"
+        self._load_queue()
         self.router = self._make_router()
 
     # ── config ──
     # Migration chạy ĐÚNG MỘT LẦN rồi ghi cờ. Không ép giá trị mỗi lần đọc: làm thế thì
     # công tắc trong Cài đặt thành nút chết, chủ bật lại cũng vô nghĩa.
-    _MIGRATIONS = {"task_autocreate_off": ("capabilities", "task", False)}
+    _MIGRATIONS = {"task_autocreate_off": ("capabilities", "task", False),
+                   # The unit of token_day changed (estimate -> real usage); a value set in
+                   # the old unit would stop learning after one fork.
+                   "token_day_real_usage": ("rate", "token_day", TOKEN_DAY_DEFAULT),
+                   # 10/11/2026: skill learning was on by default, so nobody chose it; off once, the
+                   # switch on the Tự học page still turns it back on.
+                   "skill_learning_off": ("capabilities", "skill", False),
+                   # 10/11/2026: the quiet time before a batch is 15 minutes (it was 10, next to a
+                   # "3 turns" rule that is gone).
+                   "idle_15_minutes": ("debounce", "idle_min", 15)}
 
     def read_config(self) -> dict:
         cfg = json.loads(json.dumps(self.DEFAULT))
@@ -472,22 +545,69 @@ class LearnFeature:
     def _model(self, cfg) -> Optional[str]:
         return (cfg.get("aux_model") or self.deps.aux_model() or None)
 
-    # ── rate limit / budget ──
+    # ── the queue on disk ──
+    def _save_queue(self) -> None:
+        """The queue waits for the owner's next turn, which can be days away and after a restart (the Update button,
+        a VPS reboot), so it is kept on disk too."""
+        try:
+            data = {"pending": {b: {**p, "convs": sorted(p.get("convs") or [])} for b, p in self._pending.items()},
+                    "turns": [[b, sid, n] for (b, sid), n in self._turns.items()],
+                    "owner_ts": self._owner_ts}
+            self.deps.atomic_write_text(self.queue_path, json.dumps(data, ensure_ascii=False))
+        except Exception as e:   # noqa: BLE001 - a full disk must not break a chat turn
+            print(f"[learn queue] {type(e).__name__}: {e}", file=sys.stderr)
+
+    def _load_queue(self) -> None:
+        try:
+            data = json.loads(self.queue_path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return
+        except Exception as e:   # noqa: BLE001 - a damaged file loses the queue, never the server
+            print(f"[learn queue] {type(e).__name__}: {e}", file=sys.stderr)
+            return
+        try:
+            if not isinstance(data, dict):
+                raise ValueError("not an object")
+            pending = data.get("pending") or {}
+            for b, p in (pending.items() if isinstance(pending, dict) else ()):
+                if isinstance(p, dict):
+                    convs = p.get("convs") or []
+                    p["convs"] = {str(c) for c in convs if isinstance(c, str)} if isinstance(convs, list) else set()
+                    self._pending[str(b)] = p
+            turns = data.get("turns") or []
+            for row in (turns if isinstance(turns, list) else ()):
+                try:
+                    b, sid, n = row
+                    self._turns[(str(b), str(sid))] = int(n)
+                except (TypeError, ValueError):
+                    continue
+            owner_ts = data.get("owner_ts") or {}
+            for b, ts in (owner_ts.items() if isinstance(owner_ts, dict) else ()):
+                try:
+                    self._owner_ts[str(b)] = float(ts)
+                except (TypeError, ValueError):
+                    continue
+        except Exception as e:   # noqa: BLE001 - same promise for a file of the wrong shape
+            print(f"[learn queue] {type(e).__name__}: {e}", file=sys.stderr)
+            self._pending, self._turns, self._owner_ts = {}, {}, {}
+
+    def _rate_wait(self, cfg: dict) -> float:
+        """Seconds left before another batch may run (min_interval_s after the last one), 0 when it may run now."""
+        st = cfg.get("_state", {})
+        gap = float(cfg.get("rate", {}).get("min_interval_s", 90))
+        last = max(float(st.get("last_fork_ts", 0)), self._last_batch_end)
+        return max(0.0, last + gap - time.time())
+
     def _rate_check(self, cfg: dict) -> dict:
-        """Kiểm tra trần ngày + min-interval. Trả {allow_promote, reason}. KHÔNG chặn phân tích
-        (dry-run luôn cho phép để user vẫn thấy 'sẽ học gì'); chỉ chặn GHI file khi vượt trần."""
-        st = cfg.setdefault("_state", {})
-        today = _today()
-        if st.get("day") != today:
-            st["day"] = today; st["fork_count"] = 0; st["token_est"] = 0
+        """The minimum gap between two written batches. Returns {allow_promote, reason}.
+
+        The daily caps (40 batches, 15M tokens) are gone (2026-11-10): a heavy user and a light one cannot share
+        one number, and batches start only from owner turns after a pause (enqueue), which bounds how often they run."""
+        st = _roll_day(cfg)
         rate = cfg.get("rate", {})
         now = time.time()
         if now - float(st.get("last_fork_ts", 0)) < float(rate.get("min_interval_s", 90)):
             return {"allow_promote": False, "reason": "min-interval chưa đủ (chống spam fork)"}
-        if int(st.get("fork_count", 0)) >= int(rate.get("fork_day", 40)):
-            return {"allow_promote": False, "reason": "đã chạm trần fork/ngày → hạ dry-run (backpressure)"}
-        if int(st.get("token_est", 0)) >= int(rate.get("token_day", 300000)):
-            return {"allow_promote": False, "reason": "đã chạm trần token/ngày → hạ dry-run (backpressure)"}
         return {"allow_promote": True, "reason": ""}
 
     # ── gate tầng-1 (Python, miễn phí) ──
@@ -504,11 +624,69 @@ class LearnFeature:
             return "dense"
         return "substantive"
 
+    def customer_conversation(self, conv_sid: str) -> bool:
+        """A chatbot talking to a customer (`bot:<slug>` channel), not the owner. Its customers are learned by the
+        chatbot's own customer profiles (customer_profile.py), so self-learning never reads it."""
+        if not conv_sid:
+            return False
+        try:
+            row = self.deps.sessions_store.get_session(conv_sid) or {}
+        except Exception:   # noqa: BLE001 - an unreadable store must not stop the owner's own learning
+            return False
+        return str(row.get("channel") or "").startswith("bot:")
+
+    def other_account_conversation(self, conv_sid: str) -> bool:
+        """A chat that belongs to an account other than the owner (2026-12-15, member chat). What such a person writes
+        must never become the owner's memory, which every owner prompt loads, so self-learning skips it. An unreadable
+        store counts as someone else's: learning a stranger's words into the owner's memory is the worse mistake."""
+        owner_of = getattr(self.deps.sessions_store, "session_user", None)
+        if not conv_sid or owner_of is None:       # a store with no accounts is the owner's alone
+            return False
+        try:
+            return owner_of(conv_sid) != identity.OWNER_ID
+        except Exception:   # noqa: BLE001
+            return True
+
+    def team_conversation(self, conv_sid: str = "", channel: Any = None) -> bool:
+        """A team chat (channel `team:` or `teammate:`), never learned from (G1, 2026-12-17). Its messages come from
+        agents and, since G1, from signed-in people too, and the digest would label them as the owner and Javis. An
+        unreadable session counts as a team chat: learning a stranger's words is the worse mistake."""
+        if channel is None:
+            getter = getattr(self.deps.sessions_store, "get_session", None)
+            if getter is None or not conv_sid:     # a store that keeps no channels has no team chats
+                return False
+            try:
+                channel = (getter(conv_sid) or {}).get("channel")
+            except Exception:   # noqa: BLE001
+                return True
+        return str(channel or "").startswith(("team:", "teammate:"))
+
+    def latest_owner_conversation(self, brain: str) -> List[str]:
+        """[id] of the brain's newest conversation the owner had, [] when none: what a manual run learns when
+        nothing is queued. channel="owner": every channel but a chatbot's customer chats (filtered in the query, so
+        a busy chatbot cannot push the owner's chat out of the page); a chat with an agent is the owner's too.
+        A chat of another account looks like the owner's in that list (same web channel, same brain), so a page is
+        read and those are skipped."""
+        try:
+            recent = self.deps.sessions_store.list_sessions(limit=50, brain=brain, channel="owner")
+        except Exception:   # noqa: BLE001
+            return []
+        return [r["id"] for r in recent if not str(r.get("channel") or "").startswith("bot:")
+                and not self.team_conversation(channel=r.get("channel"))
+                and not self.other_account_conversation(r["id"])][:1]
+
     # ── enqueue (gọi sau mỗi lượt chat) ──
     async def enqueue(self, brain: str, conv_sid: str, user: str, assistant: str) -> None:
+        """Queue one chat turn, and start a batch when this owner turn calls for one (_should_fire). The only
+        place an automatic batch starts, besides the batch that runs on as the last one ends (_after_batch):
+        learning runs while the owner is chatting, never on a timer. A turn Javis started by itself
+        (SELF_STARTED_TURN) is queued but starts nothing."""
         try:
             cfg = self.read_config()
             if not cfg.get("enabled"):
+                return
+            if (self.customer_conversation(conv_sid) or self.other_account_conversation(conv_sid)
+                    or (conv_sid and self.team_conversation(conv_sid))):
                 return
             # Tự học BẬT = học MỌI brain đang trò chuyện. Brain chưa có trong danh sách →
             # tự đăng ký (persist 1 lần) để không phải vào trang Tự học bấm lưu thủ công.
@@ -517,19 +695,52 @@ class LearnFeature:
                 brains.append(brain)
                 cfg["brains"] = brains
                 self.write_config(cfg)
+            # 0.188.0: learning switched off for this brain (Javis Core > Memory) = nothing new is queued.
+            try:
+                import memory_control
+                if not memory_control.learning_enabled(self.deps.brain_memory_dir(brain)):
+                    return
+            except Exception:
+                pass
+            if conv_sid:
+                # Every turn, the short ones too: the batch reads the conversation from where the last
+                # batch stopped, and a skipped greeting still sits between the turns worth learning.
+                self._turns[(brain, conv_sid)] = self._turns.get((brain, conv_sid), 0) + 1
+            owner = not SELF_STARTED_TURN.get()
             kind = self._classify_turn(user, assistant)
-            if kind == "low":
-                return
-            urgent = bool(self._REMEMBER_RE.search(user or ""))
+            urgent = owner and kind != "low" and bool(self._REMEMBER_RE.search(user or ""))
+            now = time.time()
+            fire = False
             async with self._pending_lock:
-                p = self._pending.setdefault(brain, {"count": 0, "dense": False, "urgent": False,
-                                                     "last_ts": 0.0, "convs": set()})
-                p["count"] += 1
-                p["dense"] = p["dense"] or (kind == "dense")
-                p["urgent"] = p["urgent"] or urgent
-                p["last_ts"] = time.time()
-                if conv_sid:
-                    p["convs"].add(conv_sid)
+                p = self._pending.get(brain)
+                earlier = p is not None and p.get("count", 0) > 0    # something queued before this turn
+                if kind != "low":
+                    if p is None:
+                        # The first turn since the last batch: nothing before it to learn yet.
+                        p = self._pending[brain] = {"count": 0, "dense": False, "urgent": False,
+                                                    "last_ts": now, "convs": set()}
+                    p["count"] += 1
+                    p["dense"] = p["dense"] or (kind == "dense")
+                    p["urgent"] = p["urgent"] or urgent
+                    p.setdefault("first_ts", now)
+                    if conv_sid:
+                        p["convs"].add(conv_sid)
+                if owner:
+                    if p is not None:
+                        # Decided against the owner's PREVIOUS turn, then this turn becomes the previous one. A greeting
+                        # counts too: coming back after a pause is what ends the earlier conversation.
+                        if earlier:
+                            p["last_ts"] = self._owner_ts.get(brain, now)
+                        fire = (bool(p.get("asked")) or bool(p.get("urgent"))
+                                or (earlier and self._should_fire(cfg, p, now)))
+                        if fire:
+                            p["asked"] = True
+                    self._owner_ts[brain] = now
+                self._save_queue()
+            if fire:
+                task = asyncio.create_task(self.start_batch(brain))
+                self._tasks.add(task)
+                task.add_done_callback(self._tasks.discard)
         except Exception as e:
             print(f"[learn enqueue] {e}", file=__import__('sys').stderr)
 
@@ -539,9 +750,10 @@ class LearnFeature:
     # lại bài học nào. Đó đúng là chỗ kinh nghiệm thực chiến sinh ra: một việc bị chặn vì
     # thiếu MCP, một quy trình phải làm đi làm lại, một cách làm vừa chạy thông.
     #
-    # Chỉ XẾP HÀNG, không tự chạy mẻ học: dùng chung debounce + rate-limit + fork read-only +
-    # verify của luồng chat, nên việc nền không đẻ thêm một đường ghi nào vào brain.
-    _JOB_MAX = 5          # trần số việc nền gộp vào MỘT mẻ (giữ digest khỏi phình)
+    # Chỉ XẾP HÀNG, không tự chạy mẻ học: dùng chung rate-limit + fork read-only + verify của
+    # luồng chat, nên việc nền không đẻ thêm một đường ghi nào vào brain. A finished job is not the
+    # owner chatting: it starts no batch and does not move the owner's clock; it is learned with the owner's next batch.
+    _JOB_MAX = 5          # jobs kept for one batch; a newer one pushes the oldest out (2026-12-06)
     _JOB_CHARS = 1200     # trần độ dài kết quả mỗi việc
 
     def _ten_brain(self, root: str) -> str:
@@ -586,72 +798,161 @@ class LearnFeature:
                                                    "last_ts": 0.0, "convs": set(), "jobs": []})
                 jobs = p.setdefault("jobs", [])
                 if len(jobs) >= self._JOB_MAX:
-                    return
+                    jobs.pop(0)             # the queue can wait days for the owner: keep the newest jobs
+                else:
+                    p["count"] += 1
                 jobs.append(khoi)
-                p["count"] += 1
-                # Việc VƯỚNG là bài học đắt nhất -> xếp "dense" để mẻ học nổ sớm (3 phút rảnh)
-                # thay vì nằm chờ đủ K lượt chat, thứ có thể không bao giờ tới trên brain nền.
                 p["dense"] = p["dense"] or (status == "blocked")
-                p["last_ts"] = time.time()
+                self._save_queue()
         except Exception as e:
             print(f"[learn enqueue_job] {e}", file=__import__('sys').stderr)
 
-    def _should_fire(self, cfg: dict, p: dict) -> bool:
+    def _should_fire(self, cfg: dict, p: dict, now: Optional[float] = None) -> bool:
+        """Asked on an owner chat turn (enqueue), with `p["last_ts"]` = the owner's previous turn. A batch runs
+        when this turn comes idle_min minutes or more after that one (the owner came back: the earlier
+        conversation is done), or the owner has chatted without such a pause for max_wait_min minutes. An
+        explicit "ghi nhớ giúp" is learned at once: that is the owner asking."""
         deb = cfg.get("debounce", {})
-        k = max(2, int(deb.get("k", 3)))           # K>=2 kể cả dense (review)
-        idle = int(deb.get("idle_min", 10)) * 60
-        dense_idle = int(deb.get("dense_idle_min", 3)) * 60
-        since = time.time() - float(p.get("last_ts", 0))
-        if p.get("count", 0) >= k:
+        idle = max(1, int(deb.get("idle_min", 15))) * 60
+        now = time.time() if now is None else now
+        since = now - float(p.get("last_ts", 0))
+        if p.get("count", 0) <= 0:
+            return False
+        if p.get("urgent"):
             return True
-        if p.get("urgent") and since >= 30:        # 'ghi nhớ' gộp vào batch kế, không tức thì
-            return True
-        if p.get("dense") and since >= dense_idle:
-            return True
-        if since >= idle and p.get("count", 0) > 0:
-            return True
-        return False
+        longest = max(idle, int(deb.get("max_wait_min", 120)) * 60)
+        if p.get("first_ts") and now - float(p["first_ts"]) >= longest:
+            return True                 # chatting without a pause: learn what is queued anyway
+        if p.get("count", 0) < max(1, int(deb.get("min_turns", 1))):
+            return False                # too little to be worth a batch yet; it stays queued (see min_turns_rule)
+        return since >= idle
 
-    async def tick(self) -> None:
-        """Scheduler gọi định kỳ (~30s): với mỗi brain pending đủ điều kiện → chạy 1 batch."""
+    # ── a knob of Javis Core's loop: how many turns worth learning must be queued before a batch ──
+    MIN_TURNS_LO, MIN_TURNS_HI, MIN_TURNS_DEFAULT = 1, 4, 1
+    YIELD_KEEP = 12       # automatic batches remembered (1 = it learned something, 0 = nothing)
+    YIELD_NEED = 6        # batches needed before the rule says anything
+
+    def min_turns(self) -> int:
+        return int(self.read_config().get("debounce", {}).get("min_turns", self.MIN_TURNS_DEFAULT))
+
+    def set_min_turns(self, value: int) -> None:
         cfg = self.read_config()
-        if not cfg.get("enabled") or self.lock.locked():
+        cfg.setdefault("debounce", {})["min_turns"] = max(self.MIN_TURNS_LO, min(self.MIN_TURNS_HI, int(value)))
+        cfg.setdefault("_state", {})["yield"] = []      # the evidence was about the old value: start over
+        self.write_config(cfg)
+
+    def min_turns_rule(self, current: int):
+        """(new value, why) or None, from the last automatic batches. Three in four came back empty: a batch
+        is being spent on conversations too short to hold anything, so wait for one more turn. Nearly all of them
+        learned something and the bar was raised earlier: lower it again. Nothing is lost either way, the turns
+        stay queued; "ghi nhớ giúp" and the 2-hour bound ignore this knob."""
+        y = [int(bool(v)) for v in (self.read_config().get("_state", {}).get("yield") or [])]
+        if len(y) < self.YIELD_NEED:
+            return None
+        empty = y.count(0)
+        if empty * 4 >= len(y) * 3 and current < self.MIN_TURNS_HI:
+            return (current + 1, f"{empty}/{len(y)} mẻ học gần nhất không rút ra được gì")
+        if empty * 4 <= len(y) and current > self.MIN_TURNS_DEFAULT:
+            return (current - 1, f"{len(y) - empty}/{len(y)} mẻ học gần nhất đều rút ra được điều mới")
+        return None
+
+    async def start_batch(self, brain: str) -> None:
+        """The automatic batch an owner turn asked for (enqueue, which marks the queue `asked`). Within
+        min_interval_s of the last batch it waits out the rest of that gap once. While another batch runs it
+        leaves the queue to that batch, which starts this one as it ends (_after_batch). While the plan is nearly
+        used up it waits for the owner's next turn. No clock ever retries it: learning follows the owner."""
+        cfg = self.read_config()
+        if not cfg.get("enabled"):
             return
-        target = None
-        async with self._pending_lock:
-            for brain, p in self._pending.items():
-                if self._should_fire(cfg, p):
-                    target = brain
-                    break
-        if target:
-            await self.run_once(target, reason="auto")
+        wait = self._rate_wait(cfg)
+        if wait > 0:
+            await asyncio.sleep(wait)
+            cfg = self.read_config()
+            if not cfg.get("enabled"):
+                return
+        if self.lock.locked():
+            return
+        hold = self._auto_hold(cfg)
+        if hold:
+            st = _roll_day(cfg)
+            if st.get("hold_logged") != hold:
+                st["hold_logged"] = hold
+                self.write_config(cfg)
+                self._log(brain, "learn", "tạm nghỉ học tự động", hold)
+            return
+        await self.run_once(brain, reason="auto")
+
+    def _auto_hold(self, cfg: dict) -> str:
+        """Why an AUTOMATIC batch must wait, "" when it may run: the plan it would run on has used most of
+        its 5-hour allowance (the host decides, see LearnDeps.side_work_paused). The manual "Học ngay"
+        button is not held: that run is the owner's own choice."""
+        paused = self.deps.side_work_paused
+        if not paused:
+            return ""
+        try:
+            return str(paused() or "")
+        except Exception:   # noqa: BLE001 - a broken meter must not stop learning for good
+            return ""
 
     # ── DIGEST (full text từ SQLite, KHÔNG dùng bản .md đã clip) ──
-    def _build_digest(self, brain: str, convs: List[str], jobs: Optional[List[str]] = None) -> str:
+    # Characters of conversation one batch reads. A whole conversation is now learned in one pass, so
+    # this is twice the old 24,000; what does not fit is read by the next batch (see _leftover).
+    DIGEST_MAX = 48000
+    _TAIL_TURNS = 6       # turns read from a conversation whose count is unknown (manual run, after a restart)
+
+    def _build_digest(self, brain: str, convs: List[str], jobs: Optional[List[str]] = None,
+                      turns: Optional[Dict[str, int]] = None) -> str:
+        """The text one batch learns from.
+
+        `turns` = {conversation: turns since the last batch read it}: each conversation gives exactly
+        those turns, oldest first, so a message is read once however long the chat ran. Without it (a
+        manual run) each of the 3 newest conversations gives its last 12 messages, as before.
+        When the budget runs out, the turns left over are recorded in `self._leftover` for the caller
+        to queue again."""
         store = self.deps.sessions_store
         parts: List[str] = []
         seen = 0
+        self._leftover = {}
         # Việc nền đứng TRƯỚC hội thoại: nó là thứ Javis tự làm, và cũng là phần dễ bị cắt
-        # nhất nếu xếp sau (ngân sách 24k ký tự tiêu gần hết cho chat). Đã tính vào `seen` nên
+        # nhất nếu xếp sau (ngân sách ký tự tiêu gần hết cho chat). Đã tính vào `seen` nên
         # không làm digest phình quá trần.
         for khoi in (jobs or [])[:self._JOB_MAX]:
             parts.append(khoi)
             seen += len(khoi)
-        for sid in (convs or [])[:3]:
+        budget = self.DIGEST_MAX if turns is not None else 24000
+        full = False
+        for sid in (list(convs or []) if turns is not None else (convs or [])[:3]):
+            n_turns = int((turns or {}).get(sid) or 0) or self._TAIL_TURNS
+            if full:
+                if turns is not None:
+                    self._leftover[sid] = n_turns
+                continue
+            # G1: a team chat is never learned from, and a signed-in person's message (role "member") is never read
+            # here even if one turned up: only the owner's words may be labelled as the user's.
+            if self.team_conversation(sid):
+                continue
             try:
                 msgs = store.get_messages(sid)
             except Exception:
                 msgs = []
-            tail = [m for m in msgs if m.get("role") in ("user", "assistant") and m.get("content")][-12:]
-            for m in tail:
+            tail = [m for m in msgs if m.get("role") in ("user", "assistant") and m.get("content")][-2 * n_turns:]
+            for i, m in enumerate(tail):
                 who = "NGƯỜI DÙNG" if m["role"] == "user" else "JAVIS(assistant)"
-                txt = str(m["content"])[:3000]
+                txt = str(m["content"])
+                if m["role"] == "user":
+                    # A Bàn với Agent turn carries the customer's messages in front of the owner's words; only the
+                    # owner's words are the user's here, or a customer's line could be learned as an owner rule.
+                    import inbox_agent_chat
+                    txt = inbox_agent_chat.owner_words(txt)
+                txt = txt[:3000]
                 parts.append(f"[{who}] {txt}")
                 seen += len(txt)
-                if seen > 24000:
+                if seen > budget:
+                    full = True
+                    rest = len(tail) - (i + 1)
+                    if turns is not None and rest > 0:
+                        self._leftover[sid] = (rest + 1) // 2
                     break
-            if seen > 24000:
-                break
         digest = "\n\n".join(parts)
         return sanitize_source(digest)
 
@@ -723,6 +1024,28 @@ class LearnFeature:
             return ""
         return "\n".join(out)
 
+    def _write_owner_rules(self, brain: str, slug: str, rules: List[str],
+                           written_paths: List[str], root, rep: dict) -> None:
+        """Luật CHỦ dặn mà fork nhận ra → mục Luật chủ dặn trong bộ nhớ agent, cùng chỗ với
+        JAVIS_RULE khi chủ dặn thẳng agent. Không trần, không bao giờ bị đẩy ra."""
+        fp = self.deps.brain_memory_dir(brain) / "agents" / slug / "MEMORY.md"
+        try:
+            text = fp.read_text(encoding="utf-8") if fp.exists() else ""
+        except OSError:
+            text = ""
+        moi = agent_rules.merge_bullets(text, agent_rules.OWNER_RULES_HEADER, rules)
+        if agent_rules.missing_owner_lines(text, moi, _AGENT_MEMORY_MANAGED):
+            rep["blocked"].append(f"agent '{slug}': ghi luật chủ dặn làm rơi dòng cũ → không ghi")
+            return
+        if moi.strip() == text.strip():
+            return
+        fp.parent.mkdir(parents=True, exist_ok=True)
+        self.deps.atomic_write_text(fp, moi.rstrip() + "\n")
+        try:
+            written_paths.append(str(fp.relative_to(root)).replace("\\", "/"))
+        except ValueError:
+            pass   # bộ nhớ nằm ngoài root brain (legacy): vẫn ghi, chỉ không vào commit học
+
     def _agent_lines(self, brain: str) -> str:
         """Agent hiện có, mỗi dòng 'slug (Tên): vai trò' - đủ để fork dedup và biết sửa cái nào."""
         out = []
@@ -749,10 +1072,54 @@ class LearnFeature:
             out.append(f"- {slug} ({fm.get('name') or slug}) [{trang_thai}]{khoa}: {buoc or '(chưa có bước)'}")
         return "\n".join(out)
 
+    # Trần ký tự cho danh mục wiki nhét vào prompt. Gương của MEMORY_INDEX_MAX bên main.py.
+    WIKI_INDEX_MAX = 20000
+
     def _read_index(self, brain: str) -> str:
+        """Danh mục TÊN TRANG wiki để model tránh tạo trùng. Dựng từ HỆ THỐNG FILE, không từ
+        index.md.
+
+        Bản cũ đọc `index.md` rồi cắt `[:6000]`, và đó là hai lỗi chồng nhau:
+
+        1. `_merge_wiki_index` NỐI dòng mới xuống CUỐI file, còn `[:6000]` giữ phần ĐẦU. Nên
+           thứ bị cắt chính là các trang MỚI NHẤT - đúng nhóm chủ đề đang nóng, đúng nhóm dễ
+           bị tạo lại nhất. Mỗi dòng index khoảng 97 ký tự (đo trên dữ liệu thật), nên brain
+           203 note chỉ lọt khoảng 30% danh mục, và model không hề được báo là nó đang nhìn
+           một danh sách đã bị cắt.
+        2. index.md là thứ do chính vòng học ghi ra, nên nó chỉ biết những trang vòng học tạo.
+           Trang do skill `ingest-source` / `notes` viết bằng tool Write, hoặc trang người dùng
+           tự tạo, không có trong đó. Dedup dựa vào nó là dedup trên một bản đồ thiếu.
+
+        Nay quét thẳng hệ thống file qua `rglob` (thấy cả thư mục con, thấy mọi nguồn ghi), và
+        chỉ lấy TÊN TRANG. Tên mới là thứ dùng để so trùng; phần mô tả không giúp gì cho việc
+        đó mà ăn mất hai phần ba ngân sách ký tự. Bỏ mô tả đi thì cùng 20000 ký tự chứa được
+        khoảng 500 tên thay vì khoảng 200 dòng có mô tả.
+        """
         try:
-            idx = self._wiki_dir(brain) / "index.md"
-            return idx.read_text(encoding="utf-8")[:6000] if idx.exists() else ""
+            wiki = self._wiki_dir(brain)
+            if not wiki.is_dir():
+                return ""
+            ten = []
+            for f in sorted(wiki.rglob("*.md")):
+                rel = str(f.relative_to(wiki)).replace("\\", "/")
+                if f.stem.startswith("_") or f.stem in ("index", "log"):
+                    continue
+                ten.append(rel[:-3])          # bỏ đuôi .md, giữ cả tiền tố thư mục
+            if not ten:
+                return ""
+            out, tong, bo_sot = [], 0, 0
+            for t in ten:
+                d = "- " + t + "\n"
+                if tong + len(d) > self.WIKI_INDEX_MAX:
+                    bo_sot += 1
+                    continue
+                out.append(d); tong += len(d)
+            # Vượt trần thì NÓI RA. Im lặng cắt bớt là cách cũ đã sinh ra chính lỗi này: model
+            # tưởng mình thấy hết kho nên yên tâm tạo trang mới.
+            if bo_sot:
+                out.append(f"- (... còn {bo_sot} trang nữa không liệt kê hết - "
+                           f"dùng Grep trong wiki/ để kiểm trước khi tạo trang mới)\n")
+            return "".join(out)
         except Exception:
             return ""
 
@@ -824,10 +1191,27 @@ class LearnFeature:
         return {"mode": "incremental", "changed": changed, "sig": sig, "n": len(files),
                 "reason": f"{len(changed)}/{len(files)} note đổi kể từ vòng trước"}
 
+    # Character cap for the memory index put in the learn prompt (dedup). Was 6000 of MEMORY.md alone (#934).
+    MEMORY_INDEX_PROMPT_MAX = 16000
+
     def _read_memory_index(self, brain: str) -> str:
+        """Every index line (MEMORY.md and secondary indexes) so the learn step sees every memory it might duplicate.
+        Only the `- [...](facts/...)` lines are kept, and a cut list says so instead of hiding it."""
         try:
-            idx = self.deps.brain_memory_dir(brain) / "MEMORY.md"
-            return idx.read_text(encoding="utf-8")[:6000] if idx.exists() else ""
+            import memory_index_files
+            text = memory_index_files.all_index_text(self.deps.brain_memory_dir(brain))
+            lines = [ln.rstrip() for ln in text.splitlines() if "](facts/" in ln]
+            if not lines:
+                return text[:self.MEMORY_INDEX_PROMPT_MAX]
+            out, total, cut = [], 0, 0
+            for ln in lines:
+                if total + len(ln) + 1 > self.MEMORY_INDEX_PROMPT_MAX:
+                    cut += 1
+                    continue
+                out.append(ln); total += len(ln) + 1
+            if cut:
+                out.append(f"- (... còn {cut} ký ức nữa không liệt kê hết - dùng Grep trong memory/facts/ để kiểm trước khi tạo mới)")
+            return "\n".join(out)
         except Exception:
             return ""
 
@@ -851,7 +1235,8 @@ class LearnFeature:
             schema_bits.append(
                 '"facts":[{"slug":"kebab","title":"..","hook":"1 dòng","body":"markdown ngắn",'
                 '"kind":"user|business|preference|decision|reference","provenance":"user|source|assistant",'
-                '"supersedes":"slug-cũ-hoặc-rỗng","confidence":0..3}]')
+                '"supersedes":"old-slug-or-empty; never this fact\'s own slug, an update takes a new slug",'
+                '"confidence":0..3}]')
         if caps.get("wiki"):
             schema_bits.append(
                 '"wiki":[{"title":"Tên Khái Niệm","body":"markdown; MỖI câu cụ thể kết bằng [[nguồn]]; '
@@ -869,7 +1254,9 @@ class LearnFeature:
             schema_bits.append(
                 '"agents":[{"op":"create|update","slug":"kebab-ascii","name":"Tên tiếng Việt",'
                 '"role":"vai trò 1 câu","group":"tên nhóm","skills":["slug-skill-đã-có-hoặc-rỗng"],'
-                '"body":"system prompt theo KHUNG METAPROMPT bên dưới",'
+                '"body":"CHỈ khi op=create: system prompt theo KHUNG METAPROMPT bên dưới",'
+                '"add_rules":["CHỈ khi op=update: luật/bước cần THÊM, mỗi mục một câu"],'
+                '"owner_rules":["CHỈ khi op=update: luật CHỦ dặn rõ trong hội thoại, giữ nguyên ý"],'
                 '"reason":"BẮT BUỘC khi op=update: sửa gì và vì sao, dẫn từ hội thoại",'
                 '"confidence":0..3}]')
         if caps.get("workflow"):
@@ -911,9 +1298,9 @@ class LearnFeature:
             "thành claim chắc nịch (vd 'đặt mục tiêu 13.500' ≠ 'có 13.500').\n"
             "  3. MÂU THUẪN: nếu chọi trang cũ → set conflict_with, KHÔNG ghi đè (Python sẽ ghi ## Mâu thuẫn).\n\n"
             + (f"CHUẨN VIẾT SKILL (bắt buộc, Python sẽ CHẶN nếu vi phạm):\n"
-               f"  1. description TỐI ĐA {skill_router.SKILL_DESC_MAX} ký tự. Router cắt "
-               f"đúng ở đó nên phần dư MẤT IM LẶNG và skill không route được. VIẾT XONG HÃY "
-               "ĐẾM, đừng ước lượng.\n"
+               f"  1. description TỐI ĐA {skill_router.SKILL_DESC_MAX} ký tự: nói skill làm gì và khi nào "
+               "dùng, bằng chữ người dùng hay nói (Javis tìm skill theo toàn bộ mô tả). Phần vượt trần bị "
+               "bỏ qua khi tìm.\n"
                "  2. description nêu THẲNG năng lực. KHÔNG mở đầu bằng 'Kích hoạt khi...', "
                "'Sử dụng skill này khi...' - mọi skill đều mở như vậy nên nó đốt ngân sách mà "
                "không phân biệt gì. Tốt: 'Tóm tắt biên bản họp thành danh sách việc cần làm.'\n"
@@ -938,7 +1325,7 @@ class LearnFeature:
                "  11. KHÔNG update chỉ để chữ đẹp hơn: phải có BẰNG CHỨNG trong batch này "
                "rằng làm theo skill cũ đã ra kết quả sai hoặc thiếu. Không có thì để yên. "
                "Skill hệ thống (javis-builder, ingest-source, query-wiki, lint-wiki, notes, "
-               "html-to-webcake) và skill ghi [chủ đã khoá] thì cấm đụng.\n\n"
+               "html-to-webcake, security-audit) và skill ghi [chủ đã khoá] thì cấm đụng.\n\n"
                if caps.get("skill") else "")
             + ("TASK (chống spam backlog): worker nền là HEADLESS - chỉ đọc/ghi file TRONG brain này "
                "và đọc dữ liệu qua MCP. Nó KHÔNG có tay user, KHÔNG có trình duyệt đã đăng nhập, "
@@ -962,9 +1349,13 @@ class LearnFeature:
                "  4. skills chỉ gán slug skill ĐÃ tồn tại; không chắc thì để mảng rỗng.\n"
                "  5. SỬA VAI ĐÃ CÓ thay vì đẻ bản sao: hội thoại cho thấy một agent trong "
                "danh sách dưới đây làm sai/thiếu/lạc việc, hoặc chủ nói rõ muốn đổi cách nó làm "
-               "→ trả op=\"update\" với ĐÚNG slug đó, body là bản system prompt MỚI ĐẦY ĐỦ (không "
-               "phải đoạn vá), kèm reason nêu sửa gì và vì sao. TUYỆT ĐỐI không tạo slug gần "
-               "giống (viet-email-v2, viet-email-moi) - đó là đẻ bản sao.\n"
+               "→ trả op=\"update\" với ĐÚNG slug đó, kèm reason nêu sửa gì và vì sao. Sửa vai "
+               "là CHỈ THÊM: add_rules = luật/bước mới rút từ hội thoại, owner_rules = luật chủ "
+               "dặn rõ (vd \"nhắn Zalo thì không dùng markdown\"). KHÔNG gửi body khi update: "
+               "bạn không thấy thân hiện có, viết lại là làm mất luật chủ đã dặn, và Python sẽ "
+               "chặn. Luật mới trái luật cũ thì viết rõ trong add_rules là nó thay luật nào. "
+               "TUYỆT ĐỐI không tạo slug gần giống (viet-email-v2, viet-email-moi) - đó là đẻ "
+               "bản sao.\n"
                "  6. KHÔNG update chỉ để viết lại cho hay hơn. Phải có căn cứ trong hội thoại; "
                "không có thì để yên. Agent ghi [chủ đã khoá] thì cấm đụng.\n"
                "  7. Đa số batch KHÔNG có agent nào → để agents rỗng.\n\n" if caps.get("agent") else "")
@@ -1006,7 +1397,10 @@ class LearnFeature:
         mcpf = _empty_mcp_file()
         if not mcpf:
             return ""   # không tạo được file MCP rỗng → từ chối spawn (không để nuốt MCP máy)
-        gcli = claude_engine(system_prompt=self.deps.build_system_prompt(brain),
+        # 2026-11-09: built on a worker thread. It reads every skill, agent and plugin of the brain; on the event loop it
+        # froze the whole server for 2 to 5 s on the owner's VPS (GET /health/loop).
+        sysprompt = await asyncio.to_thread(self.deps.build_system_prompt, brain)
+        gcli = claude_engine(system_prompt=sysprompt,
                          cwd=self.deps.brain_root(brain), tag=tag,
                          allowed_tools=self.deps.readonly_tools)
         gcli.model = self._model(cfg)
@@ -1021,11 +1415,28 @@ class LearnFeature:
         if not gcli.is_available():
             return ""
         out = ""
+        real = 0
         async for ev in gcli.query(prompt):
             if ev["type"] == "final":
                 out = ev.get("content", "") or out
+                # Claude Agent SDK: tokens_in already includes cache read + cache creation.
+                real += int(ev.get("tokens_in") or 0) + int(ev.get("tokens_out") or 0)
+            elif ev["type"] == "usage":
+                real += int(ev.get("input") or 0) + int(ev.get("output") or 0)
             elif ev["type"] == "error":
                 out = out or ("__ERROR__ " + ev["content"][:200])
+        # Every fork counts, the verify and curator ones too (before 0.107.0 only the main
+        # pass was counted, and only as len(text)/4). No usage reported -> fall back to the
+        # rough estimate rather than counting zero.
+        st = _roll_day(cfg)
+        st["token_est"] = int(st.get("token_est", 0)) + (real or (len(prompt) + len(out)) // 4)
+        try:
+            import job_scorecard
+            _score = job_scorecard.active()
+            if _score and not isinstance(gcli, aux_engine._FallbackChain):
+                _score.add_tokens(real)
+        except Exception:   # noqa: BLE001
+            pass
         return out
 
     # ── VERIFY skill (spawn thứ 2 độc lập, chỉ cho skill - blast radius lớn nhất) ──
@@ -1046,38 +1457,15 @@ class LearnFeature:
                   "kết quả sai/thiếu, hoặc bản sửa chỉ khác về câu chữ.\n"
                   'CHỈ trả JSON: {"keep":["slug1",...]}.')
         out = await self._spawn_readonly(brain, prompt, cfg, tag="learn")
-        d = _extract_json(out)
-        # Verify fork lỗi/không parse → GIỮ nguyên danh sách (đừng xoá sạch vì parse hỏng).
-        # Chỉ khi model trả JSON hợp lệ với keep rỗng mới hiểu là "bỏ hết".
-        if d is None:
-            return skills
+        d = _extract_json(out) or {}
         keep = set(d.get("keep") or [])
-        return [s for s in skills if s.get("slug") in keep]
-
-    def _write_allow_prefixes(self, brain: str, root) -> List[str]:
-        """Prefix được phép ghi cho brain này: cứng + thư mục Wiki thật (kể cả `03 - Wiki`)."""
-        root = Path(root)
-        prefixes = list(ALLOWED_WRITE_PREFIXES)
-        try:
-            wiki = Path(self.deps.resolve_subfolder(
-                str(root), r"^(\d+\s*[-_.]\s*)?wiki$", "Wiki"))
-            rel = str(wiki.relative_to(root)).replace("\\", "/")
-            if rel and rel not in prefixes:
-                prefixes.append(rel)
-        except Exception:
-            pass
-        try:
-            for child in root.iterdir():
-                if child.is_dir() and _WIKI_DIR_RE.match(child.name.strip()):
-                    if child.name not in prefixes:
-                        prefixes.append(child.name)
-        except Exception:
-            pass
-        return prefixes
+        return [s for s in skills if s.get("slug") in keep] if keep else []
 
     # ── VERIFY agent + workflow (cùng lý do với skill: blast radius lớn - hiện thẳng Studio).
     # Gộp 1 spawn cho cả hai để không nhân đôi chi phí fork mỗi batch. ──
     async def _verify_agents_workflows(self, brain: str, manifest: dict, cfg: dict) -> None:
+        # Javis Core's file (2026-11-05) is the owner's to edit on its card; a learning round never rewrites it.
+        manifest["agents"] = [a for a in (manifest.get("agents") or []) if str(a.get("slug") or "").lower() != "javis-core"]
         agents = manifest.get("agents") or []
         wfs = manifest.get("workflows") or []
         if not agents and not wfs:
@@ -1145,6 +1533,7 @@ class LearnFeature:
             mem_dir = self.deps.brain_memory_dir(brain)
             facts_dir = mem_dir / "facts"
             today = _today()
+            wiki_dir = None   # gán ở nhánh WIKI; scope guard cuối hàm cần biết thư mục thật
 
             # ---- FACTS (append-only) ----
             if caps.get("memory"):
@@ -1158,10 +1547,25 @@ class LearnFeature:
                         rep["blocked"].append(f"fact '{slug}': chứa secret"); continue
                     if injection_in_output(body):
                         rep["blocked"].append(f"fact '{slug}': chứa câu injection"); continue
+                    # 0.188.0: a memory the person forgot is not learnt again from old chats (slug or same text).
+                    try:
+                        import memory_control
+                        if memory_control.is_forgotten(mem_dir, slug=slug, text=body):
+                            rep["blocked"].append(f"fact '{slug}': người dùng đã yêu cầu quên"); continue
+                    except Exception:
+                        pass
                     fp = facts_dir / f"{slug}.md"
                     sup = _slugify(f.get("supersedes") or "")
-                    if fp.exists() and not sup:
-                        continue   # append-only: đã có, không đè
+                    if fp.exists():
+                        # Append-only, with no exception (#1800): an existing fact file is never rewritten.
+                        # A fork that "supersedes" its own slug used to skip this guard and replace the whole
+                        # file (history, lessons, created date) with a one-paragraph summary. A real update
+                        # needs a NEW slug whose `supersedes` names the old one.
+                        if sup == slug:
+                            rep["blocked"].append(f"fact '{slug}': supersedes itself, not overwritten")
+                        continue
+                    # Javis bans the long dashes in anything it writes; a fork still produces them.
+                    body = re.sub(r"\s*[–—]\s*", " - ", body)
                     if sup:
                         old = facts_dir / f"{sup}.md"
                         if old.exists():
@@ -1185,6 +1589,10 @@ class LearnFeature:
             if caps.get("wiki"):
                 wiki_dir = Path(self.deps.resolve_subfolder(root, r"^(\d+\s*[-_.]\s*)?wiki$", "Wiki"))
                 wiki_dir.mkdir(parents=True, exist_ok=True)
+                # Quét đĩa MỘT LẦN cho cả batch. Cập nhật thêm sau mỗi lần ghi để hai mục
+                # trong CÙNG một manifest cũng không đè nhau - model thừa sức đề xuất hai
+                # biến thể của cùng một khái niệm trong một lượt.
+                muc_luc_wiki = self._wiki_muc_luc(wiki_dir)
                 for w in (manifest.get("wiki") or []):
                     title = (w.get("title") or "").strip()
                     body = (w.get("body") or "").strip()
@@ -1201,7 +1609,7 @@ class LearnFeature:
                     same = (w.get("same_as") or "").strip()
                     fp = wiki_dir / f"{title}.md"
                     if conflict:
-                        cp = wiki_dir / f"{conflict}.md"
+                        cp = self._wiki_trung(muc_luc_wiki, conflict) or (wiki_dir / f"{conflict}.md")
                         if cp.exists():
                             try:
                                 ct = cp.read_text(encoding="utf-8")
@@ -1209,23 +1617,47 @@ class LearnFeature:
                                        f"- Cần xác minh (append _open-questions).\n")
                                 self.deps.atomic_write_text(cp, ct)
                                 written_paths.append(str(cp.relative_to(root)).replace("\\", "/"))
-                                self._append_open_question(brain, wiki_dir, conflict, "mâu thuẫn với quan điểm mới", written_paths, root)
-                                rep["wiki"].append(conflict + " (mâu thuẫn)")
+                                # Tên TRANG THẬT đã ghi, không phải chuỗi model đưa: `_wiki_trung` có thể khớp gần đúng
+                                # hoặc qua aliases, và dòng câu hỏi mở phải trỏ đúng trang vừa thêm mục Mâu thuẫn.
+                                self._append_open_question(brain, wiki_dir, cp.stem, "mâu thuẫn với quan điểm mới", written_paths, root)
+                                rep["wiki"].append(cp.stem + " (mâu thuẫn)")
                                 continue
                             except Exception:
                                 pass
-                    if same and (wiki_dir / f"{same}.md").exists():
+                    # `same_as` là tầng chống trùng NGỮ NGHĨA: model đọc danh mục rồi tự
+                    # khai "cái này chính là trang X". Đó là tín hiệu tốt nhất ta có, nên phải
+                    # phân giải cho tử tế.
+                    #
+                    # Bản cũ viết `(wiki_dir / f"{same}.md").exists()` - một phép ghép chuỗi
+                    # thô, phân biệt hoa thường, phân biệt dấu, không thấy thư mục con. Model
+                    # trả `same_as="Phễu bán hàng 8+2"` mà file thật tên "Phễu bán hàng 8 + 2.md"
+                    # hoặc đã nằm trong `wiki/Marketing/` là `.exists()` trả False, code chạy
+                    # thẳng xuống dưới và GHI TRANG MỚI. Một quyết định dedup ĐÚNG của model bị
+                    # nuốt trọn, không một dòng log. Đây là lỗ hở âm thầm nhất trong cả nhánh.
+                    dich = self._wiki_trung(muc_luc_wiki, same) if same else None
+                    if dich:
                         # cùng khái niệm → chỉ đề xuất bổ sung, KHÔNG tự tạo trùng
-                        self._append_open_question(brain, wiki_dir, same, f"đề xuất bổ sung từ chat {today} (dedup)", written_paths, root)
-                        rep["blocked"].append(f"wiki '{title}': trùng [[{same}]] → để đề xuất")
+                        self._append_open_question(brain, wiki_dir, dich.stem, f"đề xuất bổ sung từ chat {today} (dedup)", written_paths, root)
+                        rep["blocked"].append(f"wiki '{title}': trùng [[{dich.stem}]] → để đề xuất")
                         continue
-                    if self._wiki_dupe(wiki_dir, title):
-                        rep["blocked"].append(f"wiki '{title}': trùng tên chuẩn hoá → bỏ qua")
+                    if same:
+                        # Model NÓI là trùng nhưng ta không tìm ra trang đó. Trước đây ca này
+                        # rơi thẳng xuống nhánh ghi file. Nay dừng lại và nói ra: thà để người
+                        # dùng thấy một dòng trong _open-questions còn hơn lặng lẽ đẻ bản sao.
+                        self._append_open_question(brain, wiki_dir, title,
+                                                   f"model báo trùng với '{same}' nhưng không tìm thấy trang đó",
+                                                   written_paths, root)
+                        rep["blocked"].append(f"wiki '{title}': model báo trùng '{same}' mà không tra ra → để đề xuất")
+                        continue
+                    cu = self._wiki_trung(muc_luc_wiki, title)
+                    if cu:
+                        rep["blocked"].append(f"wiki '{title}': trùng [[{cu.stem}]] → bỏ qua")
                         continue
                     fm = (f"---\ntype: wiki\nstatus: active\ntags: [wiki]\norigin: javis-learned\n"
                           f"created: {today}\nupdated: {today}\nsource: [[conversations/{today}]]\n---\n")
                     self.deps.atomic_write_text(fp, fm + body + "\n")
                     written_paths.append(str(fp.relative_to(root)).replace("\\", "/"))
+                    muc_luc_wiki.setdefault(_norm_name(title), fp)
                     rep["wiki"].append(title)
                     self._merge_wiki_index(wiki_dir, title, w.get("hook") or body[:80], written_paths, root)
                     self._append_wiki_log(wiki_dir, title, written_paths, root)
@@ -1310,15 +1742,19 @@ class LearnFeature:
                     slug = _slugify(a.get("slug") or a.get("name") or "")
                     body = (a.get("body") or "").strip()
                     role = (a.get("role") or "").strip()
-                    if not slug or not body or int(a.get("confidence", 0)) < 2:
+                    upd = is_update(a)
+                    add_rules = _rule_list(a.get("add_rules"))
+                    owner_rules = _rule_list(a.get("owner_rules"))
+                    if not slug or int(a.get("confidence", 0)) < 2:
                         continue
-                    blob = f"{a.get('name','')}\n{role}\n{body}"
+                    if not upd and not body:
+                        continue
+                    blob = "\n".join([str(a.get("name") or ""), role, body] + add_rules + owner_rules)
                     if secret_hits(blob):
                         rep["blocked"].append(f"agent '{slug}': chứa secret"); continue
                     if injection_in_output(blob):
                         rep["blocked"].append(f"agent '{slug}': chứa câu injection"); continue
                     old_fp = self._cap_file(brain, "agents", "Javis/agents", slug)
-                    upd = is_update(a)
                     old_fm, old_body = (read_md(old_fp) if (upd and old_fp) else ({}, ""))
                     if not upd:
                         if old_fp:
@@ -1335,6 +1771,27 @@ class LearnFeature:
                         if learn_locked(old_fm):
                             rep["blocked"].append(f"agent '{slug}': chủ đã khoá (learn_lock)")
                             continue
+                        if not add_rules and not owner_rules:
+                            # Trước 0.105.0 update = thay CẢ thân bằng bản fork viết, mà fork chỉ
+                            # thấy slug và 100 ký tự vai trò: luật chủ dặn rơi mất sau vài vòng.
+                            rep["blocked"].append(
+                                f"agent '{slug}': sửa vai chỉ được THÊM luật (add_rules/owner_rules)"
+                                + (", không viết lại cả thân" if body else ""))
+                            continue
+                        if add_rules and self.deps.stage_agent_procedure is not None:
+                            # M5 (spec 8.3): an assistant on the improvement path gets its learned
+                            # additions as a procedure candidate for the owner, never a live write.
+                            try:
+                                staged = self.deps.stage_agent_procedure(
+                                    brain, slug, "\n".join(f"- {r}" for r in add_rules))
+                            except ValueError as e:
+                                rep["blocked"].append(f"agent '{slug}': bổ sung tự học bị từ chối ({e})")
+                                continue
+                            if staged:
+                                rep.setdefault("agent_procedures_staged", []).append(slug)
+                                add_rules = []
+                                if not owner_rules:
+                                    continue
                     # skills chỉ giữ slug ĐÃ tồn tại thật - fork có thể bịa tên skill.
                     sk_ok = [_slugify(s) for s in (a.get("skills") or []) if isinstance(s, str)
                              and skill_router.resolve_skill_file(root, _slugify(s))]
@@ -1342,25 +1799,42 @@ class LearnFeature:
                         # Fork bỏ trống skills khi sửa = "không đụng tới", không phải "gỡ hết".
                         sk_ok = [str(s) for s in (old_fm.get("skills") or []) if isinstance(s, str)]
                     if upd:
-                        # merge: giữ NGUYÊN thứ tự + mọi field lạ chủ tự thêm, chỉ thay phần
-                        # chuyên môn. name/model là lựa chọn của chủ → không đụng.
+                        # merge: giữ NGUYÊN thứ tự + mọi field lạ chủ tự thêm. name/model/role
+                        # là lựa chọn của chủ → không đụng.
                         fm_data = dict(old_fm)
                         fm_data.update({"type": "agent", "slug": slug, "skills": sk_ok,
                                         "updated": today, "learned_updated": today})
-                        if role:
+                        if role and not str(old_fm.get("role") or "").strip():
+                            # Vai trò chủ đã viết cũng là của chủ: chỉ điền khi đang trống.
                             fm_data["role"] = role
                         fm_data.setdefault("name", a.get("name") or slug)
                         fm_data.setdefault("model", "")
-                        new_body = append_history(body, str(a.get("reason") or "").strip(),
-                                                  today, old_body=old_body)
+                        # Thân của CHỦ giữ nguyên, luật mới nối vào mục Bổ sung (tự học).
+                        new_body = agent_rules.merge_bullets(
+                            old_body, agent_rules.LEARNED_ADDITIONS_HEADER, add_rules,
+                            cap=agent_rules.LEARNED_ADDITIONS_MAX) if add_rules else old_body
+                        new_body = append_history(new_body, str(a.get("reason") or "").strip(), today)
+                        mat = agent_rules.missing_owner_lines(old_body, new_body, _AGENT_MANAGED)
+                        if mat:
+                            rep["blocked"].append(
+                                f"agent '{slug}': bản sửa làm rơi {len(mat)} dòng chủ viết "
+                                f"(vd \"{mat[0][:60]}\") → không ghi")
+                            continue
                     else:
                         fm_data = {"type": "agent", "name": a.get("name") or slug, "slug": slug,
                                    "role": role, "group": _nhom(a), "skills": sk_ok, "model": "",
                                    "origin": "javis-learned", "updated": today}
                         new_body = body
+                        if self.deps.pick_agent_model is not None:
+                            try:
+                                fm_data.update(self.deps.pick_agent_model(dict(fm_data), new_body) or {})
+                            except Exception as e:  # noqa: BLE001 - the assistant is written either way
+                                print(f"[learn agent model] {slug}: {type(e).__name__}: {e}", file=sys.stderr)
                     fp = old_fp if (upd and old_fp) else (ag_dir / f"{slug}.md")
                     self.deps.atomic_write_text(fp, f"---\n{dump_fm(fm_data)}\n---\n{new_body}\n")
                     written_paths.append(str(fp.relative_to(root)).replace("\\", "/"))
+                    if upd and owner_rules:
+                        self._write_owner_rules(brain, slug, owner_rules, written_paths, root, rep)
                     rep["agents_updated" if upd else "agents"].append(slug)
                     written_agents.add(slug)
 
@@ -1449,20 +1923,10 @@ class LearnFeature:
             # commit không -a → file dirty khác như conversations/loop-log không bị cuốn vào).
             written_paths = sorted(set(written_paths))
             if written_paths:
-                allowed = self._write_allow_prefixes(brain, root)
-                bad = git_brain.paths_within(written_paths, allowed)
+                bad = git_brain.paths_within(written_paths, self._scope_cho_phep(root, mem_dir, wiki_dir))
                 if bad:
                     git_brain.hard_reset_paths(root, bad)   # an toàn: đây là file DO ENGINE vừa ghi
                     rep["blocked"].append(f"bỏ {len(bad)} path ngoài scope: {bad[:3]}")
-                    # Gỡ khỏi báo cáo thành công những mục đã bị hoàn tác - tránh nhật ký nói
-                    # "đã ghi wiki X" trong khi file đã bị xoá ngay sau đó.
-                    bad_set = set(bad)
-                    rep["wiki"] = [t for t in rep["wiki"]
-                                   if not any(f"/{t}.md" in p or p.endswith(f"/{t}.md") for p in bad_set)]
-                    rep["facts"] = [s for s in rep["facts"]
-                                    if not any(f"/{s}.md" in p or p.endswith(f"/{s}.md") for p in bad_set)]
-                    rep["skills"] = [s for s in rep["skills"]
-                                     if not any(f"/{s}/" in p or p.endswith(f"/{s}/SKILL.md") for p in bad_set)]
                 safe = [p for p in written_paths if p not in bad]
                 if safe:
                     msg = (f"learn: +{len(rep['facts'])} fact +{len(rep['wiki'])} wiki +{len(rep['skills'])} skill"
@@ -1473,10 +1937,6 @@ class LearnFeature:
                            + (f" ~{len(rep['workflows_updated'])} workflow" if rep["workflows_updated"] else "")
                            + f" ({today})")
                     rep["commit"] = git_brain.commit_paths(root, safe, msg)
-                    if not rep["commit"] and git_brain.is_git_checkout(root):
-                        # File đã ghi nhưng commit im lặng thất bại (identity/hook/lock) -
-                        # nói rõ trong nhật ký thay vì để user nghĩ "không ghi được".
-                        rep["blocked"].append("đã ghi file nhưng git commit thất bại (xem log máy)")
                     st = cfg.setdefault("_state", {})
                     st["fork_count"] = int(st.get("fork_count", 0)) + 1
                     st["last_fork_ts"] = time.time()
@@ -1484,16 +1944,43 @@ class LearnFeature:
         finally:
             lock.release()
 
+    @staticmethod
+    def _scope_cho_phep(root, *dirs) -> List[str]:
+        """Các tiền tố được ghi: danh sách cố định cộng thư mục memory và wiki THẬT của brain này.
+
+        0.217.0 (owner, 2026-10-18: một trang wiki chat vừa tạo biến mất sau lượt học). Danh sách cố định chỉ có "Wiki"
+        viết hoa, trong khi brain tạo mới dùng `wiki/` thường và nhánh WIKI tìm thư mục không phân biệt hoa thường (cả
+        `07 - Wiki/` cũng khớp). Mọi đường dẫn `wiki/...` bị coi là ngoài phạm vi và bị `hard_reset_paths` dọn, trong đó
+        có trang chat vừa tạo mà lượt học chỉ thêm mục Mâu thuẫn. Lấy đúng thư mục đã ghi thì không lệch được nữa."""
+        out = list(ALLOWED_WRITE_PREFIXES)
+        for d in dirs:
+            if not d:
+                continue
+            try:
+                rel = str(Path(d).resolve().relative_to(Path(root).resolve())).replace("\\", "/")
+            except (ValueError, OSError):
+                continue
+            if rel and rel != "." and rel not in out:
+                out.append(rel)
+        return out
+
     # ── merger cho file append-only (model KHÔNG được ghi trực tiếp) ──
     def _merge_memory_index(self, brain, slug, title, hook, written, root):
         try:
-            idx = self.deps.brain_memory_dir(brain) / "MEMORY.md"
+            import memory_index_files
+            mem_dir = self.deps.brain_memory_dir(brain)
+            idx = mem_dir / "MEMORY.md"
             text = idx.read_text(encoding="utf-8") if idx.exists() else ""
-            if f"facts/{slug}.md" in text:
+            # Listed in MEMORY.md OR a secondary index (memory_index_files, #934): updating a memory that lives in a
+            # secondary index used to append a duplicate line to MEMORY.md, the preloaded core.
+            if f"facts/{slug}.md" in text or memory_index_files.listed(mem_dir, slug):
                 return
             line = f"- [{title}](facts/{slug}.md) - {hook}".rstrip(" -")
-            if "_(Chưa có ký ức" in text:
-                text = re.sub(r"_\(Chưa có ký ức.*?\)_", line, text, flags=re.DOTALL)
+            # Dòng giữ chỗ có ở MỌI ngôn ngữ của file hạt giống (brain_seed_i18n.GIU_CHO_BO_NHO):
+            # bỏ sót bản tiếng Anh là brain tiếng Anh giữ dòng "No memories yet" mãi.
+            import brain_seed_i18n
+            if brain_seed_i18n.GIU_CHO_BO_NHO.search(text):
+                text = brain_seed_i18n.GIU_CHO_BO_NHO.sub(lambda _m: line, text, count=1)
             else:
                 text = text.rstrip() + "\n" + line + "\n"
             self.deps.atomic_write_text(idx, text)
@@ -1536,59 +2023,189 @@ class LearnFeature:
         except Exception:
             pass
 
-    def _wiki_dupe(self, wiki_dir, title) -> bool:
+    def _wiki_muc_luc(self, wiki_dir) -> dict:
+        """{tên đã chuẩn hoá -> Path} cho MỌI trang wiki, kể cả trong thư mục con và kể cả
+        các bí danh khai trong frontmatter `aliases`.
+
+        Dựng MỘT LẦN cho cả batch rồi truyền đi, thay vì quét lại đĩa cho từng mục trong
+        manifest: một batch 10 mục wiki trên brain 200 note là 2000 lượt đọc thư mục nếu quét
+        lại mỗi lần.
+
+        Ba điều bản cũ (`glob("*.md")`, chỉ so `stem`) không thấy:
+
+        - THƯ MỤC CON. `glob` không đệ quy, trong khi `_wiki_scan` ngay trong file này đã dùng
+          `rglob`, và `meta_tools` seed vào mọi brain câu "tạo subfolder khi một chủ đề đủ
+          dày". Nên chỉ cần một trang được dọn vào `wiki/Marketing/` là chốt chống trùng mù
+          hẳn với nó, và lượt học sau tạo lại một bản ở gốc. Đây không phải rủi ro, là chuyện
+          chắc chắn xảy ra.
+        - ALIASES. Skill `ingest-source` và `notes` bắt buộc ghi `aliases: [tên gọi khác, viết
+          tắt, thuật ngữ tiếng Anh]`. Đó chính là bảng tra đồng nghĩa mà việc chống trùng cần,
+          và trước nay không ai đọc nó.
+        - Bản cũ trả `bool` nên chỗ gọi không biết trang cũ nằm ĐÂU để mà nói cho người dùng.
+        """
+        ml = {}
         try:
-            n = _norm_name(title)
-            for f in wiki_dir.glob("*.md"):
+            for f in sorted(wiki_dir.rglob("*.md")):
                 if f.stem.startswith("_") or f.stem in ("index", "log"):
                     continue
-                if _norm_name(f.stem) == n:
-                    return True
+                for ten in self._ten_va_alias(f):
+                    ml.setdefault(_norm_name(ten), f)
         except Exception:
             pass
-        return False
+        return ml
+
+    @staticmethod
+    def _ten_va_alias(f):
+        """Tên file cộng mọi bí danh trong frontmatter. Lỗi đọc thì ít nhất còn tên file."""
+        ra = [f.stem]
+        try:
+            fm, _ = read_md(f)
+            al = (fm or {}).get("aliases")
+            if isinstance(al, str):
+                al = [al]
+            if isinstance(al, list):
+                ra += [str(x) for x in al if str(x).strip()]
+        except Exception:
+            pass
+        return ra
+
+    def _wiki_trung(self, muc_luc: dict, title: str):
+        """Trang đã có ứng với `title`, hoặc None. Hai tầng, theo đúng thứ tự tin cậy.
+
+        Tầng 1 khớp tuyệt đối sau chuẩn hoá - chắc chắn đúng, giữ nguyên từ bản cũ.
+
+        Tầng 2 khớp MỀM cho các biến tấu nhẹ ("Phễu 8+2" với "Phễu 8 + 2", thêm bớt một từ
+        phụ). Ngưỡng 0,88 đặt cao có chủ ý: chốt này CHẶN việc ghi, nên nhầm ở đây là nuốt mất
+        tri thức mới, tệ hơn là để lọt một trang trùng mà người dùng nhìn thấy và tự gộp.
+
+        RÀO SỐ HIỆU: hai tên chỉ khác nhau ở CON SỐ thì không bao giờ coi là một. "IFRS 7" với
+        "IFRS 9", "Nghị định 254" với "Nghị định 255", "GPT-4" với "GPT-5" giống nhau tới hơn
+        90% theo ký tự nhưng là hai thứ khác hẳn. Không có rào này thì khớp mềm sẽ âm thầm
+        nuốt đúng loại tài liệu mà người ta cần phân biệt nhất.
+        """
+        n = _norm_name(title)
+        if not n:
+            return None
+        if n in muc_luc:
+            return muc_luc[n]
+        import difflib
+        so_moi = set(re.findall(r"\d+", n))
+        for k, f in muc_luc.items():
+            if so_moi != set(re.findall(r"\d+", k)):
+                continue
+            if difflib.SequenceMatcher(None, n, k).ratio() >= 0.88:
+                return f
+        return None
 
     # ── 1 batch học ──
     async def run_once(self, brain: str, reason: str = "manual",
                        force_write: bool = False, caps_override: Optional[dict] = None) -> dict:
+        """One learning batch, scored: the scorecard (job_scorecard.py) learns from each batch which model is
+        enough for learning. A batch whose answer could not be read as the JSON asked for counts against the
+        model; an engine that would not start does not."""
+        import job_scorecard
+        res = None
+        try:
+            with job_scorecard.run("learn", "learn", "Tự học"):
+                res = await self._run_once_inner(brain, reason, force_write, caps_override)
+                return res
+        finally:
+            self._last_batch_end = time.time()
+            # A failed or stopped batch does not chain: Stop must stop, and a broken engine must not burn the queue.
+            # What is still queued waits for the owner's next turn.
+            if res and res.get("ok"):
+                self._after_batch()
+
+    def _after_batch(self) -> None:
+        """Start the batch an owner turn asked for while this one ran ("ghi nhớ giúp" written mid-batch), or the
+        rest of a conversation this digest had no room for. Chained to the batch that just ended, never to a clock."""
+        for brain, p in list(self._pending.items()):
+            if p.get("asked") or p.get("urgent"):
+                task = asyncio.create_task(self.start_batch(brain))
+                self._tasks.add(task)
+                task.add_done_callback(self._tasks.discard)
+
+    async def _run_once_inner(self, brain: str, reason: str = "manual",
+                              force_write: bool = False, caps_override: Optional[dict] = None) -> dict:
         """force_write=True (nút thủ công /reflect): ghi bất kể mode/rate, NHƯNG vẫn fail-closed
         qua git + secret-scan. caps_override: bộ capability riêng cho lần chạy (không lưu config)."""
+        import job_scorecard
+        _score = job_scorecard.active()
         if self.lock.locked():
-            return {"ok": False, "error": "Đang chạy batch khác"}
+            return {"ok": False, "error": localefmt.chu("Đang chạy batch khác", "Another batch is running")}
         async with self.lock:
             cfg = self.read_config()
             caps = caps_override or cfg.get("capabilities", {})
             # lấy pending convs của brain rồi clear
             async with self._pending_lock:
                 p = self._pending.pop(brain, None)
+                if p is not None:
+                    self._save_queue()
             convs = list(p["convs"]) if p and p.get("convs") else []
+            # A queue saved before 2026-12-15, or filled by any later path, never hands an account's chat to the batch.
+            convs = [c for c in convs if not self.other_account_conversation(c)]
             # Việc nền vừa chạy xong (enqueue_job) - nguyên liệu học ngang hàng với hội thoại.
             jobs = list(p.get("jobs") or []) if p else []
             if not convs and not jobs:
                 # manual run không có pending → lấy phiên mới nhất của brain
-                try:
-                    # channel="*": hội thoại với cộng sự (agent:/workflow:) cũng là hội thoại
-                    # của chủ - vòng tự học không được bỏ sót.
-                    recent = self.deps.sessions_store.list_sessions(limit=1, brain=brain, channel="*")
-                    convs = [recent[0]["id"]] if recent else []
-                except Exception:
-                    convs = []
+                convs = self.latest_owner_conversation(brain)
             if not convs and not jobs:
-                return {"ok": True, "summary": "Không có hội thoại để học."}
+                return {"ok": True, "summary": localefmt.chu("Không có hội thoại để học.", "No conversation to learn from.")}
 
-            digest = self._build_digest(brain, convs, jobs)
+            # Automatic batch: read each conversation from where the last batch stopped. A manual run keeps
+            # the old "last 12 messages" window (turns=None).
+            turns = ({sid: self._turns.pop((brain, sid), 0) for sid in convs} if p else None)
+            if turns is not None:
+                # A conversation with only short turns since the last batch never entered convs: drop its counter,
+                # or it stays on disk forever.
+                keep = (self._pending.get(brain) or {}).get("convs") or set()
+                for key in [k for k in self._turns if k[0] == brain and k[1] not in keep]:
+                    del self._turns[key]
+            digest = self._build_digest(brain, convs, jobs, turns)
+            if turns is not None and self._leftover:
+                # More than one batch can hold: the rest is queued again, marked `asked`, so the next batch starts
+                # as this one ends (_after_batch).
+                for sid, n in self._leftover.items():
+                    self._turns[(brain, sid)] = self._turns.get((brain, sid), 0) + n
+                async with self._pending_lock:
+                    q = self._pending.setdefault(brain, {"count": 0, "dense": False, "urgent": False,
+                                                         "last_ts": 0.0, "convs": set()})
+                    q["count"] += sum(self._leftover.values())
+                    q["convs"].update(self._leftover)
+                    q["asked"] = True
+                    self._save_queue()
+                self._leftover = {}
+            elif turns is not None:
+                self._save_queue()          # the turns this batch reads are no longer waiting
             if len(digest.strip()) < 40:
-                return {"ok": True, "summary": "Hội thoại quá ngắn, bỏ qua."}
+                return {"ok": True, "summary": localefmt.chu("Hội thoại quá ngắn, bỏ qua.",
+                                                             "The conversation is too short, skipped.")}
 
             prompt = self._build_prompt(caps, brain, digest)
+            if self.deps.learning_lessons:
+                # Lessons about HOW to learn (what the owner told Javis Core, later what Core concluded) go
+                # first: they decide what is worth writing down at all.
+                try:
+                    lessons = str(await asyncio.to_thread(self.deps.learning_lessons, brain) or "").strip()
+                except Exception:   # noqa: BLE001 - a broken lesson store must not stop learning
+                    lessons = ""
+                if lessons:
+                    prompt = lessons + "\n\n" + prompt
             out = await self._spawn_readonly(brain, prompt, cfg)
             if not out or out.startswith("__ERROR__"):
+                if _score:
+                    _score.fail(job_scorecard.CAUSE_OTHER, "phiên học không chạy được")
+                self.write_config(cfg)      # keep the tokens this failed session used in today's count
                 self._log(brain, "learn", f"fork lỗi/không phản hồi ({reason})", out[:200] if out else "")
-                return {"ok": False, "error": "Fork học lỗi: " + (out[:160] if out else "rỗng")}
+                return {"ok": False, "error": localefmt.chu("Fork học lỗi: ", "Learning fork failed: ")
+                        + (out[:160] if out else localefmt.chu("rỗng", "empty"))}
             manifest = _extract_json(out)
             if not manifest:
+                if _score:
+                    _score.fail(job_scorecard.CAUSE_MODEL, "trả lời không đúng khuôn JSON")
                 self._log(brain, "learn", f"không parse được manifest ({reason})", out[:300])
-                return {"ok": False, "error": "Không parse được JSON từ fork"}
+                return {"ok": False, "error": localefmt.chu("Không parse được JSON từ fork",
+                                                            "Could not parse JSON from the fork")}
 
             # verify skill (spawn thứ 2) chỉ khi có skill + (auto hoặc thủ công) + cap skill
             if caps.get("skill") and (cfg.get("mode") == "auto" or force_write) and (manifest.get("skills")):
@@ -1662,9 +2279,12 @@ class LearnFeature:
                 st["fork_count"] = int(st.get("fork_count", 0)) + 1
                 st["last_fork_ts"] = time.time()
 
-            # token ước lượng (thô) để đếm budget
-            st = cfg.setdefault("_state", {})
-            st["token_est"] = int(st.get("token_est", 0)) + (len(prompt) + len(out)) // 4
+            if reason == "auto":
+                # What min_turns_rule reads: did this automatic batch learn anything at all?
+                st = cfg.setdefault("_state", {})
+                learned = any(report.get(k) for k in ("facts", "wiki", "skills", "agents", "workflows", "tasks"))
+                st["yield"] = (list(st.get("yield") or []) + [1 if learned else 0])[-self.YIELD_KEEP:]
+            # token của lượt đã cộng ngay trong _spawn_readonly (usage thật của engine)
             cfg["last_run"] = time.time()
             summary = manifest.get("notes", "") or "Đã học."
             status = ("auto-ghi" if allow_write else ("dry-run" + (f" ({downgrade})" if downgrade else "")))
@@ -1682,12 +2302,21 @@ class LearnFeature:
                       + (f" task={report['tasks']}" if report.get("tasks") else "")
                       + (f" · commit {report['commit']}" if report.get("commit") else ""),
                       summary + ("\n\n**Bị chặn:** " + "; ".join(report["blocked"]) if report.get("blocked") else ""))
+            if _score:
+                _score.ok()
             return {"ok": True, "summary": summary, "report": report, "status": status}
 
     # ── CURATOR (định kỳ - bảo trì, KHÔNG xoá) ──
     async def run_curator(self, brain: str, reason: str = "scheduled") -> dict:
+        """The curator holds the same lock as a learning batch, so a batch asked for meanwhile starts as it ends."""
         if self.lock.locked():
-            return {"ok": False, "error": "Engine bận"}
+            return {"ok": False, "error": localefmt.chu("Engine bận", "Engine busy")}
+        try:
+            return await self._run_curator_inner(brain, reason)
+        finally:
+            self._after_batch()
+
+    async def _run_curator_inner(self, brain: str, reason: str) -> dict:
         async with self.lock:
             cfg = self.read_config()
             root = self.deps.brain_root(brain)
@@ -1738,7 +2367,8 @@ class LearnFeature:
             facts_dir = mem_dir / "facts"
             idx = mem_dir / "MEMORY.md"
             files = sorted(facts_dir.glob("*.md")) if facts_dir.is_dir() else []
-            text = idx.read_text(encoding="utf-8") if idx.exists() else ""
+            import memory_index_files
+            text = memory_index_files.all_index_text(mem_dir)   # MEMORY.md + secondary indexes (#934)
             # Bỏ qua fact ĐÃ BỊ THAY THẾ: kéo nó vào index là đúng thứ `_curator_retire_memory`
             # ngay dưới vừa gỡ ra, hai vòng curator sẽ đá nhau mãi mãi.
             missing = [f for f in files
@@ -1799,9 +2429,7 @@ class LearnFeature:
                     if _da_bi_thay(fp):
                         thay += 1
                         continue
-                    giu.append(_GACH_DAI.sub(r"\1 - ", dong))
-                else:
-                    giu.append(dong)
+                giu.append(_GACH_DAI.sub(r"\1 - ", dong))
             moi = "\n".join(giu).rstrip() + "\n"
             if moi == text:
                 return None
@@ -1816,14 +2444,21 @@ class LearnFeature:
     def _brain_last_active(self, brain: str) -> float:
         """Lần CUỐI người dùng thật sự trò chuyện trên brain này (epoch), 0 = không rõ.
 
-        Đọc memory/conversations/ (qua brain_memory_dir, đã gộp Memory/ nếu lệch chữ hoa)
-        chứ KHÔNG đọc mtime cả thư mục: chính curator ghi
+        Đọc <bộ nhớ>/conversations/ chứ KHÔNG đọc mtime cả thư mục: chính curator ghi
         Javis/learn-log mỗi vòng, nên lấy mtime thư mục là brain nào cũng "vừa mới hoạt
         động" - curator tự nuôi lý do để chạy tiếp trên brain đã bỏ.
+
+        Thử CẢ HAI cách viết vì brain cũ chưa migrate còn dùng `Memory/` hoa. Trước đây chỗ
+        này đóng đinh mỗi bản HOA, nên brain hiện đại (thư mục `memory/` thường) luôn trả 0.0
+        và bộ lọc "bỏ brain đã nguội" ngay dưới không bao giờ nổ - tức nó chết câm đúng cái
+        việc mà đoạn chú thích trên nói nó sinh ra để làm. Không gọi thẳng
+        `deps.brain_memory_dir` vì hàm đó TẠO thư mục, mà đây chỉ là phép dò.
         """
         try:
-            d = Path(self.deps.brain_memory_dir(brain)) / "conversations"
-            if not d.is_dir():
+            root = Path(self.deps.brain_root(brain))
+            d = next((root / t / "conversations" for t in ("memory", "Memory")
+                      if (root / t / "conversations").is_dir()), None)
+            if d is None:
                 return 0.0
             return max((f.stat().st_mtime for f in d.glob("*.md")), default=0.0)
         except Exception:
@@ -1924,21 +2559,24 @@ class LearnFeature:
             bs = set(cfg.get("brains") or []); bs.add(brain); cfg["brains"] = list(bs)
             self.write_config(cfg)
             return {"ok": True, "git": g, "config": cfg,
-                    "note": ("Đã git-init brain → auto-write an toàn/undo được." if g.get("ok")
-                             else "⚠ Chưa git được (thiếu git?). Tự học VẪN ghi file bình thường, "
-                                  "chỉ mất hoàn tác 1-chạm/sao lưu. " + str(g.get("error", "")))}
+                    "note": (localefmt.chu("Đã git-init brain → auto-write an toàn/undo được.",
+                                           "The brain is now a git repository → auto-write is safe and can be undone.")
+                             if g.get("ok")
+                             else localefmt.chu("⚠ Chưa git được (thiếu git?) → auto sẽ tự hạ dry-run. ",
+                                                "⚠ Could not set up git (git missing?) → auto falls back to dry-run. ")
+                             + str(g.get("error", "")))}
 
         @router.post("/learn/run-now")
         async def learn_run_now(brain: str = Form("brain")):
             if self.lock.locked():
-                return {"ok": False, "error": "Đang chạy"}
+                return {"ok": False, "error": localefmt.chu("Đang chạy", "Already running")}
             asyncio.create_task(self.run_once(brain, "manual"))
             return {"ok": True, "started": True}
 
         @router.post("/learn/curator-now")
         async def learn_curator_now(brain: str = Form("brain")):
             if self.lock.locked():
-                return {"ok": False, "error": "Đang chạy"}
+                return {"ok": False, "error": localefmt.chu("Đang chạy", "Already running")}
             asyncio.create_task(self.run_curator(brain, "manual"))
             return {"ok": True, "started": True}
 
@@ -1947,7 +2585,7 @@ class LearnFeature:
             return {"ok": True, "cancelled": cancel_all("learn") + cancel_all("curator")}
 
         @router.get("/learn/review")
-        async def learn_review(brain: str = Query("brain"), limit: int = Query(20)):
+        def learn_review(brain: str = Query("brain"), limit: int = Query(20)):
             """Danh sách commit học gần nhất (cho panel 'Javis đã tự học gì') + trạng thái git."""
             root = self.deps.brain_root(brain)
             return {"git_repo": git_brain.is_git_checkout(root),
@@ -1959,7 +2597,7 @@ class LearnFeature:
             return git_brain.revert_last_learn(self.deps.brain_root(brain))
 
         @router.get("/learn/log")
-        async def learn_log(brain: str = Query("brain"), limit: int = Query(15)):
+        def learn_log(brain: str = Query("brain"), limit: int = Query(15)):
             """Nhật ký học, mới nhất trước.
 
             Đọc tới khi ĐỦ `limit` mục chứ không cắt cứng ở 3 file như trước. Nhật ký ghi mỗi
@@ -1992,7 +2630,7 @@ class LearnFeature:
             return {"entries": entries[:want], "running": self.lock.locked()}
 
         @router.get("/learn/metrics")
-        async def learn_metrics(brain: str = Query("brain")):
+        def learn_metrics(brain: str = Query("brain")):
             cfg = self.read_config()
             root = self.deps.brain_root(brain)
             try:

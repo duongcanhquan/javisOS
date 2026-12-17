@@ -37,6 +37,9 @@ d = R.describe({ state: "off", auto: false, reason: "off", resume_at: base + 600
 check("off: noi moc mo lai va khong tu chay", d.text === "Hạn mức mở lại lúc 10:10. Không tự chạy lại." && d.showAuto && !d.auto);
 d = R.describe({ state: "off", auto: false, reason: "no_reset" }, base);
 check("no_reset: giai thich, KHONG co o tick (bat cung vo nghia)", /không nói lúc nào/.test(d.text) && !d.showAuto && d.showNow);
+d = R.describe({ state: "off", auto: false, reason: "partial" }, base);
+check("partial (0.354.0): het luot giua cau tra loi, chi co nut chay lai, khong o tick",
+  /giữa chừng/.test(d.text) && !d.showAuto && d.showNow && !d.busy);
 d = R.describe({ state: "off", auto: false, reason: "max_attempts", max_attempts: 3 }, base);
 check("max_attempts: noi da thu 3 lan", /3 lần/.test(d.text) && !d.showAuto);
 d = R.describe({ state: "off", auto: false, reason: "too_far", resume_at: base + 86400 * 3 }, base);
@@ -49,6 +52,9 @@ d = R.describe({ state: "done", done_at: base + 60 }, base);
 check("done: noi da chay lai luc may gio", d.text === "Đã chạy lại lúc 10:01." && !d.showNow);
 d = R.describe({ state: "cancelled" }, base);
 check("cancelled: giai thich vi tin moi", /tin mới/.test(d.text) && !d.showNow);
+// Stop in the chat drops the re-run too (server _stop_web_chat sends reason "stopped"): the card says so, not "new message".
+d = R.describe({ state: "cancelled", reason: "stopped" }, base);
+check("cancelled by Stop: says the turn was stopped", /bị dừng/.test(d.text) && !/tin mới/.test(d.text) && !d.showNow);
 d = R.describe({ state: "pending", resume_at: base + 600 }, base);
 check("pending (chua co khung resume): chi nhac moc, chua co nut", d.text === "Hạn mức mở lại lúc 10:10." && !d.showNow && !d.showAuto);
 d = R.describe(null, base);

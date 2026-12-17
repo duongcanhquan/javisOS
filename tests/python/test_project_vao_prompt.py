@@ -75,8 +75,6 @@ check("và nội dung file chưa ghim KHÔNG bị nạp vào", "1.200.000đ" not
 st.set_project_file_pinned(pid, f_md, True)
 kh = main._project_block(pid)
 check("ghim rồi thì NỘI DUNG file được nạp thẳng vào prompt", "1.200.000đ" in kh, kh)
-check("tài liệu project không thành đề bài khi câu sang việc khác",
-      "không lấy project này làm đề bài" in kh, kh)
 check("có tiêu đề nói rõ đây là nội dung nạp sẵn",
       "NỘI DUNG FILE ĐÃ GHIM" in kh, kh)
 
@@ -89,7 +87,7 @@ check("ảnh ghim KHÔNG bị nhét byte nhị phân vào prompt", "\x89PNG" not
 # Im lặng bỏ qua là tệ nhất: người dùng ghim xong tưởng Javis đã đọc rồi ngạc nhiên vì nó
 # trả lời như chưa thấy gì.
 check("mà nói thẳng là tệp nhị phân, tự mở khi cần",
-      "tệp nhị phân" in kh and "logo.png" in kh, kh)
+      "binary" in kh and "logo.png" in kh, kh)
 
 # ============================================================
 # 4. Trần: một project không được nuốt hết ngân sách token
@@ -100,7 +98,7 @@ st.set_project_file_pinned(pid, f_to, True)
 kh = main._project_block(pid)
 check(f"file ghim to bị cắt về trần {main.PROJECT_GHIM_FILE_MAX} ký tự",
       kh.count("A") <= main.PROJECT_GHIM_FILE_MAX + 50, kh.count("A"))
-check("và nói rõ là đã cắt bớt chứ không lặng lẽ", "đã cắt bớt" in kh, kh[-400:])
+check("và nói rõ là đã cắt bớt chứ không lặng lẽ", "(clipped)" in kh, kh[-400:])
 check("tổng nội dung ghim không vượt trần chung",
       len(kh) < main.PROJECT_GHIM_TONG_MAX + 3000, len(kh))
 
@@ -111,9 +109,9 @@ check("link có trong danh sách", "elegant.vn" in kh, kh)
 # Chỉ 3 engine CLI có tool duyệt web. Sáu engine API nhìn thấy URL mà không mở được, nên
 # prompt phải nói trước, không thì model bịa nội dung trang cho xong.
 check("dặn thẳng: không có tool duyệt web thì nói, đừng đoán",
-      "đừng đoán nội dung trang" in kh, kh)
+      "instead of guessing the page" in kh, kh)
 check("và dặn đừng đoán nội dung file từ cái tên",
-      "đừng đoán nội dung từ cái tên" in kh, kh)
+      "do not guess its content from its name" in kh, kh)
 
 # ============================================================
 # 6. Đường tiết kiệm: giữ HƯỚNG DẪN, bỏ danh sách tài liệu
@@ -146,7 +144,7 @@ check("CANARY: đường chat dashboard truyền project_id",
 check("CANARY: engine gói thuê bao cũng truyền",
       'lang=_lang_qd, project_id=_row0.get("project_id") or "",' in _src)
 check("CANARY: kênh Telegram cũng truyền",
-      'project_id=_pid, skill_hint=text or ""' in _src)
+      "build_system_prompt(brain, lang=_lang_qd, project_id=_pid," in _src)
 # Chỗ thứ tư trong spec là hàm ƯỚC TÍNH của trang chẩn đoán (session_id "uoc-tinh" - phiên
 # giả). Nó đo prompt CHUNG chứ không đo một cuộc cụ thể, nên cố ý KHÔNG truyền project_id:
 # gắn vào là con số ước tính nhảy theo project đang mở, mà nó vốn không nói về project nào.

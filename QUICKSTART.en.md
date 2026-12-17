@@ -1,15 +1,36 @@
 # Javis OS - Quick start
 
-*[Tiếng Việt](QUICKSTART.md) · **English***
+***English** · [Tiếng Việt](QUICKSTART.md) · [简体中文](docs/i18n/zh/QUICKSTART.md) · [Español](docs/i18n/es/QUICKSTART.md) · [日本語](docs/i18n/ja/QUICKSTART.md) · [हिन्दी](docs/i18n/hi/QUICKSTART.md) · [Português](docs/i18n/pt-BR/QUICKSTART.md) · [한국어](docs/i18n/ko/QUICKSTART.md) · [Русский](docs/i18n/ru/QUICKSTART.md) · [Deutsch](docs/i18n/de/QUICKSTART.md) · [Français](docs/i18n/fr/QUICKSTART.md) · [Bahasa Indonesia](docs/i18n/id/QUICKSTART.md) · [Türkçe](docs/i18n/tr/QUICKSTART.md)*
 
-Get Javis OS running in a few minutes. Full guides: [docs/](docs/README.md).
+Get Javis OS running in a few minutes. Full guides: [docs/en/](docs/en/README.md).
+
+## Personal computer (Windows, macOS) - download the installer
+
+Install Javis like any other app: download one file, open it, and you get a JAVIS OS icon to click every day. The installer checks what the computer is missing (Git, Python, Node, the AI brains) and installs only that.
+
+- **Windows 10/11:** download [JavisOS-Setup.exe](https://git.javisos.com/dl/desktop/JavisOS-Setup.exe), double-click it and press Next to the end. The install progress shows inside the Setup window itself, step by step (a few minutes), with no separate black window. When it is done there is a JAVIS OS icon on the Desktop and in the Start menu.
+- **macOS 11 or newer:** download [JavisOS-macOS.zip](https://git.javisos.com/dl/desktop/JavisOS-macOS.zip), open it, drag **JAVIS OS** into **Applications**, then open it from Launchpad. The app is not signed with an Apple Developer ID yet, so macOS blocks the first open: how to allow it is under "blocked" below. On the first open, JAVIS OS shows a window that installs what is missing (a few minutes; it may ask you to set a Javis admin account and for your Mac password once).
+
+Clicking the icon opens Javis in its own window (no address bar), Javis starts with the computer, and the in-app **Update** button works as usual. Your data lives in the `JavisOS` folder in your user folder; uninstalling the app keeps that folder.
+
+**Seeing a warning screen the first time is normal.** The Windows installer is code-signed (publisher: SignPath Foundation), but a newly published file has little download history yet, so the browser or Windows can still stop it the first time. The steps below let it through in a few clicks.
+
+What the installers change on your computer, who signs them and what Javis sends where: [Code signing policy](docs/code-signing-policy.md) · [Privacy policy](PRIVACY.md).
+
+If the download or the first open is blocked:
+- Edge or Chrome says "JavisOS-Setup.exe isn't commonly downloaded" and does not save the file: in the Downloads box, hover over that line, click the three dots, choose **Keep**, then **Show more** and **Keep anyway**.
+- Windows shows "Windows protected your PC": click **More info**, check that the publisher reads **SignPath Foundation**, then click **Run anyway**.
+- Your antivirus deletes the file: restore it from the antivirus quarantine (or allow it there), then open it again.
+- macOS says it cannot open the app: go to **System Settings → Privacy & Security**, scroll down, click **Open Anyway**, then open JAVIS OS again.
 
 ## Option 1 - Hostinger VPS (Docker Manager, one click)
+
+> 🛒 **No VPS yet?** [Get a Hostinger VPS here](https://www.hostinger.com?REFERRALCODE=JAVISOS). Docker Manager comes built in, so Javis installs in one click. Once it is ready, come back to the steps below.
 
 1. hPanel → VPS → **Docker Manager** → **Compose** → **Compose from URL**.
 2. Paste this URL:
    ```
-   https://raw.githubusercontent.com/duongcanhquan/javisOS/main/docker-compose.hostinger.yml
+   https://raw.githubusercontent.com/blogminhquy/javis-os/main/docker-compose.hostinger.yml
    ```
 3. (Optional, for HTTPS + a domain) set this in the **Environment** box:
    ```
@@ -19,9 +40,13 @@ Get Javis OS running in a few minutes. Full guides: [docs/](docs/README.md).
 4. **Deploy**. Wait 1-3 minutes. Open the app with the **Open** button (or `https://<DOMAIN_NAME>`).
 5. On first run the screen asks you to create an admin account. After that, sign in to Claude Code once inside the container terminal: `claude auth login --claudeai`.
 
-To update: press **Redeploy** in Docker Manager (image `:latest`, `pull_policy: always`). Brain data stays in the volume.
+VPS on **Ubuntu 26** or a plain OS without Hostinger's Traefik: paste the same link, `DOMAIN_NAME` may stay empty: **Open** moves you to `https://javis.srvXXXX.hstgr.cloud` or `https://srvXXXX.hstgr.cloud` (since 0.302.0). **Settings → Domain** says whether the link works yet. The bundled `javis-gateway` container issues HTTPS for `DOMAIN_NAME` when ports 80/443 are free (since 0.300.0); open ports 80 and 443 in the firewall.
+
+To update: press **⬆ Update now** in the app (Updates page), or **Redeploy** in Docker Manager (image `:latest`, `pull_policy: always`). Brain data stays in the volume.
 
 ## Option 2 - Docker on any machine or VPS
+
+> 🛒 **Need a VPS?** A [Hostinger VPS](https://www.hostinger.com?REFERRALCODE=JAVISOS) runs this option too.
 
 ```
 docker compose -f docker-compose.yml up -d
@@ -38,16 +63,16 @@ Open http://localhost:7777. For HTTPS through Caddy, add `-f docker-compose.http
 ## Once it is running
 
 - **Pick an engine/model**: the **Models** page (Claude Code, ChatGPT/Codex, Antigravity CLI, OpenRouter, OpenAI, Google Gemini, Anthropic API, Groq, DeepSeek, Ollama).
-- **Wire up connections** (POS, ads, calendar, Zalo...) so reports run on real numbers: the **Connections** page - see [docs/09](docs/09-mcp-va-so-lieu.md).
-- **Back the brain up to GitHub** so you do not lose data: the **Self-learning** page - see [docs/18](docs/18-sao-luu-github.md).
-- **Watch token spend**: the **Usage** page - see [docs/23](docs/23-muc-dung-token.md).
+- **Wire up connections** (POS, ads, calendar, Zalo...) so reports run on real numbers: the **Apps** page - see [docs/09](docs/en/09-connections-and-business-data.md).
+- **Back the brain up to GitHub** so you do not lose data: the **Self-learning** page - see [docs/18](docs/en/18-github-backup.md).
+- **Watch token spend**: the **Usage** page - see [docs/23](docs/en/23-usage-and-cost.md).
 
 ## Full documentation
 
-See [docs/README.md](docs/README.md) - a guide per feature (chat/voice, knowledge graph, skills, agents, workflows, recurring jobs, Kanban, self-learning, connections, Telegram, Zalo, plugins, security, backup...). Most pages are in Vietnamese; [docs/en/](docs/en/README.md) holds what has been translated so far.
+See [docs/en/README.md](docs/en/README.md) - a guide per feature (chat/voice, knowledge graph, skills, agents, workflows, recurring jobs, Kanban, self-learning, connections, Telegram, Zalo, plugins, security, backup...). The same guides in Vietnamese: [docs/README.md](docs/README.md).
 
 ## Common problems
 
-- **The in-app update button does nothing on Hostinger**: that is by design - on Hostinger use **Redeploy** in Docker Manager. The in-app button needs Watchtower, and Hostinger usually blocks the Docker socket.
+- **The in-app update button does not work on Hostinger**: it needs the bundled `javis-watchtower` container (included since 0.55.56). If the stack shows "Partially running", open that container's log; if it cannot be fixed, update with **Redeploy** in Docker Manager.
 - **ChatGPT/Codex says "model not supported"**: pick a valid Codex model on the Models page (e.g. `gpt-5.5`). Do not use `gpt-5-mini` or `gpt-4o` - those are API models and a Codex account cannot run them.
-- More: [docs/17 - Troubleshooting](docs/17-khac-phuc-su-co.md).
+- More: [docs/17 - Troubleshooting](docs/en/17-troubleshooting.md).

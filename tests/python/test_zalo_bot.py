@@ -24,6 +24,10 @@ from pathlib import Path
 import chatbot_store
 import zalo_bot
 from zalo_bot import MAX_TIN, ZaloBot
+import bot_gateway  # noqa: E402
+# These checks cover the tool trail and the status message, which show only while the owner's switch is on
+# (settings.chat.tool_trace, off by default since the inbox-draft change of 2026-12-01).
+bot_gateway.set_trace_source(lambda: True)
 
 loi = []
 
@@ -105,6 +109,24 @@ check("chưa biết tên mình thì không nhận bừa", not bot()._co_nhac_ten
 # gọi đúng tên - lỗi im lặng không ai dò ra.
 check("nhận hơi rộng là CỐ Ý (tên nối bằng khoảng trắng vẫn tính là được gọi)",
       b5._co_nhac_ten({"text": "Bot Shop VN cho hỏi giá"}))
+
+# #885: getMe only gives the handle; a group tag carries the display name, matched against the bot's Javis names.
+cfg = {"name": "Nori VQT Piano", "reply_policy": {"aliases": ["cô Nori"]}}
+b7 = bot(cfg_fn=lambda: cfg)
+b7.bot_username = "bot.baMmUmzw"
+check("#885: a tag by display name (Zalo's 'Bot ' prefix + Javis name) is a call",
+      b7._co_nhac_ten({"text": "@Bot Nori VQT Piano cho hỏi lịch học"}))
+check("#885: double spaces inside the tag still match", b7._co_nhac_ten({"text": "@Bot  Nori   VQT Piano ơi"}))
+check("#885: a tag by the exact Javis name or an owner alias is a call",
+      b7._co_nhac_ten({"text": "@Nori VQT Piano"}) and b7._co_nhac_ten({"text": "hỏi @cô Nori nhé"}))
+check("#885: the Javis name without '@' is not a tag (a person may share it)",
+      not b7._co_nhac_ten({"text": "Nori VQT Piano học hôm nay vui lắm"}))
+check("#885: a longer name glued on is not this bot", not b7._co_nhac_ten({"text": "@Bot Nori VQT PianoX"}))
+check("#885: the handle still works", b7._co_nhac_ten({"text": "bot.baMmUmzw ơi"}))
+cfg["name"] = "Bot Mai"
+check("#885: a rename on the Chatbot page applies at once, no double 'Bot'",
+      b7._co_nhac_ten({"text": "@Bot Mai ơi"}) and not b7._co_nhac_ten({"text": "@Bot Nori VQT Piano"}))
+check("#885: a broken config read keeps the handle path", bot(cfg_fn=lambda: 1 / 0)._co_nhac_ten({"text": "x"}) is False)
 
 
 # ---- 5. Chạy trọn một lượt với client HTTP giả ----
@@ -215,9 +237,14 @@ check("file không tồn tại thì báo đúng lý do", not ok and "không tồ
 
 # ---- 8. Kho bot: kênh là trường thật, nhưng KHÔNG đổi được sau khi tạo ----
 
-check("kho biết đúng hai kênh", chatbot_store.KENH == ("telegram", "zalo"))
+# 0.61.0: danh sách kênh gắn được bot đọc từ sổ đăng ký (server/channels), thứ tự là thứ tự sổ.
+# 0.64.80: Zalo cá nhân cũng gắn được bot (không token), nên ba kênh chứ không còn hai.
+check("kho biết đúng các kênh gắn được bot (0.71.0 thêm Slack, WhatsApp; 0.102.0 thêm Lark; 0.134.0 thêm Messenger; "
+      "0.448.0 thêm Threads; 0.459.0 thêm API nội bộ; rồi WeChat)",
+      set(chatbot_store.KENH) == {"telegram", "zalo", "zalo_personal", "zalo_oa", "messenger", "threads", "slack", "whatsapp",
+                                  "wechat", "lark", "api"})
 check("kênh lạ rơi về Telegram chứ không lưu nguyên",
-      chatbot_store._clean_kenh("messenger") == "telegram")
+      chatbot_store._clean_kenh("viber") == "telegram")
 check("kênh zalo được nhận", chatbot_store._clean_kenh("Zalo") == "zalo")
 check("channel KHÔNG nằm trong danh sách trắng sửa được",
       "channel" not in chatbot_store._PATCHABLE)
@@ -226,20 +253,31 @@ check("mỗi kênh có câu chỉ chỗ lấy token riêng",
       "BotFather" in chatbot_store.KENH_NGUON_TOKEN["telegram"])
 check("id cuộc chat Zalo (chuỗi hex) được nhận là id nhóm hợp lệ",
       chatbot_store._clean_groups("6ede9afa66b88fe6d6a9") == ["6ede9afa66b88fe6d6a9"])
+check("Zalo Bot group id with zgr- prefix is accepted (#875)",
+      chatbot_store._clean_groups("zgr-72749471121efb40a20f") == ["zgr-72749471121efb40a20f"])
+check("zgr- prefix alone or with non-hex is still rejected",
+      chatbot_store._clean_groups(["zgr-", "zgr-nothex!!", "zgr-12"]) == [])
 check("id nhóm Telegram (số âm) vẫn nhận như cũ",
       chatbot_store._clean_groups("-1001234567890") == ["-1001234567890"])
+check("danh sách nhóm không bị cắt ở 50 (spa có hàng trăm nhóm khách)",
+      len(chatbot_store._clean_groups([str(1000 + i) for i in range(120)])) == 120)
 
 
 # ---- 9. Bộ giám sát biết chọn lớp vận chuyển theo kênh ----
 
 _RT = (Path(SERVER) / "chatbot_runtime.py").read_text(encoding="utf-8")
-check("có bảng kênh -> lớp vận chuyển", '_LOP_KENH = {"telegram": TelegramBot, "zalo": ZaloBot}' in _RT)
-check("bật bot thì tra bảng đó chứ không ghim cứng TelegramBot", "Lop = _LOP_KENH.get(kenh)" in _RT)
+# 0.61.0: bảng kênh -> lớp vận chuyển nằm ở sổ đăng ký kênh, bộ giám sát chỉ tra sổ.
+import channels  # noqa: E402
+check("sổ đăng ký kênh cấp lớp vận chuyển cho từng kênh bot",
+      channels.module("telegram").Transport is not None and channels.module("zalo").Transport is not None)
+check("bật bot thì tra sổ chứ không ghim cứng TelegramBot",
+      "Lop = _lop_kenh(kenh)" in _RT and "channels.module(kenh)" in _RT)
 check("kênh không có lớp thì TỪ CHỐI kèm lý do", "chưa có lớp vận chuyển nào" in _RT)
 
 _MAIN = (Path(SERVER) / "main.py").read_text(encoding="utf-8")
-check("kiểm token hỏi ĐÚNG nền tảng theo kênh",
-      "bot-api.zaloplatforms.com/bot{tok}/getMe" in _MAIN)
+_ZB = (Path(SERVER) / "channels" / "zalo_bot.py").read_text(encoding="utf-8")
+check("kiểm token hỏi ĐÚNG nền tảng theo kênh (module kênh Zalo Bot tự hỏi getMe của Zalo)",
+      "bot-api.zaloplatforms.com/bot{token}/{method}" in _ZB and "async def verify_token" in _ZB)
 check("chặn trùng token xét theo TỪNG kênh",
       "channel=kenh" in _MAIN and "def token_owner(username: str, exclude_id: str = \"\", channel"
       in (Path(SERVER) / "chatbot_store.py").read_text(encoding="utf-8"))

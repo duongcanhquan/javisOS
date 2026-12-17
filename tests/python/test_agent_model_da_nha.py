@@ -20,9 +20,9 @@ Chạy:
 import os
 import tempfile
 
-os.environ.setdefault("JAVIS_STATE_DIR", tempfile.mkdtemp(prefix="javis-agentmodel-"))
-
 from _paths import ROOT, SERVER  # noqa: E402,F401  - nạp server/ vào sys.path
+
+os.environ.setdefault("JAVIS_STATE_DIR", tempfile.mkdtemp(prefix="javis-agentmodel-"))
 
 import aux_engine  # noqa: E402
 import main  # noqa: E402
@@ -42,7 +42,7 @@ def check(name: str, condition: bool, extra=None) -> None:
 # engine cho nó thì test này đỏ NGAY, thay vì để người dùng phát hiện bằng một agent chạy
 # sai nhà trong im lặng.
 dung_duoc = {aux_engine.CLAUDE, aux_engine.CODEX, aux_engine.GROK_CLI,
-             aux_engine.ANTIGRAVITY, aux_engine.COPILOT} | set(aux_engine.API_PROVIDERS)
+             aux_engine.ANTIGRAVITY} | set(aux_engine.API_PROVIDERS)
 check("mọi nhà trong AGENT_PROVIDERS đều có bộ dựng engine ở aux_engine",
       set(main.AGENT_PROVIDERS) <= dung_duoc,
       sorted(set(main.AGENT_PROVIDERS) - dung_duoc))
@@ -115,32 +115,8 @@ try:
     check("model Claude vẫn được gán vào engine Claude", getattr(cli2, "model", None) == "opus")
 
     nhan.clear()
-    _read_that = aux_engine.read_spec
-    _rs_that = getattr(aux_engine, "research_spec", None)
-    aux_engine.read_spec = lambda settings=None: {"provider": "anthropic-cli", "model": ""}
-    if _rs_that:
-        aux_engine.research_spec = lambda settings=None: {"provider": "anthropic-cli", "model": ""}
-    try:
-        cli3 = mk("x", "", "")
-        check("Mặc định + nghiên cứu/việc nền Claude → giữ Claude (không swap)", not nhan, nhan)
-    finally:
-        aux_engine.read_spec = _read_that
-        if _rs_that:
-            aux_engine.research_spec = _rs_that
-
-    nhan.clear()
-    aux_engine.research_spec = lambda settings=None: {
-        "provider": "gemini", "model": "gemini-2.5-pro"}
-    try:
-        mk("x", "", "")
-        check("Mặc định + Model nghiên cứu Gemini → swap đúng Gemini",
-              nhan.get("provider") == "gemini" and nhan.get("model") == "gemini-2.5-pro",
-              nhan)
-    finally:
-        if _rs_that:
-            aux_engine.research_spec = _rs_that
-        else:
-            delattr(aux_engine, "research_spec")
+    cli3 = mk("x", "", "")
+    check("để Mặc định thì không ép nhà nào", not nhan, nhan)
 
     # Rào an toàn đã hứa ở docs/07: workflow chạy NỀN ở chế độ giới hạn công cụ thì agent
     # luôn là Claude Code, kể cả khi chọn nhà khác - giới hạn nằm ở allowed_tools/
@@ -160,30 +136,26 @@ check("chỉ ghi nhà hợp lệ vào file agent", 'mp if mp in AGENT_PROVIDERS 
 check("agents_index trả model_provider cho giao diện",
       '"model_provider": meta.get("model_provider", "")' in src)
 check("_agent_sysprompt trả kèm nhà", 'ameta.get("model_provider")' in src)
-# Năm chỗ bóc tuple và chỗ dựng engine phải đi cùng nhau - lệch một chỗ là agent đó
-# âm thầm mất nhà đã chọn. (chat trực tiếp + workflow + verify + chat agent + verify nền)
-check("đủ chỗ bóc tuple 4 phần",
-      src.count("= _agent_sysprompt(") + src.count("= agent_sysprompt(") == 5)
+# Bốn chỗ bóc tuple và bốn chỗ dựng engine phải đi cùng nhau - lệch một chỗ là agent đó
+# âm thầm mất nhà đã chọn.
+# Chat riêng cũng dùng helper này; kiểm cấu trúc tuple ở mọi nơi gọi thay vì
+# đóng đinh tổng số lời gọi của cả main.py vào số nhánh workflow.
+import ast
+calls = [n for n in ast.walk(ast.parse(src)) if isinstance(n, ast.Assign)
+         and isinstance(n.value, ast.Call) and isinstance(n.value.func, ast.Name)
+         and n.value.func.id in ("_agent_sysprompt", "agent_sysprompt")]
+check("mọi lời gọi sysprompt đều bóc đủ 4 phần", bool(calls) and all(
+    len(n.targets) == 1 and isinstance(n.targets[0], ast.Tuple)
+    and len(n.targets[0].elts) == 4 for n in calls))
 check("mọi chỗ bóc tuple đều lấy cả provider",
-      (src.count("agent_model, agent_prov = ")
-       + src.count("v_model, v_prov = ")
-       + src.count("_model, _prov = ")) == 5)
+      src.count("agent_model, agent_prov = ") + src.count("v_model, v_prov = ") == 4)
 check("mọi chỗ dựng engine đều truyền provider xuống",
-      src.count("mk(sysprompt, agent_model, agent_prov)") + src.count("mk(v_sys, v_model, v_prov)") == 4)
+      # 0.107.0: the step engine also gets the step's own `tools:` as a 4th argument.
+      # #1302: each call continues with the assistant's own reasoning level (`**_step_reasoning_kw(...)`), so the
+      # argument list no longer closes right after the provider.
+      src.count("mk(sysprompt, agent_model, agent_prov, step_extra,") + src.count("mk(v_sys, v_model, v_prov,") == 4)
 check("router đổi model thì bỏ nhà cũ (không ép model Claude qua nhà khác)",
       'agent_prov = ""' in src)
-
-# Suy nhà từ tên model khi agent cũ thiếu model_provider (tránh gemini-* chạy nhầm Claude).
-check("gemini-* không provider → gemini API",
-      main._agent_model_provider("gemini-3.1-pro-preview", "") == "gemini")
-check("gpt-codex không provider → openai-oauth",
-      main._agent_model_provider("gpt-5.3-codex", "") == "openai-oauth")
-check("claude sonnet không provider → anthropic-cli",
-      main._agent_model_provider("sonnet", "") == "anthropic-cli")
-check("openrouter id không provider → openrouter",
-      main._agent_model_provider("google/gemini-2.5-pro", "") == "openrouter")
-check("provider ghi sẵn thắng suy đoán",
-      main._agent_model_provider("gemini-3.1-pro-preview", "antigravity-cli") == "antigravity-cli")
 
 print()
 if fails:

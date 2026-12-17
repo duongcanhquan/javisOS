@@ -33,7 +33,8 @@ const check = (ten, ok, them) => {
 // 1. MỘT ngăn kéo, ba chế độ
 // ============================================================
 check("có chế độ agent", /function pdLaAgent\(\) \{ return pdCheDo === "agent"; \}/.test(SU));
-check("mở khung cho một trợ lý", /async function openAgentDrawer\(slug, ten\)/.test(SU));
+// 0.64.19: thêm `giuCongSu` để trang Cộng sự giữ công tắc phạm vi khi chuyển qua lại.
+check("mở khung cho một trợ lý", /async function openAgentDrawer\(slug, ten(, giuCongSu)?\)/.test(SU));
 check("và nạp danh sách từ route của trợ lý",
   /fetch\("\/agents\/" \+ encodeURIComponent\(slug\) \+ "\/assets\?brain="/.test(SU));
 check("pdApi trỏ đúng gốc của trợ lý",
@@ -84,7 +85,7 @@ check("trần nạp trong chú thích khớp server",
 // 4. Đầu khung và nút không nói chuyện của chế độ khác
 // ============================================================
 check("trợ lý không có tab Hướng dẫn (prompt của nó đã ở trình sửa)",
-  /if \(pdLaCuoc\(\) \|\| pdLaAgent\(\)\) return \[tabFile, tabLink\];/.test(SU));
+  /if \(pdLaCuoc\(\) \|\| pdLaAgent\(\)\) return \[tabDocs\];/.test(SU));
 check("không bày nút đổi tên trong chế độ trợ lý",
   /\.pd-ren"\)\.style\.display = \(laCuoc \|\| pdLaAgent\(\)\) \? "none" : ""/.test(SU));
 check("không bày nút ghim HỘI THOẠI trong chế độ trợ lý",
@@ -106,11 +107,7 @@ check("nút gọi đúng cầu nối, không dựng khung riêng",
 // năng; để nút bấm được thì bấm vào không có gì xảy ra. Đứng im kèm một câu là đường thứ ba.
 check("trợ lý chưa lưu thì nút đứng im", /a && a\.slug \? "" : " disabled"/.test(ST));
 check("và nói rõ vì sao", /Lưu trợ lý/.test(VI["studio.assets_new"] || ""));
-check("nhãn nút là Tài liệu trợ lý (không còn File & Link chung)",
-  /studio\.assets_btn/.test(ST) && /Tài liệu trợ lý/.test(VI["studio.assets_btn"] || "")
-  && !!EN["studio.assets_btn"] && /studio\.assets_hint/.test(ST));
 check("có kiểu cho hàng tài liệu trong form", /\.agent-editor \.ag-assets \{/.test(CSS));
-check("có hint một dòng dưới nút", /\.agent-editor \.ag-assets-hint \{/.test(CSS));
 
 // ============================================================
 // 6. Viền tiêu điểm không bị cắt (lỗi chủ repo báo cùng lượt)

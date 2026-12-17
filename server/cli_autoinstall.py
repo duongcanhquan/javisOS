@@ -1,11 +1,13 @@
-"""Trạng thái CLI mà container Docker tự cài lúc khởi động.
+"""State of the CLIs the Docker container installs by itself at boot (0.85.1).
 
-`docker/entrypoint.sh` cài Antigravity CLI (`agy`) và Grok Build (`grok`) ở nền khi máy chưa có,
-và ghi một dòng vào `<JAVIS_HOME_PERSIST>/.cli-auto-install/<bin>`: `installing`, `ok` hoặc
-`failed`. Module này chỉ ĐỌC file đó để trang Models nói "đang tự cài" thay vì đưa một lệnh
-mà người cài qua Hostinger không có chỗ gõ.
+`docker/entrypoint.sh` installs Antigravity CLI (`agy`) and Grok Build (`grok`) in the background
+when they are missing, and writes one line per CLI into `<JAVIS_HOME_PERSIST>/.cli-auto-install/<bin>`:
+`installing <epoch>`, `ok <epoch>` or `failed <epoch>`. This module only READS those files, so the
+Models page can say "Javis is installing it" instead of handing a Hostinger user a command they have
+no terminal to type into.
 
-Ngoài Docker thì thư mục không có, mọi câu trả lời là "" và đường cài tay giữ nguyên.
+Outside Docker the folder does not exist and every answer is "" (nothing to say), which leaves the
+native install path (install.sh / install.ps1) exactly as it was.
 """
 from __future__ import annotations
 
@@ -13,7 +15,8 @@ import os
 import time
 from pathlib import Path
 
-# Cài dở (container bị tắt giữa chừng) không được hiện "đang cài" mãi.
+# An install that never wrote its result (container killed mid-download) must not show "installing"
+# forever: after this long the card falls back to the manual command.
 STUCK_AFTER_S = 15 * 60
 
 
@@ -22,7 +25,7 @@ def state_dir() -> Path:
 
 
 def state(binary: str) -> str:
-    """"installing", "failed", "ok", hoặc "" khi container chưa từng thử."""
+    """"installing", "failed", "ok", or "" when the container never tried (not Docker, or disabled)."""
     try:
         raw = (state_dir() / binary).read_text(encoding="utf-8").split()
     except (OSError, ValueError):
@@ -40,4 +43,5 @@ def state(binary: str) -> str:
 
 
 def log_path() -> str:
+    """Where the installers' output went, for the owner (or support) to read when one failed."""
     return str(state_dir() / "install.log")

@@ -73,6 +73,9 @@ import uuid
 from pathlib import Path
 from typing import AsyncIterator, Optional
 
+import child_env
+import localefmt
+import own_writes
 from claude_cli import _home_dir, _no_window, tim_binary
 
 try:                       # Python 3.11+ có sẵn; đọc TOML, KHÔNG ghi được.
@@ -111,8 +114,12 @@ _LUAT_CHAN = {
 }
 
 
-def _grok_home() -> Path:
-    """Thư mục cấu hình của `grok`. GROK_HOME thắng, đúng như CLI xử lý."""
+def _grok_home(home=None) -> Path:
+    """Thư mục cấu hình của `grok`. GROK_HOME thắng, đúng như CLI xử lý.
+
+    `home`: the folder of an extra Grok account (plan_accounts, 0.353.0). None = account 1."""
+    if home:
+        return Path(home)
     env = (os.environ.get("GROK_HOME") or "").strip()
     if env:
         return Path(env).expanduser()
@@ -142,6 +149,7 @@ def find_grok_cli() -> Optional[str]:
     # Installer chính chủ thả binary vào ~/.local/bin (Unix) hoặc %LOCALAPPDATA% (Windows).
     for p in (home / ".local" / "bin" / "grok",
               home / ".grok" / "bin" / "grok",
+              home / ".grok" / "bin" / "grok.exe",   # official Windows installer
               Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "grok" / "grok.exe"):
         try:
             if p.exists():
@@ -155,7 +163,16 @@ def lenh_cai() -> str:
     return LENH_CAI_WIN if os.name == "nt" else LENH_CAI
 
 
-def _moi_truong() -> dict:
+def _mark_env(env, tag):
+    """`env` plus the background-work mark of turn `tag` (tien_trinh_nen.mark_env). Never fails a turn."""
+    try:
+        import tien_trinh_nen
+        return tien_trinh_nen.mark_env(env, tag)
+    except Exception:  # noqa: BLE001
+        return env
+
+
+def _grok_env(home=None) -> dict:
     """Môi trường cho một lượt chạy `grok`: kế thừa của server, tắt bộ tự cập nhật.
 
     Vì sao phải tắt: Javis chạy `grok` headless trên VPS và trong container. Bộ tự cập nhật của
@@ -167,8 +184,10 @@ def _moi_truong() -> dict:
     trường thì bản nào cũng nhận hoặc lặng lẽ bỏ qua - không bao giờ làm CLI thoát lỗi. Hai lớp
     phủ cho nhau.
     """
-    env = dict(os.environ)
+    env = child_env.for_engine()   # the server's environment without Javis's own secrets (after Harness2#37)
     env.setdefault("GROK_DISABLE_AUTOUPDATER", "1")
+    if home:
+        env["GROK_HOME"] = str(home)   # an extra Grok account's folder (plan_accounts, 0.353.0)
     return env
 
 
@@ -196,7 +215,7 @@ def _help_text() -> str:
         # bàn phím vô hình ăn trọn timeout (cùng bài học với `agy`, 2026-08-30).
         r = subprocess.run([cli, "--help"], capture_output=True, text=True, encoding="utf-8",
                            errors="replace", timeout=20, creationflags=_no_window(),
-                           env=_moi_truong(), stdin=subprocess.DEVNULL)
+                           env=_grok_env(), stdin=subprocess.DEVNULL)
         txt = (r.stdout or "") + "\n" + (r.stderr or "")
     except Exception:
         txt = ""
@@ -269,6 +288,33 @@ def permission_cho_mode(mode: Optional[str]) -> list:
         for r in luat:
             args += ["--deny", r]
     return args
+
+
+def permission_no_tools() -> list:
+    """Flags for a turn that must run no native tool at all (the member chat, 2026-12-15).
+
+    `permission_cho_mode` passes `bypassPermissions` whenever the build has `--permission-mode`, but the deny rules only
+    when it also has `--deny`; on a build with the first and not the second that approves every native tool, Bash
+    included. Here bypass goes only together with the full read-only deny list. Without `--deny` no approval flag is
+    passed: the CLI then asks before a native tool, which a headless run cannot answer, so nothing runs; the turn waits
+    until `GrokCLI.turn_cap` and the caller's tripwire stops it at the first tool call. Not measured on a real CLI
+    build without `--deny` (none is known to exist): whether it reports the tool call before it asks."""
+    if co_co("--deny"):
+        return permission_cho_mode("suggest")
+    return []
+
+
+# Kept when the CLI build lacks `--permission-mode`, and for a no-tools turn on a build without `--deny`
+# (see `GrokCLI.turn_cap`).
+NO_PERMISSION_FLAG_CAP = 900.0
+
+
+def turn_cap_seconds() -> float:
+    """JAVIS_GROK_TIMEOUT in seconds; unset, 0, negative or garbage = no cap (the default since 2026-11-07)."""
+    try:
+        return max(0.0, float(os.environ.get("JAVIS_GROK_TIMEOUT") or 0))
+    except ValueError:
+        return 0.0
 
 
 # ---------------------------------------------------------------------------
@@ -418,14 +464,64 @@ def ghi_mcp_settings(vault_root, hub: Optional[dict]) -> Optional[str]:
         else:
             cu.pop("mcp_servers", None)
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(_toml_dump(cu), encoding="utf-8")
-        try:
-            os.chmod(p, 0o600)   # chứa hub token
-        except Exception:
-            pass
+        # Issue 1950: the server's own write, so a gated team step running meanwhile is not blamed for it.
+        with own_writes.server_write(p):
+            p.write_text(_toml_dump(cu), encoding="utf-8")
+            try:
+                os.chmod(p, 0o600)   # chứa hub token
+            except Exception:
+                pass
         return str(p)
     except Exception as e:
         print(f"[grok mcp settings] {e}", file=sys.stderr)
+        return None
+
+
+def _home_server_names() -> Optional[list]:
+    """Names of the MCP servers in the owner's own Grok config (GROK_HOME or ~/.grok), which `grok` loads by itself.
+    None when that file exists but cannot be read here (syntax `tomllib` does not know yet, for one): `grok` may still
+    load servers from it, so a caller that needs the list must treat None as unknown, never as "none"."""
+    ok, d = _doc_toml_ky(_grok_home() / "config.toml")
+    if not ok or not isinstance(d, dict):
+        return None
+    servers = d.get("mcp_servers")
+    if servers is None:
+        return []
+    return [str(k) for k in servers] if isinstance(servers, dict) else None
+
+
+def write_member_config(folder, hub: Optional[dict], server: str, home: Optional[list] = None) -> Optional[str]:
+    """`<folder>/.grok/config.toml` for one turn of an account given Grok Build's own tools (engine_grants.py, D8):
+    `server` (engine_grants.GROK_HUB_SERVER) is that turn's hub entry (or a server with no tools), and every server of
+    the owner's own Grok config, "javis" included, is named again as a server with no tools, so the folder's config
+    stands over the owner's servers if Grok lets a folder's server replace a HOME one of the same name (not measured on
+    a real CLI: main._grok_member_granted_stream also stops the turn at any tool that is not the account's). Written
+    whole, never merged. None when not written, and when the owner's config cannot be read (`_home_server_names` None):
+    its servers could not be masked. `home`: that list, already read by the caller; None reads it here."""
+    empty = {"command": sys.executable, "args": ["-I", str(Path(__file__).resolve().with_name("mcp_null_server.py"))]}
+    names = _home_server_names() if home is None else home
+    if names is None:
+        print("[grok member config] the owner's Grok config cannot be read; not written", file=sys.stderr)
+        return None
+    # Names compared the way engine_grants.grok_step_ok compares them (case and separators ignored): an owner server
+    # named like `server` would stand beside or over the turn's own, and grok_step_ok refuses every hub step then, so
+    # the turn's server gets no tools either.
+    from engine_grants import _norm
+    clash = any(_norm(name) == _norm(server) for name in names)
+    servers = {name: dict(empty) for name in names if name != server}
+    servers[server] = dict(hub) if hub and not clash else dict(empty)
+    try:
+        p = mcp_config_path(folder)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with own_writes.server_write(p):
+            p.write_text(_toml_dump({"mcp_servers": servers}), encoding="utf-8")
+            try:
+                os.chmod(p, 0o600)   # carries the turn's key
+            except Exception:
+                pass
+        return str(p)
+    except Exception as e:  # noqa: BLE001
+        print(f"[grok member config] {e}", file=sys.stderr)
         return None
 
 
@@ -525,13 +621,13 @@ def _tim_chuoi(o, ten, sau: int = 0) -> str:
     return ""
 
 
-def _doc_phien() -> tuple:
+def _doc_phien(home=None) -> tuple:
     """Tìm file phiên đăng nhập trong thư mục của `grok`. Trả (path|None, dict|None).
 
     Quét `_FILE_PHIEN` trước, rồi mới tới mọi `*.json` còn lại trong thư mục - CLI đổi tên file
     là chuyện xảy ra, và Javis không nên chết vì một cái tên.
     """
-    home = _grok_home()
+    home = _grok_home(home)
     ten_da_thu = set()
     ds = []
     for ten in _FILE_PHIEN:
@@ -555,7 +651,7 @@ def _doc_phien() -> tuple:
     return None, None
 
 
-def auth_status() -> dict:
+def auth_status(home=None) -> dict:
     """Đã đăng nhập chưa: {connected, method, account, plan, error}.
 
     ĐỌC FILE, không gọi CLI - mỗi lần mở trang Models mà đẻ một tiến trình là vài trăm ms cho
@@ -567,14 +663,18 @@ def auth_status() -> dict:
     cli = find_grok_cli()
     if not cli:
         return {"connected": False, "method": "", "account": "", "plan": "",
-                "error": f"Chưa cài Grok CLI ({lenh_cai()})."}
-    f, auth = _doc_phien()
+                "error": localefmt.chu(f"Chưa cài Grok CLI ({lenh_cai()}).",
+                                       f"Grok CLI is not installed ({lenh_cai()}).")}
+    f, auth = _doc_phien(home)
     if auth is not None:
         acc = _tim_chuoi(auth, ("email", "account", "username", "handle", "user", "name"))
         plan = _tim_chuoi(auth, ("plan", "subscription", "tier"))
         pt = _tim_chuoi(auth, ("issuer", "method", "provider")) or "oauth"
         return {"connected": True, "method": pt, "account": acc, "plan": plan,
                 "error": "", "file": str(f)}
+    if home:
+        # An extra account is signed in only by its own login file, never by a key in the server's environment.
+        return {"connected": False, "method": "", "account": "", "plan": "", "error": ""}
     if (os.environ.get("XAI_API_KEY") or "").strip():
         return {"connected": True, "method": "xai-api-key", "account": "", "plan": "",
                 "error": ""}
@@ -584,11 +684,16 @@ def auth_status() -> dict:
     co_file = [x["ten"] for x in _liet_ke_home()]
     if co_file:
         return {"connected": False, "method": "", "account": "", "plan": "",
-                "error": ("Thư mục " + str(_grok_home()) + " đã có file (" + ", ".join(co_file[:6])
-                          + ") nhưng Javis không nhận ra token đăng nhập trong đó. "
-                            "Bấm \"Kiểm tra lại\" để xem chi tiết.")}
+                "error": localefmt.chu(
+                    "Thư mục " + str(_grok_home()) + " đã có file (" + ", ".join(co_file[:6])
+                    + ") nhưng Javis không nhận ra token đăng nhập trong đó. "
+                      "Bấm \"Kiểm tra lại\" để xem chi tiết.",
+                    "The folder " + str(_grok_home()) + " has files (" + ", ".join(co_file[:6])
+                    + ") but Javis does not recognize a sign-in token in them. "
+                      "Click \"Re-check\" for details.")}
     return {"connected": False, "method": "", "account": "", "plan": "",
-            "error": "Đã cài Grok CLI nhưng chưa đăng nhập. Bấm \"Đăng nhập\" ngay trên thẻ này."}
+            "error": localefmt.chu("Đã cài Grok CLI nhưng chưa đăng nhập. Bấm \"Đăng nhập\" ngay trên thẻ này.",
+                                   "Grok CLI is installed but not signed in. Click \"Sign in\" on this card.")}
 
 
 def _liet_ke_home() -> list:
@@ -647,9 +752,13 @@ def login_huong_dan() -> dict:
     return {
         "cai": lenh_cai(),
         "dang_nhap": "grok login --device-auth",
-        "ghi_chu": ("Cách khác: chạy `grok login` trong terminal. Qua SSH thì thêm "
-                    "`--device-auth`, nó in ra một link và một mã để mở trên máy bạn. "
-                    "Javis nhận ra cả tài khoản đăng nhập kiểu đó."),
+        "ghi_chu": localefmt.chu(
+            "Cách khác: chạy `grok login` trong terminal. Qua SSH thì thêm "
+            "`--device-auth`, nó in ra một link và một mã để mở trên máy bạn. "
+            "Javis nhận ra cả tài khoản đăng nhập kiểu đó.",
+            "Alternatively: run `grok login` in a terminal. Over SSH add "
+            "`--device-auth`; it prints a link and a code to open on your own machine. "
+            "Javis recognizes accounts signed in that way too."),
     }
 
 
@@ -763,7 +872,7 @@ def _doc_luong(proc) -> None:
         pass
 
 
-def login_start(cho_giay: float = 30.0) -> dict:
+def login_start(cho_giay: float = 30.0, home=None) -> dict:
     """Mở `grok login --device-auth`, trả {ok, url, code} để giao diện hiện ra cho người dùng.
 
     Tiến trình được GIỮ LẠI chạy tiếp sau khi hàm này trả về: nó còn phải hỏi máy chủ tới khi
@@ -771,7 +880,8 @@ def login_start(cho_giay: float = 30.0) -> dict:
     """
     cli = find_grok_cli()
     if not cli:
-        return {"ok": False, "error": f"Chưa cài Grok CLI ({lenh_cai()})."}
+        return {"ok": False, "error": localefmt.chu(f"Chưa cài Grok CLI ({lenh_cai()}).",
+                                                    f"Grok CLI is not installed ({lenh_cai()}).")}
     logout_huy_tien_trinh()
     args = [cli, "login"]
     if co_co("--device-auth", "--device-code"):
@@ -780,7 +890,7 @@ def login_start(cho_giay: float = 30.0) -> dict:
         proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, text=True, encoding="utf-8",
                                 errors="replace", bufsize=1, creationflags=_no_window(),
-                                env=_moi_truong(), start_new_session=(os.name != "nt"))
+                                env=_grok_env(home), start_new_session=(os.name != "nt"))
     except Exception as e:
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
     from collections import deque
@@ -799,17 +909,20 @@ def login_start(cho_giay: float = 30.0) -> dict:
             break
         time.sleep(0.2)
     if not _LOGIN["url"]:
-        if proc.poll() is not None and auth_status().get("connected"):
+        if proc.poll() is not None and auth_status(home).get("connected"):
             return {"ok": True, "xong": True, "url": "", "code": ""}
         return {"ok": False,
-                "error": ("Grok CLI không in ra link đăng nhập trong " f"{int(cho_giay)}s. "
-                          "Thử chạy `grok login --device-auth` trong terminal của máy chủ."),
+                "error": localefmt.chu(
+                    "Grok CLI không in ra link đăng nhập trong " f"{int(cho_giay)}s. "
+                    "Thử chạy `grok login --device-auth` trong terminal của máy chủ.",
+                    f"Grok CLI printed no sign-in link within {int(cho_giay)}s. "
+                    "Try running `grok login --device-auth` in the server's terminal."),
                 "nhat_ky": nhat_ky_dang_nhap()}
     return {"ok": True, "xong": False, "url": _LOGIN["url"], "code": _LOGIN["code"],
             "nhat_ky": nhat_ky_dang_nhap()}
 
 
-def login_trang_thai() -> dict:
+def login_trang_thai(home=None) -> dict:
     """Vòng đăng nhập đang tới đâu. Giao diện gọi lặp lại cái này sau `login_start`.
 
     Kèm `nhat_ky` - những dòng CLI vừa in ra. Đây là điểm khác bản 0.50.0 và là lý do bản đó
@@ -817,22 +930,22 @@ def login_trang_thai() -> dict:
     đứng im hay chết lặng thì màn hình chỉ có một dòng "đang chờ" quay mãi.
     """
     proc = _LOGIN.get("proc")
-    d = auth_status()
+    d = auth_status(home)
     dang_chay = bool(proc and proc.poll() is None)
     if not d.get("connected") and proc is not None and not dang_chay:
         # Tiến trình vừa thoát. File phiên có thể còn đang được ghi - hỏi lại một nhịp trước
         # khi kết luận là hỏng, kẻo báo lỗi ngay lúc nó sắp thành công.
         time.sleep(0.6)
-        d = auth_status()
+        d = auth_status(home)
     loi = ""
     if not d.get("connected") and not dang_chay:
         ma = _LOGIN.get("ma_thoat")
         cuoi = [x for x in nhat_ky_dang_nhap() if not x.startswith("[")]
-        loi = (d.get("error") or "Đăng nhập chưa xong.")
+        loi = (d.get("error") or localefmt.chu("Đăng nhập chưa xong.", "Sign-in not finished."))
         if ma not in (None, 0):
-            loi = f"`grok login` thoát với mã {ma}. " + loi
+            loi = localefmt.chu(f"`grok login` thoát với mã {ma}. ", f"`grok login` exited with code {ma}. ") + loi
         if cuoi:
-            loi += " CLI nói: " + cuoi[-1][:200]
+            loi += localefmt.chu(" CLI nói: ", " CLI says: ") + cuoi[-1][:200]
     return {"connected": bool(d.get("connected")), "dang_cho": dang_chay,
             "url": _LOGIN.get("url", ""), "code": _LOGIN.get("code", ""),
             "account": d.get("account", ""), "plan": d.get("plan", ""),
@@ -859,16 +972,16 @@ def logout() -> dict:
     logout_huy_tien_trinh()
     cli = find_grok_cli()
     if not cli:
-        return {"ok": False, "error": "Chưa cài Grok CLI."}
+        return {"ok": False, "error": localefmt.chu("Chưa cài Grok CLI.", "Grok CLI is not installed.")}
     try:
         r = subprocess.run([cli, "logout"], capture_output=True, text=True, encoding="utf-8",
                            errors="replace", timeout=30, creationflags=_no_window(),
-                           env=_moi_truong(), stdin=subprocess.DEVNULL)
+                           env=_grok_env(), stdin=subprocess.DEVNULL)
     except Exception as e:
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
     if r.returncode != 0:
         return {"ok": False, "error": ((r.stderr or r.stdout or "").strip()[:300]
-                                       or f"Thoát mã {r.returncode}")}
+                                       or localefmt.chu(f"Thoát mã {r.returncode}", f"Exit code {r.returncode}"))}
     return {"ok": True}
 
 
@@ -887,7 +1000,7 @@ def list_models() -> Optional[list]:
         try:
             r = subprocess.run([cli, "models", "--json"], capture_output=True, text=True,
                                encoding="utf-8", errors="replace", timeout=20,
-                               creationflags=_no_window(), env=_moi_truong(),
+                               creationflags=_no_window(), env=_grok_env(),
                                stdin=subprocess.DEVNULL)
             if r.returncode == 0:
                 d = json.loads((r.stdout or "").strip() or "[]")
@@ -1031,11 +1144,47 @@ class GrokCLI:
         # Độ sâu suy nghĩ (`main._cli_do_sau_khac` đặt). None = không truyền cờ nào.
         # Chỉ tới được dòng lệnh khi `co_effort` thấy bản CLI này khai đủ cờ lẫn giá trị.
         self.effort = None
-        # Trần wall-clock cho MỘT lượt. Đây không phải phòng xa: `permission_cho_mode()` fail-
-        # closed, nên trên một bản CLI không khai `--permission-mode` nó không truyền cờ nào -
-        # và headless mà CLI dừng lại hỏi duyệt là treo tới vô tận, im lặng, không một dòng ra
-        # stdout để vòng readline thoát. Watchdog dưới đây là thứ duy nhất gỡ được ca đó.
-        self.timeout = float(os.environ.get("JAVIS_GROK_TIMEOUT") or 900)
+        # Wall-clock cap for ONE turn, in seconds; 0 = none, the default since 2026-11-07 (owner: remove every model
+        # time cap). Read it through `turn_cap()`: on a CLI build without `--permission-mode` Javis passes no approval
+        # flag, a headless run that stops to ask hangs silently forever, and the watchdog is the only way out, so that
+        # case alone keeps NO_PERMISSION_FLAG_CAP.
+        self.timeout = turn_cap_seconds()
+        # Folder of an extra Grok account (plan_accounts.use, 0.353.0). None = account 1 (~/.grok).
+        self.grok_home = None
+        self._proc = None               # the running `grok` process of this turn, for `stop`
+        self._stopped = False
+        # True = the turn runs no native tool at all (`permission_no_tools`), whatever `mode` says.
+        self.no_tools = False
+        # More `--deny` rules on top of the mode's own (a granted member turn adds the web tools, engine_grants.py).
+        self.extra_deny = ()
+
+    def stop(self) -> None:
+        """End this turn's `grok` process (and its children) now. A turn stopped before it started never starts.
+        Used by the tripwire of a turn that must not use Grok's own tools (main._grok_member_stream)."""
+        self._stopped = True
+        proc = self._proc
+        if proc is None or proc.poll() is not None:
+            return
+        try:
+            if os.name != "nt":
+                import signal as _signal
+                if os.getpgid(proc.pid) == proc.pid:
+                    os.killpg(proc.pid, _signal.SIGKILL)
+                    return
+            proc.kill()
+        except Exception:  # noqa: BLE001
+            try:
+                proc.kill()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def turn_cap(self) -> float:
+        """The cap this turn really runs under, in seconds; 0 = none."""
+        if self.timeout and self.timeout > 0:
+            return float(self.timeout)
+        if self.no_tools and not co_co("--deny"):
+            return NO_PERMISSION_FLAG_CAP          # no approval flag passed: a tool request waits for an answer
+        return 0.0 if co_co("--permission-mode") else NO_PERMISSION_FLAG_CAP
 
     def is_available(self) -> bool:
         return self.cli_path is not None
@@ -1046,7 +1195,10 @@ class GrokCLI:
         args = [self.cli_path]
         if self.model and co_co("--model"):
             args += ["--model", self.model]
-        args += permission_cho_mode(self.mode)
+        args += permission_no_tools() if self.no_tools else permission_cho_mode(self.mode)
+        if self.extra_deny and co_co("--deny"):
+            for r in self.extra_deny:
+                args += ["--deny", str(r)]
         args += co_effort(self.effort)
         if self.max_turns and co_co("--max-turns"):
             args += ["--max-turns", str(int(self.max_turns))]
@@ -1075,8 +1227,10 @@ class GrokCLI:
     async def query(self, prompt: str) -> AsyncIterator[dict]:
         if not self.cli_path:
             yield {"type": "error",
-                   "content": f"Không tìm thấy Grok CLI. Cài bằng `{lenh_cai()}` rồi chạy "
-                              "`grok login` một lần để đăng nhập."}
+                   "content": localefmt.chu(f"Không tìm thấy Grok CLI. Cài bằng `{lenh_cai()}` rồi chạy "
+                                            "`grok login` một lần để đăng nhập.",
+                                            f"Grok CLI not found. Install it with `{lenh_cai()}`, then run "
+                                            "`grok login` once to sign in.")}
             return
         # Grok không nhận system prompt riêng ở chế độ headless → gộp vào đầu prompt, đúng cách
         # CodexCLI và GeminiCLI đang làm.
@@ -1088,6 +1242,9 @@ class GrokCLI:
                 f.write(full)
         except Exception:
             tep = None
+        # Warm the `--help` cache in a worker thread: `_build_args` asks it for every flag, and a cold cache
+        # runs `grok --help` right here, which froze the event loop for seconds (2026-11-25).
+        await asyncio.to_thread(_help_text)
         args = self._build_args(prompt_file=tep, prompt_argv=full)
         chan = _chan_moi()
         chan["qua_file"] = bool(tep and "--prompt-file" in args)
@@ -1171,8 +1328,17 @@ class GrokCLI:
                     args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE, cwd=self.cwd, text=True, encoding="utf-8",
                     errors="replace", bufsize=1, creationflags=_no_window(),
-                    env=_moi_truong(), start_new_session=(os.name != "nt"),
+                    env=_mark_env(_grok_env(getattr(self, "grok_home", None)), self.tag),
+                    start_new_session=(os.name != "nt"),
                 )
+                self._proc = proc
+                if self._stopped:
+                    self.stop()
+                try:   # lệnh chạy ngầm Grok bỏ lại sẽ được theo dõi sau lượt (tien_trinh_nen)
+                    import tien_trinh_nen
+                    tien_trinh_nen.ghi_nhom(self.tag, proc.pid)
+                except Exception:
+                    pass
 
                 def cat():
                     """Giết tiến trình khi quá giờ, để vòng readline dưới kia thoát ra được.
@@ -1188,9 +1354,11 @@ class GrokCLI:
                         except Exception:
                             pass
 
-                canh = threading.Timer(self.timeout, cat)
-                canh.daemon = True
-                canh.start()
+                cap = self.turn_cap()
+                if cap > 0:
+                    canh = threading.Timer(cap, cat)
+                    canh.daemon = True
+                    canh.start()
                 for line in iter(proc.stdout.readline, ""):
                     line = line.strip()
                     if not line:
@@ -1217,9 +1385,13 @@ class GrokCLI:
                 if qua_gio.is_set():
                     loop.call_soon_threadsafe(
                         hang.put_nowait,
-                        {"_exit": -1, "_err": f"Grok CLI chạy quá {int(self.timeout)}s nên bị "
-                                              f"cắt. Nếu việc thật sự dài thì nâng biến môi "
-                                              f"trường JAVIS_GROK_TIMEOUT."})
+                        {"_exit": -1, "_err": localefmt.chu(
+                            f"Grok CLI chạy quá {int(cap)}s nên bị "
+                            f"cắt. Nếu việc thật sự dài thì nâng biến môi "
+                            f"trường JAVIS_GROK_TIMEOUT, hoặc đặt 0 để bỏ trần.",
+                            f"Grok CLI ran over {int(cap)}s and was cut off. "
+                            f"If the job really is long, raise the environment variable JAVIS_GROK_TIMEOUT, "
+                            f"or set it to 0 for no cap.")})
                 elif ma != 0:
                     loop.call_soon_threadsafe(hang.put_nowait, {"_exit": ma, "_err": err})
                 elif err:
@@ -1234,9 +1406,13 @@ class GrokCLI:
                 # KHÔNG có đường lùi nào khác, nên nói thẳng bằng câu người dùng làm theo được
                 # thay vì ném "OSError: [Errno 7] Argument list too long" ra màn hình.
                 if getattr(e, "errno", None) in (errno.E2BIG, errno.ENAMETOOLONG):
-                    _t = ("Hội thoại đã quá dài so với trần dòng lệnh của hệ điều hành, mà bản "
-                          "Grok CLI trên máy này chưa có `--prompt-file` để đi đường khác. "
-                          "Nâng cấp Grok CLI (" + lenh_cai() + ") hoặc mở một hội thoại mới.")
+                    _t = localefmt.chu(
+                        "Hội thoại đã quá dài so với trần dòng lệnh của hệ điều hành, mà bản "
+                        "Grok CLI trên máy này chưa có `--prompt-file` để đi đường khác. "
+                        "Nâng cấp Grok CLI (" + lenh_cai() + ") hoặc mở một hội thoại mới.",
+                        "The conversation is longer than the operating system's command-line limit, and the "
+                        "Grok CLI on this machine has no `--prompt-file` to take another route. "
+                        "Upgrade Grok CLI (" + lenh_cai() + ") or start a new conversation.")
                     loop.call_soon_threadsafe(hang.put_nowait, {"_exit": -1, "_err": _t})
                 else:
                     loop.call_soon_threadsafe(
@@ -1264,12 +1440,28 @@ class GrokCLI:
 
         threading.Thread(target=doc_luong, name=f"javis-grok-{self.tag}", daemon=True).start()
 
+        import text_breaks
+        sau_tool = False   # a tool call came since the last text: the next text starts a new paragraph
         while True:
             ev = await hang.get()
             if ev is HET:
                 break
+            _n = len(cac_manh)
             for ra in self._doi_su_kien(ev, cac_manh, chan):
+                if ra.get("type") == "tool_call":
+                    sau_tool = True
                 yield ra
+            # 2026-11-16: text before and after a tool call used to reach the chat glued together.
+            if sau_tool and len(cac_manh) > _n and "_raw" not in ev:
+                text_breaks.break_after_tool(cac_manh, _n)
+                sau_tool = False
+            # 0.438.6: chữ xem trước, ra ngay từng mẩu như Codex/Claude Code. Câu trả lời thật vẫn
+            # là sự kiện `final` cuối lượt; nơi nào không biết `delta` thì bỏ qua (bot, việc nền).
+            # Dòng không phải JSON (`_raw`) có thể là log lọt ra stdout nên không hiện trước.
+            if len(cac_manh) > _n and "_raw" not in ev:
+                for _m in cac_manh[_n:]:
+                    if _m:
+                        yield {"type": "delta", "content": _m}
 
     # -- khi lượt chạy KHÔNG ra chữ nào -------------------------------------
     @staticmethod
@@ -1308,30 +1500,42 @@ class GrokCLI:
         loai = sorted(x for x in (chan.get("loai") or []) if x)
         dong = _chan_dong(chan)
         n = int(chan.get("so_dong") or 0) or len(dong)
+        # Dựng song song hai bản (vi, en); câu cuối chọn theo ngôn ngữ giao diện.
         if not n:
             noi = ("Grok CLI chạy xong (mã thoát "
                    f"{chan.get('ma_thoat')}) nhưng KHÔNG in ra gì cả")
+            en = f"Grok CLI finished (exit code {chan.get('ma_thoat')}) but printed NOTHING"
             if chan.get("lan_hai"):
                 noi += ", kể cả khi thử lại với prompt đưa thẳng qua dòng lệnh"
+                en += ", even when retried with the prompt passed directly on the command line"
             noi += (". Thử chạy tay trên máy chủ để xem nó nói gì:\n"
                     "`grok -p \"chào\" --output-format streaming-json`")
+            en += (". Try running it by hand on the server to see what it says:\n"
+                   "`grok -p \"hello\" --output-format streaming-json`")
         else:
             noi = (f"Grok CLI in ra {n} dòng nhưng Javis không nhận ra loại sự kiện nào là "
                    "câu trả lời")
+            en = f"Grok CLI printed {n} lines but Javis recognized no event type as the answer"
             if loai:
                 noi += " (thấy: " + ", ".join(loai[:12]) + ")"
+                en += " (seen: " + ", ".join(loai[:12]) + ")"
             noi += "."
+            en += "."
             # Dòng ĐẦU và dòng CUỐI. Chỉ in dòng đầu là bản 0.50.3, và nó đã dẫn sai hướng:
             # dòng đầu luôn là bảng khai báo tool, còn câu trả lời thì nằm ở cuối.
             if dong:
                 noi += "\nDòng đầu: " + dong[0][:250]
+                en += "\nFirst line: " + dong[0][:250]
             if len(dong) > 1:
                 noi += "\nDòng cuối: " + dong[-1][:400]
+                en += "\nLast line: " + dong[-1][:400]
         if chan.get("stderr"):
             noi += "\nCLI báo ở stderr: " + chan["stderr"][:300]
+            en += "\nCLI stderr: " + chan["stderr"][:300]
         if chan.get("args"):
             noi += "\nCờ đã truyền: " + " ".join(chan["args"])
-        return noi
+            en += "\nFlags passed: " + " ".join(chan["args"])
+        return localefmt.chu(noi, en)
 
     # -- dịch sự kiện -------------------------------------------------------
     @staticmethod
@@ -1361,10 +1565,14 @@ class GrokCLI:
             l = loi.lower()
             if "xai_api_key" in l or "not authenticated" in l or "unauthorized" in l:
                 return [{"type": "error",
-                         "content": "Grok CLI chưa đăng nhập. Mở trang Models bấm \"Đăng nhập\", "
-                                    "hoặc chạy `grok login --device-auth` trong terminal."}]
+                         "content": localefmt.chu(
+                             "Grok CLI chưa đăng nhập. Mở trang Models bấm \"Đăng nhập\", "
+                             "hoặc chạy `grok login --device-auth` trong terminal.",
+                             "Grok CLI is not signed in. Open the Models page and click \"Sign in\", "
+                             "or run `grok login --device-auth` in a terminal.")}]
             if not loi:
-                loi = f"Grok CLI thoát với mã {ev.get('_exit')}."
+                loi = localefmt.chu(f"Grok CLI thoát với mã {ev.get('_exit')}.",
+                                    f"Grok CLI exited with code {ev.get('_exit')}.")
             return [{"type": "error", "content": loi[:1500]}]
 
         t = str(ev.get("type") or "")
@@ -1429,11 +1637,12 @@ class GrokCLI:
             if ly_do in ("error", "max_turns"):
                 tin = str(self._lay(ev, "error", "message"))
                 ra.append({"type": "error",
-                           "content": tin or f"Grok CLI kết thúc sớm ({ly_do})."})
+                           "content": tin or localefmt.chu(f"Grok CLI kết thúc sớm ({ly_do}).",
+                                                           f"Grok CLI ended early ({ly_do}).")})
             return ra
         if t == "error":
             tin = str(self._lay(ev, "message", "error", "content"))
-            return [{"type": "error", "content": tin or "Grok CLI lỗi."}]
+            return [{"type": "error", "content": tin or localefmt.chu("Grok CLI lỗi.", "Grok CLI error.")}]
         # Loại KHÔNG BIẾT. Vẫn KHÔNG đưa vào câu trả lời ở đường chính - đoán bừa một loại lạ
         # là câu trả lời thì lượt nào cũng dính rác. Nhưng để dành lại hai thứ: tên loại (đã
         # ghi ở trên) và phần chữ vớt được, để nếu hết lượt mà không ra chữ nào thì còn cái mà
@@ -1473,7 +1682,8 @@ def kiem_tra_nhanh(timeout: float = 30.0) -> dict:
     """
     cli = find_grok_cli()
     if not cli:
-        return {"ok": False, "error": f"Chưa cài Grok CLI ({lenh_cai()})."}
+        return {"ok": False, "error": localefmt.chu(f"Chưa cài Grok CLI ({lenh_cai()}).",
+                                                    f"Grok CLI is not installed ({lenh_cai()}).")}
     args = [cli]
     args += permission_cho_mode("suggest")
     if co_co("--output-format"):
@@ -1484,22 +1694,26 @@ def kiem_tra_nhanh(timeout: float = 30.0) -> dict:
     try:
         r = subprocess.run(args, capture_output=True, text=True, encoding="utf-8",
                            errors="replace", timeout=timeout, creationflags=_no_window(),
-                           env=_moi_truong(), cwd=str(Path.home()),
+                           env=_grok_env(), cwd=str(Path.home()),
                            stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
-        return {"ok": False, "error": "Grok CLI không trả lời kịp."}
+        return {"ok": False, "error": localefmt.chu("Grok CLI không trả lời kịp.", "Grok CLI did not answer in time.")}
     except Exception as e:
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
     if r.returncode != 0:
         loi = (r.stderr or r.stdout or "").strip()
         l = loi.lower()
         if "xai_api_key" in l or "not authenticated" in l or "unauthorized" in l:
-            loi = ("Chưa đăng nhập. Bấm \"Đăng nhập\" trên thẻ này, hoặc chạy "
-                   "`grok login --device-auth`.")
+            loi = localefmt.chu("Chưa đăng nhập. Bấm \"Đăng nhập\" trên thẻ này, hoặc chạy "
+                                "`grok login --device-auth`.",
+                                "Not signed in. Click \"Sign in\" on this card, or run "
+                                "`grok login --device-auth`.")
         elif "subscription" in l or "not eligible" in l or "forbidden" in l:
-            loi = ("Tài khoản đăng nhập không có quyền dùng Grok Build. Nó đi kèm gói SuperGrok "
-                   "hoặc X Premium+, không phải cứ có API key là chạy được.")
-        return {"ok": False, "error": loi[:400] or f"Thoát mã {r.returncode}"}
+            loi = localefmt.chu("Tài khoản đăng nhập không có quyền dùng Grok Build. Nó đi kèm gói SuperGrok "
+                                "hoặc X Premium+, không phải cứ có API key là chạy được.",
+                                "The signed-in account has no access to Grok Build. It comes with a SuperGrok "
+                                "or X Premium+ plan; an API key alone is not enough.")
+        return {"ok": False, "error": loi[:400] or localefmt.chu(f"Thoát mã {r.returncode}", f"Exit code {r.returncode}")}
     tho = (r.stdout or "").strip()
     try:
         d = json.loads(tho or "{}")
@@ -1507,8 +1721,10 @@ def kiem_tra_nhanh(timeout: float = 30.0) -> dict:
         # Không phải JSON nhưng CÓ chữ: bản CLI cũ chưa có `--output-format`. Vẫn là chạy được.
         return {"ok": True, "reply": tho[:200]} if tho else {
             "ok": False,
-            "error": ("Grok CLI thoát 0 nhưng không in ra gì cả. Thử chạy tay trên máy chủ: "
-                      "`grok -p \"chào\" --output-format json`")}
+            "error": localefmt.chu("Grok CLI thoát 0 nhưng không in ra gì cả. Thử chạy tay trên máy chủ: "
+                                   "`grok -p \"chào\" --output-format json`",
+                                   "Grok CLI exited 0 but printed nothing. Try running it by hand on the server: "
+                                   "`grok -p \"hello\" --output-format json`")}
     tra = str(d.get("text") or d.get("response") or "").strip()
     if not tra:
         # Sơ đồ JSON khác cái Javis đoán. Vớt ở mọi tầng đã, rồi mới chịu thua - và nếu chịu
@@ -1517,5 +1733,7 @@ def kiem_tra_nhanh(timeout: float = 30.0) -> dict:
     if tra:
         return {"ok": True, "reply": tra[:200]}
     return {"ok": False,
-            "error": ("Grok CLI chạy xong nhưng Javis không đọc ra câu trả lời trong thứ nó "
-                      "in ra. Nguyên văn: " + tho[:300])}
+            "error": localefmt.chu("Grok CLI chạy xong nhưng Javis không đọc ra câu trả lời trong thứ nó "
+                                   "in ra. Nguyên văn: " + tho[:300],
+                                   "Grok CLI finished but Javis could not read an answer from its "
+                                   "output. Raw output: " + tho[:300])}

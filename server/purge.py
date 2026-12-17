@@ -45,6 +45,7 @@ import time
 from pathlib import Path
 
 from config import STATE_DIR
+import localefmt
 
 TRASH_DIR = STATE_DIR / "purge-trash"
 HOME_DIR = STATE_DIR / "connector-home"
@@ -128,11 +129,14 @@ def _co(p: Path) -> int:
         return 0
 
 
-def plan_connection(cid: str) -> dict:
+def plan_connection(cid: str, leaving=()) -> dict:
     """Liệt kê ĐÚNG những gì `purge_connection` sẽ xoá, và không xoá gì cả.
 
     Hộp xác nhận trên giao diện vẽ từ chính kết quả này, để lời cảnh báo không bao giờ trôi
     lệch khỏi việc thật sự làm - hai thứ đó viết rời nhau là kiểu chắc chắn lệch sau vài tháng.
+
+    `leaving`: ids of other connections deleted in the same action, so the "last copy of this key" line also shows
+    when the only other holders are going too.
     """
     import mcp_catalog
     import mcp_client
@@ -141,35 +145,58 @@ def plan_connection(cid: str) -> dict:
 
     conn = mcp_store.get_connection(cid)
     if not conn:
-        return {"ok": False, "error": "Không tìm thấy kết nối"}
+        return {"ok": False, "error": localefmt.chu("Không tìm thấy kết nối", "Connection not found")}
 
     con = mcp_catalog.get(conn.get("connector_id")) or {}
     homes = _thu_muc_home(conn)
     cred = _thu_muc_cred(conn)
     files = _tep_secret(cid)
-    muc: list[dict] = [{"kind": "connection", "label": "Kết nối và khoá đã lưu", "n": 1}]
+    muc: list[dict] = [{"kind": "connection",
+                        "label": localefmt.chu("Kết nối và khoá đã lưu", "Connection and saved keys"), "n": 1}]
+    # The last copy of a Google key: Google never shows it again, so this line says so right under the connection.
+    try:
+        last_key = mcp_store.holds_last_key(cid, leaving)
+    except Exception:
+        last_key = False
+    if last_key:
+        muc.append({"kind": "last_key",
+                    "label": localefmt.chu("Key Google cuối cùng còn lưu trong Javis",
+                                           "The last copy of this Google key in Javis"),
+                    "n": 1,
+                    "note": localefmt.chu("Google chỉ cho xem key này một lần. Muốn giữ thì đấu dịch vụ Google khác "
+                                          "bằng key này trước.",
+                                          "Google shows this key only once. To keep it, connect another Google "
+                                          "service with it first.")})
+    try:
+        import api_map
+        map_ops = api_map.operation_count(cid)
+    except Exception:
+        map_ops = None
+    if map_ops is not None:
+        muc.append({"kind": "api_map", "label": localefmt.chu("Bản đồ API đã lưu", "Saved API map"), "n": map_ops})
     if conn.get("secrets"):
-        muc.append({"kind": "secrets", "label": "Khoá hoặc mật khẩu đã mã hoá",
+        muc.append({"kind": "secrets", "label": localefmt.chu("Khoá hoặc mật khẩu đã mã hoá", "Encrypted keys or passwords"),
                     "n": len(conn.get("secrets") or {})})
     if homes:
-        muc.append({"kind": "home", "label": "Phiên đăng nhập riêng của kết nối",
+        muc.append({"kind": "home", "label": localefmt.chu("Phiên đăng nhập riêng của kết nối", "The connection's own sign-in session"),
                     "n": len(homes), "bytes": sum(_co(p) for p in homes),
                     "paths": [str(p) for p in homes]})
     if cred:
-        muc.append({"kind": "cred", "label": "Kho token connector tự giữ",
+        muc.append({"kind": "cred", "label": localefmt.chu("Kho token connector tự giữ", "Token store kept by the connector"),
                     "n": 1, "bytes": _co(cred), "paths": [str(cred)]})
     if files:
-        muc.append({"kind": "files", "label": "Tệp bí mật đã ghi ra đĩa",
+        muc.append({"kind": "files", "label": localefmt.chu("Tệp bí mật đã ghi ra đĩa", "Secret files written to disk"),
                     "n": len(files), "bytes": sum(_co(p) for p in files)})
     try:
         n_audit = len(mcp_hub.audit_tail(limit=100000, conn_id=cid))
     except Exception:
         n_audit = 0
     if n_audit:
-        muc.append({"kind": "audit", "label": "Dòng nhật ký gọi tool", "n": n_audit,
-                    "note": "Mặc định GIỮ LẠI, chỉ xoá tên hiển thị."})
+        muc.append({"kind": "audit", "label": localefmt.chu("Dòng nhật ký gọi tool", "Tool call log lines"), "n": n_audit,
+                    "note": localefmt.chu("Mặc định GIỮ LẠI, chỉ xoá tên hiển thị.",
+                                          "KEPT by default, only the display name is removed.")})
 
-    out = {
+    return {
         "ok": True,
         "id": cid,
         "label": conn.get("label") or cid,
@@ -178,14 +205,9 @@ def plan_connection(cid: str) -> dict:
         # Cảnh báo nằm trong CATALOG chứ không viết cứng trong JS: nó là tính chất của
         # connector (quét QR mất là mất thật), nên nó phải đi cùng connector.
         "warning": con.get("purge_warning") or "",
-        "busy": False,
+        "busy": mcp_client.pool.dang_ban_theo_key(cid),
         "items": muc,
     }
-    try:
-        out["busy"] = bool(mcp_client.pool.dang_ban_theo_key(cid))
-    except Exception:
-        pass
-    return out
 
 
 async def purge_connection(cid: str, *, mode: str = "trash", purge_audit: bool = False) -> dict:
@@ -202,33 +224,18 @@ async def purge_connection(cid: str, *, mode: str = "trash", purge_audit: bool =
     import mcp_store
     import oauth_mcp
 
-    cid = (cid or "").strip()
-    if not cid:
-        return {"ok": False, "error": "Thiếu id kết nối"}
-
     conn = mcp_store.get_connection(cid)
     if not conn:
-        return {"ok": False, "error": "Không tìm thấy kết nối"}
+        return {"ok": False, "error": localefmt.chu("Không tìm thấy kết nối", "Connection not found")}
 
     # 1. LÀM IM. Chờ thật, không bắn-rồi-quên: bước 2 sắp dời đi thư mục mà tiến trình này
     #    đang giữ khoá. Đang chạy dở một tool call thì DỪNG LẠI - đóng phiên stdio là giết cả
     #    cây tiến trình, có thể đang đặt một cái đơn thật.
-    try:
-        if mcp_client.pool.dang_ban_theo_key(cid):
-            return {"ok": False, "busy": True,
-                    "error": "Kết nối đang chạy dở một việc. Chờ nó xong rồi xoá."}
-    except Exception as e:
-        print(f"[purge] dang_ban: {e}", file=sys.stderr)
-
-    da_dong = False
-    try:
-        da_dong = await mcp_client.pool.close_now(cid)
-    except Exception as e:
-        print(f"[purge] close_now: {e}", file=sys.stderr)
-        try:
-            mcp_client.pool.invalidate(cid)
-        except Exception:
-            pass
+    if mcp_client.pool.dang_ban_theo_key(cid):
+        return {"ok": False, "busy": True,
+                "error": localefmt.chu("Kết nối đang chạy dở một việc. Chờ nó xong rồi xoá.",
+                                       "The connection is in the middle of a job. Wait for it to finish, then delete.")}
+    da_dong = await mcp_client.pool.close_now(cid)
 
     bao_cao: dict = {"ok": True, "id": cid, "label": conn.get("label") or cid,
                      "closed_session": da_dong, "moved": [], "removed": [], "kept": []}
@@ -274,22 +281,16 @@ async def purge_connection(cid: str, *, mode: str = "trash", purge_audit: bool =
         ("registry", lambda: capability_registry.get_registry().drop_connection(cid)),
         # delete_connection tự lo connector-files/<cid>-* và cred dir; gọi SAU khi đã chụp.
         ("store", lambda: mcp_store.delete_connection(cid)),
+        # After the connection is gone: an import still reading the API's description checks that the connection
+        # exists before it writes (api_map.import_for_connection), so no map can be written after this.
+        ("api_map", lambda: _drop_api_map(cid)),
     ):
         try:
-            ket_qua = viec()
-            if ten == "store" and ket_qua is False:
-                bao_cao["ok"] = False
-                bao_cao.setdefault("errors", []).append("store: không xoá được khỏi registry")
-            else:
-                bao_cao["removed"].append(ten)
+            viec()
+            bao_cao["removed"].append(ten)
         except Exception as e:
             print(f"[purge] {ten}: {type(e).__name__}: {e}", file=sys.stderr)
-            bao_cao["ok"] = False
             bao_cao.setdefault("errors", []).append(f"{ten}: {e}")
-
-    if bao_cao.get("ok") and "store" not in bao_cao.get("removed", []) and mcp_store.get_connection(cid):
-        bao_cao["ok"] = False
-        bao_cao.setdefault("errors", []).append("store: kết nối vẫn còn sau khi xoá")
 
     # Nhật ký: mặc định GIỮ, chỉ bỏ nhãn. Xem docstring `mcp_hub.audit_scrub`.
     try:
@@ -305,6 +306,12 @@ async def purge_connection(cid: str, *, mode: str = "trash", purge_audit: bool =
         print(f"[purge] invalidate: {e}", file=sys.stderr)
 
     return bao_cao
+
+
+def _drop_api_map(cid: str) -> bool:
+    """The connection's saved API map (api_map.py). It holds no secret, but it is the connection's own data."""
+    import api_map
+    return api_map.delete(cid)
 
 
 def gc_trash(days: int = TRASH_DAYS) -> int:

@@ -18,10 +18,12 @@ _DUNG_TU = (
     "dừng", "tạm dừng", "ngừng", "huỷ", "hủy", "bỏ", "tắt", "thôi", "dẹp", "khoan làm",
     "stop", "cancel", "abort", "kill", "halt",
 )
+# CỐ Ý không có "nền"/"ngầm" đứng một mình: câu xây dựng ("tải trọng, nền, sàn…") +
+# "bỏ quên" từng bị nhận nhầm là lệnh dừng việc nền (h2q.com.vn, 2026-11-14).
 _VIEC_TU = (
     "việc nền", "viec nen", "việc ngầm", "viec ngam", "chạy nền", "chay nen", "chạy ngầm",
-    "ngầm", "ngam", "nền", "nen", "tác vụ", "tac vu", "đang chạy", "dang chay",
-    "background", "task", "job",
+    "tác vụ", "tac vu", "đang chạy", "dang chay",
+    "background", "background task", "background job", "background work",
 )
 
 

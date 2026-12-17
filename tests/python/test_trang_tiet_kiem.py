@@ -17,6 +17,7 @@ nữa, trước bản này KHÔNG có cách nào biết một lượt đã đi �
 """
 from _paths import ROOT, SERVER  # noqa: E402,F401
 import asyncio
+import json
 import os
 import sys
 import tempfile
@@ -39,6 +40,13 @@ def check(name, cond):
 _CONSOLE = (ROOT / "dashboard" / "console.js").read_text(encoding="utf-8")
 _USAGE = (ROOT / "dashboard" / "usage.js").read_text(encoding="utf-8")
 _APP = (ROOT / "dashboard" / "app.js").read_text(encoding="utf-8")
+# Từ 0.55.14 câu tiếng Việt của giao diện dời vào từ điển i18n, .js chỉ còn gọi
+# window.t("khoa"). Bảo đảm không đổi, chỉ bằng chứng đổi chỗ - nên mọi khẳng định
+# về LỜI GIAO DIỆN NÓI RA phải soi ĐỦ HAI VẾ: file .js gọi đúng khoá, và khoá đó
+# trong vi.json mang đúng câu tiếng Việt cần có. Thiếu vế nào cũng là test hở:
+# chỉ kiểm khoá thì đổi nội dung khoá thành câu ngược nghĩa vẫn xanh, còn chỉ kiểm
+# từ điển thì gỡ hẳn dòng chữ khỏi giao diện vẫn xanh.
+_VI = json.loads((ROOT / "dashboard" / "i18n" / "vi.json").read_text(encoding="utf-8"))
 _MAIN = (ROOT / "server" / "main.py").read_text(encoding="utf-8")
 
 # ============================================================
@@ -61,7 +69,9 @@ check("CANARY: không còn tên cũ 'Tối đa'", "Tối đa" not in _nhan.value
 check("có khối chọn mức trong trang Mức dùng", "function mucHtml(" in _USAGE)
 _i_ghep = _USAGE.find("mucHtml(state.muc) + bar1")
 check("CANARY: khối chọn mức ghép TRƯỚC thanh lọc kỳ và mọi con số", _i_ghep != -1)
-check("và có tiêu đề người đọc hiểu", "Chế độ tiết kiệm token" in _USAGE)
+check("và có tiêu đề người đọc hiểu",
+      "usage.muc.strip" in _USAGE
+      and "Chế độ tiết kiệm token" in _VI.get("usage.muc.strip", ""))
 
 # Trang riêng đã gỡ hẳn: còn sót một mảnh là rail vẫn hiện mục Tiết kiệm, hoặc tệ hơn, hai
 # nơi cùng vẽ một khối và chúng lệch nhau.
@@ -80,9 +90,29 @@ _muc = _uoc.get("muc") or {}
 for _k in ("off", "saving", "max"):
     check(f"có số cho mức '{_k}'", _k in _muc and "phan_tram" in _muc[_k])
 check("mức Tắt là mốc 0 phần trăm", _muc.get("off", {}).get("phan_tram") == 0)
-# Thứ tự phải đúng: càng tiết kiệm càng ít token. Đảo là con số vô nghĩa.
-check("CANARY: Tối ưu tốn ít token hơn Tắt",
-      _muc["saving"]["token_moi_request"] < _muc["off"]["token_moi_request"])
+# 2026-11-18: Tối ưu counts what the compiler REALLY sends: the capsule plus the base it keeps. On an API engine that
+# base has no CLAUDE.md, so it is far smaller than Tắt. On a subscription engine CLAUDE.md stays on purpose and only
+# the memory index and the skill block go, so on a near-empty brain Tối ưu costs about what Tắt does. The page used to
+# claim 84% for both.
+_ct = _uoc.get("chi_tiet") or {}
+check("CANARY: Tối ưu = capsule + the base the compiler keeps + tools, not capsule + tools",
+      _muc["saving"]["token_moi_request"] == _ct.get("capsule", -1) + _ct.get("nen_giu_lai", -1)
+      + _ct.get("mo_ta_cong_cu", -1) and _ct.get("nen_giu_lai", 0) > 0)
+_api_brain = _uoc.get("kind_bo_nao") == "api"
+if _api_brain:
+    check("CANARY: API brain, Tối ưu costs less than Tắt",
+          _muc["saving"]["token_moi_request"] < _muc["off"]["token_moi_request"])
+else:
+    # What a subscription brain can save at Tối ưu is the memory index and the skill block, no more.
+    _bo = (len(main.build_system_prompt("brain")) - len(main.build_system_prompt(
+        "brain", include_memory=False, include_skills=False))) / (_uoc.get("chu_ky_ky_tu_tren_token") or 3.0)
+    check("CANARY: subscription brain, Tối ưu never claims more than the memory and skill blocks it drops",
+          _muc["off"]["token_moi_request"] - _muc["saving"]["token_moi_request"] <= _bo + 2)
+    check("and says the rules stay", "giữ nguyên bộ luật" in (_muc["saving"].get("ghi_chu") or "")
+          or "full rules stay" in (_muc["saving"].get("ghi_chu") or ""))
+# The running tally counts the max level at the Tối ưu price: only simple questions take the shortcut.
+check("the tally price of the max level is the Tối ưu price, not the shortcut",
+      (_uoc.get("phi_tinh_cong_don") or {}).get("max") == _muc["saving"]["token_moi_request"])
 # "Siêu tiết kiệm" hơn "Tối ưu" ở đúng một thứ: đường tắt cho câu hỏi đơn giản. Đường đó
 # nằm trong nhánh engine API của _do_turn và provider_kinds của nó cũng chỉ có "api", nên
 # bộ não gói thuê bao KHÔNG ăn phần này - với họ hai mức bằng nhau. Con số phải nói đúng
@@ -105,7 +135,9 @@ else:
     check("và mức đó bị đánh dấu là không áp dụng", _muc["max"]["ap_dung"] is False)
     check("kèm câu giải thích vì sao", "chưa mở" in (_muc["max"].get("ghi_chu") or ""))
 check("phần trăm tăng dần theo mức",
-      _muc["off"]["phan_tram"] < _muc["saving"]["phan_tram"] <= _muc["max"]["phan_tram"])
+      (_muc["off"]["phan_tram"] < _muc["saving"]["phan_tram"] if _api_brain
+       else _muc["off"]["phan_tram"] <= _muc["saving"]["phan_tram"])
+      and _muc["saving"]["phan_tram"] <= _muc["max"]["phan_tram"])
 check("phần trăm nằm trong khoảng đọc được",
       all(0 <= _muc[k]["phan_tram"] <= 99 for k in _muc))
 check("mỗi mức có một câu nói nó đánh đổi gì",
@@ -123,10 +155,12 @@ check("CANARY: con số đo trên prompt THẬT của brain, không phải hằn
 check("và tính bằng ĐÚNG hệ số ký tự-trên-token của runtime",
       "estimate_chars_per_token" in _MAIN.split("async def _uoc_tinh_tiet_kiem(")[1][:2600])
 check("có chi tiết để đối chiếu, không chỉ một con số trơ",
-      set(_uoc.get("chi_tiet") or {}) >= {"claude_md_va_bo_nho", "capsule", "mo_ta_cong_cu"})
+      set(_uoc.get("chi_tiet") or {}) >= {"claude_md_va_bo_nho", "capsule", "nen_giu_lai", "mo_ta_cong_cu"})
 # Nói rõ là ƯỚC LƯỢNG. Trình bày một ước lượng như số đo là hứa thứ không giữ được.
 check("CANARY: tự khai đây là ước lượng", _uoc.get("la_uoc_luong") is True)
-check("giao diện có nói ra chữ 'ước lượng'", "ước lượng" in _USAGE)
+check("giao diện có nói ra chữ 'ước lượng'",
+      "usage.muc.note" in _USAGE
+      and "ước lượng" in _VI.get("usage.muc.note", ""))
 
 # Khai hỏng thì trả rỗng chứ không nổ giữa trang.
 check("brain không tồn tại vẫn không nổ",
@@ -252,18 +286,27 @@ check("giao diện vẽ khối quy đổi tiền", "tk-tien" in _USAGE and "func
 check("giao diện đọc đủ ba trường mới",
       "token_tiet_kiem" in _USAGE and "token_thang" in _USAGE and "usd_thang" in _USAGE)
 check("giao diện gọi đúng tên: đo được / phép chiếu / ước lượng",
-      "đo được" in _USAGE and "phép chiếu" in _USAGE and "ước lượng" in _USAGE)
-check("giao diện ghi rõ đơn giá đang dùng", "1 triệu token vào" in _USAGE)
+      "usage.tien.do_duoc" in _USAGE and "đo được" in _VI.get("usage.tien.do_duoc", "")
+      and "usage.tien.note" in _USAGE and "phép chiếu" in _VI.get("usage.tien.note", "")
+      and "usage.tien.uoc_luong" in _USAGE
+      and "ước lượng" in _VI.get("usage.tien.uoc_luong", ""))
+check("giao diện ghi rõ đơn giá đang dùng",
+      "usage.tien.note" in _USAGE
+      and "1 triệu token vào" in _VI.get("usage.tien.note", ""))
 check("CANARY: giao diện không còn vẽ tiền đồng",
       "ty_gia" not in _USAGE and "fVnd" not in _USAGE and "đ/$" not in _USAGE)
 # Người dùng gói thuê bao KHÔNG trả theo token: với họ đây là mức quy đổi, không phải tiền
 # mặt tiết kiệm được. Nhập nhèm chỗ này là cả trang mất tin cậy.
 check("nói đúng với người dùng gói thuê bao",
-      "gói thuê bao" in _USAGE and "quy đổi" in _USAGE)
+      "usage.tien.goi" in _USAGE and "gói thuê bao" in _VI.get("usage.tien.goi", "")
+      and "usage.tien.thue_bao" in _USAGE
+      and "quy đổi" in _VI.get("usage.tien.thue_bao", ""))
 check("endpoint có trả loại engine để giao diện phân biệt được ca đó",
       _muc_api.get("engine", {}).get("loai") in ("Gói thuê bao", "API key", None)
       or isinstance(_muc_api.get("engine"), dict))
-check("và nói rõ đây là số THẬT chứ không phải ước lượng", "số thật" in _USAGE)
+check("và nói rõ đây là số THẬT chứ không phải ước lượng",
+      "usage.muc.do_trong" in _USAGE
+      and "số thật" in _VI.get("usage.muc.do_trong", ""))
 
 # ============================================================
 # 5. Đường tiết kiệm phải có TÊN RIÊNG trong trace
@@ -310,7 +353,7 @@ check("đường chưa gán cũng quy về đường cũ, không nói 'chưa rõ
 # làm (chủ repo báo "có chỗ thì không hiện gì"). Bài kiểm đầy đủ - mọi gói `response` đều
 # phải mang nhãn - nằm ở test_duong_tat_bi_chan.
 check("CANARY: các nhánh engine đều gắn thông tin đường chạy",
-      _MAIN.count("**_ctx_frame(runtime_trace, _ctx_in)") >= 3)
+      _MAIN.count("**_ctx_frame(runtime_trace, _ctx_in, _ctx_cache)") >= 3)
 check("có cộng dồn token vào của lượt", _MAIN.count("_ctx_in +=") >= 3)
 check("giao diện có hàm vẽ dòng đó", "function _renderCtxLine(" in _APP and "msg-ctx" in _APP)
 # Định nghĩa hàm cũng chứa "_renderCtxLine(msgEl, data" nên phải soi lời GỌI có dấu chấm phẩy,
@@ -324,12 +367,16 @@ check("bấm vào dòng đó thì sang trang Mức dùng", 'usageGoto = "usage"'
 # 7. Panel Mức dùng cũng phải nói được chuyện này
 # ============================================================
 check("panel Mức dùng có dòng tiết kiệm", "_usageSavingRow" in _APP)
-check("nó nêu tên mức đang dùng", "Tiết kiệm: <b>" in _APP)
+check("nó nêu tên mức đang dùng",
+      'window.t("app.saving_label")} <b>' in _APP
+      and "Tiết kiệm:" in _VI.get("app.saving_label", ""))
 # Ưu tiên số ĐO ĐƯỢC, chưa có mới dùng ước lượng - và phải nói rõ cái nào là cái nào.
 check("CANARY: ưu tiên số đo thật hơn ước lượng",
       _APP.find("dod.du_du_lieu") < _APP.find("uoc.phan_tram"))
 check("phân biệt rõ 'đo thật' với 'ước lượng'",
-      "(đo thật)" in _APP and "(ước lượng)" in _APP)
+      "app.saving_measured" in _APP and "(đo thật)" in _VI.get("app.saving_measured", "")
+      and "app.saving_est" in _APP
+      and "(ước lượng)" in _VI.get("app.saving_est", ""))
 # refreshUsage chạy sau MỖI lượt chat; gọi /runtime/diagnostics mỗi lần là tự bắt mình trả giá
 # cho chính cái panel đo giá.
 check("CANARY: có cache để không gọi lại sau mỗi lượt chat",
@@ -349,10 +396,13 @@ check("có bảng dịch tên chế độ ở khung chat", "CTX_PATH_LABEL" in _
 check("CANARY: không còn bảng thứ hai để lệch", "DUONG_LABEL" not in _CONSOLE)
 _bang_chat = _APP.split("CTX_PATH_LABEL = {")[1].split("};")[0]
 for _k, _v in _TEN.items():
-    check(f"khung chat gọi '{_k}' là '{_v}'", f'{_k}: "{_v}"' in _bang_chat)
+    _khoa = f"app.ctx_{_k}"
+    check(f"khung chat gọi '{_k}' là '{_v}'",
+          f'{_k}: "{_khoa}"' in _bang_chat and _VI.get(_khoa) == _v)
 for _k in ("readonly", "orchestrator", "write", "workflow", "bot"):
+    _khoa = f"app.ctx_{_k}"
     check(f"và có tên tiếng Việt cho '{_k}'",
-          len(_bang_chat.split(f"{_k}: ")[1].split('"')[1]) > 2)
+          f'{_k}: "{_khoa}"' in _bang_chat and len(_VI.get(_khoa, "")) > 2)
 
 # Và không được sót chữ cũ ở BẤT KỲ chỗ nào người dùng đọc. Bỏ comment trước khi soi: cả hai
 # file đều nhắc lại cụm cũ trong phần giải thích vì sao bỏ nó, quét cả comment là bắt nhầm
@@ -373,4 +423,28 @@ print()
 if _fails:
     print(f"THẤT BẠI {len(_fails)}: {_fails}")
     sys.exit(1)
+
+# ============================================================
+# 2026-11-18: the same estimate on an API brain. Its base is the small adaptive source prompt plus the whole channel
+# block, so Tối ưu really is far below Tắt, but not the 84% the capsule alone suggested.
+# ============================================================
+_s_api = cfg.read_settings()
+_s_api.setdefault("model", {})["main"] = {"provider": "groq", "model": "llama-3.3-70b-versatile"}
+_s_api["model"]["groq_api_key"] = "test-key"
+cfg.write_settings(_s_api)
+main._PHI_MUC_CACHE.clear()
+_uoc_api = asyncio.run(main._uoc_tinh_tiet_kiem("brain"))
+_ma = _uoc_api.get("muc") or {}
+_ca = _uoc_api.get("chi_tiet") or {}
+_nen_api = (len(main.build_adaptive_source_prompt("brain")) + len(main.channel_context.build_channel_block(
+    "dashboard", {"session_id": "uoc-tinh"}, telegram_running=False, port=main._javis_port(),
+    brain_root=main._brain_root("brain")))) / (_uoc_api.get("chu_ky_ky_tu_tren_token") or 3.0)
+check("API brain: the kind is read as api", _uoc_api.get("kind_bo_nao") == "api")
+check("CANARY: API brain, the base is the adaptive source prompt plus the channel block",
+      abs(_ca.get("nen_giu_lai", 0) - _nen_api) <= 2)
+check("API brain: Tối ưu is far below Tắt", _ma["saving"]["token_moi_request"] < _ma["off"]["token_moi_request"]
+      and _ma["saving"]["phan_tram"] >= 30)
+check("API brain: the max level shortcut is still below Tối ưu",
+      _ma["max"]["token_moi_request"] < _ma["saving"]["token_moi_request"])
+
 print("OK - test_trang_tiet_kiem: tất cả pass")

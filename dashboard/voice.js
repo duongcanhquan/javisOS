@@ -1,5 +1,5 @@
 // ============================================
-// VMOS - Voice Layer (Web Speech API)
+// JAVIS OS - Voice Layer (Web Speech API)
 // ============================================
 
 class JavisVoice {
@@ -14,10 +14,16 @@ class JavisVoice {
   // luôn ngắt hơi trước mốc này, nên nó chỉ cắt đúng thứ đáng cắt: một dòng tiếng liên tục
   // của TV hay của người khác trong phòng.
   static TRAN_LUOT_MS = 30000;
+  // 0.347.0: how long start()/stop() may go unanswered (no onstart, onend or onerror) before the recognizer counts as
+  // wedged. Chrome sometimes stops answering after many open/close cycles, which is exactly what the wait-for-name
+  // loop of a long ChatGPT Live call does (owner, 27/10/2026: "after 5 minutes it stops hearing, calling again does
+  // not help either"). The flags then stayed set for good: no more listening, and every new call said "mic not
+  // closed yet" until the page was reloaded. See _goKet.
+  static KET_MS = 5000;
 
   // ---- Ngắt lời bằng giọng: mẹo NHÁ TIẾNG (0.57.14) ----
   // Đo mức âm mic KHÔNG phân biệt nổi giọng người với tiếng LOA NGOÀI vọng lại, nên bản cũ
-  // kẹt giữa hai cái sai: ngưỡng thấp thì VMOS nghe chính mình rồi tự câm, ngưỡng cao thì
+  // kẹt giữa hai cái sai: ngưỡng thấp thì Javis nghe chính mình rồi tự câm, ngưỡng cao thì
   // nói kiểu gì nó cũng đọc tiếp. Cách thoát: đừng đoán, hãy THỬ. Nghi có người nói thì hạ
   // âm lượng loa xuống một nhá rồi đo lại. Tiếng vọng đi theo âm lượng nên tụt cả chục lần;
   // giọng người thì không tụt. So mức sau khi nhá với mức trước khi nhá là biết ngay, không
@@ -45,6 +51,7 @@ class JavisVoice {
 
   constructor(opts = {}) {
     this.lang = opts.lang || "vi-VN";
+    this.inputOnly = !!opts.inputOnly;
     // Đa ngôn ngữ (ô "Ngôn ngữ nghe" = auto): không cố định tiếng nào. this.lang vẫn giữ mã
     // cụ thể gần nhất cho phần ĐỌC; chỉ phần NGHE mới bỏ ghim (xem setRecognitionLang).
     this.langAuto = false;
@@ -53,6 +60,19 @@ class JavisVoice {
     this.onStart = opts.onStart || (() => {});
     this.onEnd = opts.onEnd || (() => {});
     this.onError = opts.onError || (() => {});
+    this.onTranscribing = opts.onTranscribing || (() => {});
+    this.preserveTranscript = !!opts.preserveTranscript;
+    this.onTranscriptSuggestion = opts.onTranscriptSuggestion || (() => {});
+    this.onPlaybackError = opts.onPlaybackError || (() => {});
+    this._sttEpoch = 0;
+    this._sttPending = 0;
+    this._earPending = 0;                              // commitWithEar đang chờ tai
+    this._sttControllers = new Set();
+    this._sttDelivery = Promise.resolve();
+    this._micEpoch = 0;
+    this._ttsEpoch = 0;
+    this._endpointText = "";
+    this._captureWaiters = new Set();
 
     this.recognition = null;
     this.synth = window.speechSynthesis;
@@ -65,7 +85,7 @@ class JavisVoice {
 
     // Edge TTS backend (server)
     this.ttsBackend = opts.ttsBackend || "/tts"; // "/tts" hoặc null để dùng browser
-    this.ttsVoice = opts.ttsVoice || "vi-VN-HoaiMyNeural"; // nhãn UI: Hoài My (nữ) | Nam Minh (nam) | 5 giọng đa ngôn ngữ (Ava, Emma, Andrew, Brian, William)
+    this.ttsVoice = opts.ttsVoice || "en-US-EmmaMultilingualNeural"; // nhãn UI: Hoài My (nữ) | Nam Minh (nam) | 5 giọng đa ngôn ngữ (Ava, Emma, Andrew, Brian, William)
     this.ttsRate = opts.ttsRate || "+5%";
     this.currentAudio = null;
     this.ttsQueue = [];
@@ -74,13 +94,12 @@ class JavisVoice {
     this._resumeAfterTTS = false;  // mic đang mở khi TTS bắt đầu → đọc xong tự mở nghe lại
     this._resumeTimer = null;
 
-    // ---- Voice V1 (docs/dev/2026-09-voice-v1-spec.md): móc nối với đạo diễn voice-turn.js ----
+    // ---- Voice V1 (docs/dev/2026-10-voice-call-spec.md phụ lục A1): móc nối với đạo diễn voice-turn.js ----
     // voice.js chỉ lo TAI và MIỆNG; luật "chờ bao lâu rồi gửi, có được ngắt không" nằm ở đạo
     // diễn, app.js gắn các móc này. Không gắn thì hành vi cũ giữ nguyên (silenceMs cố định,
     // chen ngang giết ngay).
-    this.fastTurn = opts.fastTurn !== false;           // khớp server/pipecat_voice.py + qsFastTurn
-    this.endpointDelay = opts.endpointDelay || ((display) =>
-      JavisVoice.silenceMsForTurn(display, !!(this._duoiTam), this.fastTurn));
+    this.endpointDelay = opts.endpointDelay || null;   // (text) -> ms im lặng trước khi gửi
+    this.managedEndpoint = false; // adaptive controller owns commit; capture end is only rollover
     this.onBargeStart = opts.onBargeStart || null;     // NGHI có người chen ngang (đường cũ: tạm dừng chờ chữ)
     this.onBargeConfirm = opts.onBargeConfirm || null; // ĐÃ CHẮC là người thật (nhá tiếng xong): dừng hẳn
     this.onSpeakStart = opts.onSpeakStart || null;     // bắt đầu phát tiếng
@@ -108,59 +127,80 @@ class JavisVoice {
     this._countThis = true;
     this._uncounted = [];
 
-    // ---- Voice V2: nghe bằng Groq Whisper (docs/dev/2026-09-voice-v2-spec.md mục 3) ----
+    // ---- Voice V2: nghe bằng Groq Whisper (docs/dev/2026-10-voice-call-spec.md phụ lục A4) ----
     // Web Speech vẫn cho chữ tạm và điểm dừng câu; song song đó MediaRecorder ghi âm, hết câu
     // thì gửi file lên /stt và chữ Groq THAY chữ Chrome. Groq lỗi thì giữ chữ Chrome. Bọc
     // onTranscript ở đây để onend của recognition không phải biết gì về chuyện này.
-    this.sttUpload = false;                            // app.js bật khi /voice/ear báo kind = upload
+    this.sttUpload = false;                            // app.js bật khi cài đặt stt_provider = groq
     this.sttUrl = "/stt";
+    this.sttSession = null;                            // app.js: () => id of the open chat, so its model's ear hears
     this._rec = null;
     this._recChunks = [];
     const _userTranscript = this.onTranscript;
-    this.onTranscript = (text) => { this._quaStt(text, _userTranscript); };
+    this.onTranscript = (text) => {
+      // Decide on the raw utterance before any optional upload, send or persistence.
+      if (opts.acceptTranscript && !opts.acceptTranscript(text)) {
+        // Web Speech hay nghe lệch tên gọi ("David ơi") nên rào chú ý chặn nhầm. Có tai thì để
+        // tai nghe lại rồi xét lại trên chữ đã chốt (0.65.15). Chỉ với câu mở đầu GẦN GIỐNG
+        // tên gọi, để tiếng TV trong phòng vẫn bị chặn trước khi tải lên.
+        if (this.sttUpload && opts.wakeCandidate && opts.wakeCandidate(text)) {
+          this._quaStt(text, (final) => { if (opts.acceptTranscript(final)) _userTranscript(final); });
+          return;
+        }
+        this._stopRecorder().catch(() => {});
+        return;
+      }
+      this._quaStt(text, _userTranscript);
+    };
 
     // Audio analysis - cho hiệu ứng phát sáng theo âm thanh
     this.audioCtx = null;
-    this.outAnalyser = null;   // âm VMOS đọc (TTS)
+    this.outAnalyser = null;   // âm Javis đọc (TTS)
     this.inAnalyser = null;    // âm mic (khi nghe)
     this.micStream = null;
     this._freqData = new Uint8Array(64);
 
     this._initRecognition();
-    this._loadVoices();
+    if (!opts.inputOnly) this._loadVoices();
   }
 
   _ensureCtx() {
     if (!this.audioCtx) {
       const AC = window.AudioContext || window.webkitAudioContext;
       this.audioCtx = new AC();
+      JavisVoice.toSpeaker(this.audioCtx);   // read-aloud is routed through this context when it runs
     }
     if (this.audioCtx.state === "suspended") this.audioCtx.resume();
     return this.audioCtx;
   }
 
   async _startMicMeter() {
+    if (this.inputOnly) return; // wake-only recognition needs no second capture or TTS graph
+    const epoch = this._micEpoch;
     try {
       const ctx = this._ensureCtx();
       if (!this.micStream) {
         // Bật khử vọng/khử ồn: giảm việc mic nghe lại chính giọng TTS (chống tự-kích-hoạt + lồng tiếng).
-        const st = await navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
-        });
+        // The mic picked in Settings > Voice (audio-devices.js), the default one when it is gone.
+        const micOptions = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+        const st = await (window.JavisAudioDevices ? window.JavisAudioDevices.getMic(micOptions)
+          : navigator.mediaDevices.getUserMedia({ audio: micOptions }));
         // Chỗ này là ASYNC, và cái chờ có thể rất lâu (hộp xin quyền chờ người bấm Cho phép).
         // Trong lúc chờ, trên ĐIỆN THOẠI ta có thể đã quay lại NGHE: nhận luồng này vào là hai
         // đường lại tranh mic và nhận dạng câm, đúng lỗi _nhaMicStream sinh ra để chặn. Trả
         // ngay, đừng gán - lần đọc sau sẽ tự xin lại.
-        if (this._laDiDong() && (this.isListening || this._starting)) {
+        if (epoch !== this._micEpoch || (this._laDiDong() && (this.isListening || this._starting))) {
           try { (st.getTracks ? st.getTracks() : []).forEach((t) => { try { t.stop(); } catch (e) {} }); } catch (e) {}
           return;
         }
         this.micStream = st;
       }
+      if (this.inAnalyser) { this._startRecorder(); return; }
       const src = ctx.createMediaStreamSource(this.micStream);
       const an = ctx.createAnalyser();
       an.fftSize = 128;
       src.connect(an);
+      this._micSource = src;
       this.inAnalyser = an;
     } catch (e) { /* mic meter optional */ }
     this._startRecorder();   // Voice V2: có luồng mic rồi thì ghi âm cho Groq (nếu bật)
@@ -175,8 +215,11 @@ class JavisVoice {
       let opts = {};
       if (MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported("audio/webm;codecs=opus")) opts = { mimeType: "audio/webm;codecs=opus" };
       const rec = new MediaRecorder(this.micStream, opts);
-      this._recChunks = [];
-      rec.ondataavailable = (e) => { if (e.data && e.data.size) this._recChunks.push(e.data); };
+      const chunks = [];
+      this._recChunks = chunks;
+      // stop() giao chunk CUỐI trước onstop; nó vẫn thuộc recorder này dù lượt mới đã mở.
+      rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+      this._recComplete = !this._recognitionStarted;
       rec.start(250);
       this._rec = rec;
     } catch (e) { this._rec = null; }
@@ -194,38 +237,77 @@ class JavisVoice {
     });
   }
 
-  async _quaStt(text, cb) {
-    const blob = await this._stopRecorder();
-    // Rảnh tay nghe tiếp câu sau: mở lại bản ghi ngay, không chờ tai trả lời.
-    if (this.isListening || this._starting) this._startRecorder();
-    if (!this.sttUpload) { cb(text); return; }
-    const better = await this._taiNghe(blob, text);
-    cb(better || text);
+  _quaStt(text, cb) {
+    // Đóng băng cấu hình lúc chốt, không lấy cài đặt của lượt mới sau một await.
+    const epoch = this._sttEpoch, upload = this.sttUpload, complete = this._recComplete;
+    const lang = this.langAuto ? "auto" : this.lang, url = this.sttUrl;
+    this._sttPending++;
+    this.onTranscribing(true);
+    const result = (async () => {
+      const blob = await this._stopRecorder();
+      // Bằng chứng về thời điểm thu, không phải số từ, quyết định bản audio có đủ câu không.
+      if (epoch !== this._sttEpoch || !upload || !complete) return text;
+      return this._taiNghe(blob, text, lang, url);
+    })();
+    const delivery = this._sttDelivery.catch(() => {}).then(async () => {
+      const finalText = await result;
+      if (epoch === this._sttEpoch) {
+        // Dashboard has already shown this utterance. A second recognizer can offer an
+        // alternative, but cannot silently change the user's committed words.
+        if (this.preserveTranscript && finalText !== text) this.onTranscriptSuggestion(finalText);
+        cb(this.preserveTranscript ? text : finalText);
+      }
+    }).finally(() => {
+      if (epoch === this._sttEpoch) {
+        this._sttPending--;
+        this.onTranscribing(this.isTranscribing);
+      }
+    });
+    this._sttDelivery = delivery;
+    return delivery;
   }
 
-  // Gửi một câu đã ghi cho tai. Lỗi, quá 8 giây, bản ghi quá ngắn, hoặc tai tắt thì giữ chữ
-  // trình duyệt. nguon=mic để cuộc họp (cũng POST /stt, không gửi nguon) không đi chung đường này.
-  async _taiNghe(blob, text) {
+  // Gửi bản ghi một câu cho tai (POST /stt), trả chữ đã chốt; lỗi, quá 8 giây hay bản ghi quá
+  // ngắn thì trả chữ nháp. Dùng chung cho đường chốt thường (_quaStt) và commitWithEar.
+  async _taiNghe(blob, text, lang, url) {
     if (!blob || blob.size < 2000) return text;
     const ctl = new AbortController();
+    this._sttControllers.add(ctl);
     const timer = setTimeout(() => ctl.abort(), 8000);
     try {
       const fd = new FormData();
-      const ext = (blob.type || "").includes("mp4") ? "m4a" : (blob.type || "").includes("ogg") ? "ogg" : "webm";
+      const ext = blob.type.includes("mp4") ? "m4a" : blob.type.includes("ogg") ? "ogg" : "webm";
       fd.append("file", blob, "voice." + ext);
-      fd.append("lang", this.langAuto ? "auto" : (this.lang || ""));
-      fd.append("draft", text || "");
-      fd.append("nguon", "mic");
-      const r = await fetch(this.sttUrl, { method: "POST", body: fd, signal: ctl.signal });
+      fd.append("lang", lang);
+      // Bản nháp của Web Speech đi kèm: server đối chiếu, Groq BỊA câu kết video (audio thiếu
+      // tiếng) thì trả ok=false và ta giữ bản nháp (0.64.74, stt.khop_ban_nhap).
+      fd.append("draft", text);
+      let sid = "";
+      try { sid = typeof this.sttSession === "function" ? String(this.sttSession() || "") : ""; } catch (e) { sid = ""; }
+      if (sid) fd.append("session", sid);
+      const r = await fetch(url || this.sttUrl, { method: "POST", body: fd, signal: ctl.signal });
       const d = await r.json();
-      if (r.ok && d && d.ok && String(d.text || "").trim()) return String(d.text).trim();
-      return text;
-    } catch (e) {
-      return text;
-    } finally {
-      clearTimeout(timer);
-    }
+      return r.ok && d && d.ok && String(d.text || "").trim() ? String(d.text).trim() : text;
+    } catch (e) { return text; }
+    finally { clearTimeout(timer); this._sttControllers.delete(ctl); }
   }
+
+  // Chế độ tự nhiên (voice-adaptive-ui.js) tự quyết điểm chốt câu rồi HUỶ phiên nhận dạng. Bản
+  // cũ huỷ luôn cả bản ghi nên câu không bao giờ tới tai (0.65.15). Ở đây tách bản ghi ra
+  // TRƯỚC khi huỷ, đưa cho tai, và trả Promise chữ đã chốt; không có tai thì trả chữ nháp.
+  commitWithEar(text) {
+    const upload = this.sttUpload, complete = this._recComplete;
+    const lang = this.langAuto ? "auto" : this.lang, url = this.sttUrl;
+    const blobP = this._stopRecorder();
+    this.cancelListening();
+    if (!upload || !complete) return blobP.then(() => text, () => text);
+    this._earPending++;
+    this.onTranscribing(true);
+    return blobP.then((blob) => this._taiNghe(blob, text, lang, url), () => text)
+      .finally(() => { this._earPending--; this.onTranscribing(this.isTranscribing); });
+  }
+
+  get isTranscribing() { return this._sttPending > 0 || this._earPending > 0; }
 
   getInputLevel() {
     if (!this.inAnalyser || !this.isListening) return 0;
@@ -250,19 +332,19 @@ class JavisVoice {
   _initRecognition() {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) {
-      console.warn("Trình duyệt không hỗ trợ SpeechRecognition. Dùng Chrome hoặc Edge.");
+      console.warn("This browser does not support SpeechRecognition. Use Chrome or Edge.");
       return;
     }
 
     this.recognition = new SR();
-    // Đa ngôn ngữ: để trống lang, Chrome lấy ngôn ngữ của trình duyệt. Web Speech không nghe
-    // được nhiều tiếng cùng lúc, nên đây là mức "không cố định" tốt nhất máy nghe này có.
-    this.recognition.lang = this.langAuto ? "" : this.lang;
+    // Web Speech chỉ nhận một ngôn ngữ mỗi phiên. Khi Groq tự dò ngôn ngữ, dùng tiếng Việt
+    // làm bản dự phòng của trình duyệt; để lang rỗng có thể âm thầm chọn locale khác của máy.
+    this.recognition.lang = this.lang;
     this.recognition.continuous = true;       // nghe liên tục, không dừng giữa câu
     // iPhone/iPad: WebKit KHÔNG nghe liên tục được. Đặt continuous=true thì nó vào một phiên
     // "ghi âm" không bao giờ tự kết thúc câu, và onend tự mở lại càng làm nó kéo dài - đúng
     // cảnh chủ repo tả 02/09 "bật mic nó thành chế độ ghi âm". Trên iOS mỗi lượt nói là một
-    // phiên: nói xong -> gửi -> vòng rảnh tay bên app.js mở lại khi VMOS đọc xong.
+    // phiên: nói xong -> gửi -> vòng rảnh tay bên app.js mở lại khi Javis đọc xong.
     if (this._laIOS()) this.recognition.continuous = false;
     this.recognition.interimResults = true;
     this.recognition.maxAlternatives = 1;
@@ -286,7 +368,7 @@ class JavisVoice {
       this._duoiTam = "";
       // Lệnh dừng tới TRƯỚC khi phiên kịp mở (bấm rồi thả Space thật nhanh, bấm nút mic hai
       // lần liền): lúc đó isListening còn false nên stopListening() không dừng được gì, mic ở
-      // lại MỞ vĩnh viễn và onend còn tự khởi động lại. Người dùng tưởng đã tắt, thực ra VMOS
+      // lại MỞ vĩnh viễn và onend còn tự khởi động lại. Người dùng tưởng đã tắt, thực ra Javis
       // vẫn nghe: tiếng nhạc hay TV trong phòng được chép thành chữ rồi TỰ GỬI như tin của họ.
       // Nợ đó trả ở đây - đóng phiên ngay khi nó vừa mở, không nhận chữ, không gửi gì.
       if (this._stopPending) {
@@ -299,10 +381,10 @@ class JavisVoice {
     };
 
     this.recognition.onresult = (event) => {
-      // Đang phát TTS thì BỎ mọi kết quả nhận dạng: đó là mic nghe lại chính giọng VMOS
+      // Đang phát TTS thì BỎ mọi kết quả nhận dạng: đó là mic nghe lại chính giọng Javis
       // (SpeechRecognition thu riêng, KHÔNG được khử vọng như luồng đo mức âm), không phải
-      // user nói. Không chặn thì giọng VMOS bị chép vào khung chat rồi tự gửi đi.
-      if (this.isSpeaking()) return;
+      // user nói. Không chặn thì giọng Javis bị chép vào khung chat rồi tự gửi đi.
+      if ((this.isSpeaking() && !this._awaitingFirstAudio) || this._discardRecognition || (this._stopping && this._endpointText)) return;
       // DỰNG LẠI từ TOÀN BỘ event.results mỗi lần, KHÔNG cộng dồn qua từng sự kiện.
       // Bản cũ làm `accumulated += final` từ resultIndex trở đi. Chrome máy tính giao đúng
       // từng mảnh một nên không sao; Chrome Android thì resultIndex thường đứng ở 0 và mỗi
@@ -333,16 +415,25 @@ class JavisVoice {
       const display = JavisVoice.ghepDuoiTam(this.accumulatedTranscript, interim);
       if (display) {
         this.onInterim(display);
+        if (this.managedEndpoint) {
+          clearTimeout(this._silenceTimer);
+          if (!this._batDauLuot) this._batDauLuot = Date.now();
+          if (Date.now() - this._batDauLuot >= JavisVoice.TRAN_LUOT_MS && !this.userStopped) {
+            this._batDauLuot = Date.now();
+            try { this.recognition.stop(); } catch (e) { this.onError('rollover-failed'); }
+          }
+          return;
+        }
         if (!this._batDauLuot) this._batDauLuot = Date.now();
         // Reset đồng hồ im lặng - nói tiếp thì hoãn, im đủ lâu thì tự gửi. Có đạo diễn thì
         // độ trễ tính theo câu (kết bằng liên từ thì chờ lâu hơn), không thì số cố định.
         clearTimeout(this._silenceTimer);
         // TRẦN CHO MỘT LƯỢT. Đồng hồ trên được hẹn lại ở MỌI mẩu chữ tạm, nên tiếng TV hay hai
         // người nói chuyện trong phòng giữ nó không bao giờ nổ: chữ cứ dồn vào một lượt khổng
-        // lồ và VMOS trông như điếc suốt cả đoạn đó (chủ dự án 17/09 gửi ảnh một lượt dài cả
+        // lồ và Javis trông như điếc suốt cả đoạn đó (chủ dự án 17/09 gửi ảnh một lượt dài cả
         // trang, lẫn tiếng TV, mà cuối mới có câu hỏi thật). Quá trần thì chốt NGAY thay vì hẹn
         // tiếp: mỗi mẩu 30 giây đi qua cửa tạp âm ở bộ não giọng và bị bỏ nếu không nói với
-        // VMOS, còn câu thật thì được trả lời trong vòng nửa phút chứ không phải hai phút.
+        // Javis, còn câu thật thì được trả lời trong vòng nửa phút chứ không phải hai phút.
         if (Date.now() - this._batDauLuot >= JavisVoice.TRAN_LUOT_MS) { this.stopListening(); return; }
         let ms = this.silenceMs;
         try { if (this.endpointDelay) ms = this.endpointDelay(display) || ms; } catch (e) {}
@@ -374,30 +465,45 @@ class JavisVoice {
 
     this.recognition.onend = () => {
       this._starting = false;
+      this._stopping = false;
       // Nếu user chưa chủ động dừng → tự restart (giữ session sống khi user dừng nghĩ).
       // iOS không: phiên kết thúc là hết một câu, gửi luôn (xem chú thích ở continuous).
-      if (!this.userStopped && !this._micHong && !this._laIOS()) {
+      if (!this.userStopped && !this._micHong && (!this._laIOS() || this.managedEndpoint)) {
         try {
           // Phiên mới thì event.results bắt đầu lại từ trống. Gói phần đã nghe vào
           // _committed trước (kể cả đuôi tạm chưa kịp chốt), không thì onstart xoá trắng và
           // nửa câu đầu biến mất.
           this._committed = JavisVoice.ghepDuoiTam(this.accumulatedTranscript || this._committed, this._duoiTam);
           this._duoiTam = "";
+          this._chuyenLuc = Date.now();
+          this._starting = true;
           this.recognition.start();
           return;
         } catch (e) {
-          // start fail (đã đang chạy) - ignore
+          this._starting = false;
+          if (this.managedEndpoint) {
+            this.isListening = false;
+            this.onError('restart-failed');
+            this.onEnd();
+            return;
+          }
         }
       }
       this.isListening = false;
+      this._recognitionStarted = false;
+      for (const done of this._captureWaiters) done(true);
+      clearTimeout(this._silenceTimer);
       // Gửi toàn bộ text đã tích luỹ khi user dừng. Đuôi chữ tạm chưa được chốt final thì
       // ghép vào (iOS không bao giờ chốt; Chrome hiếm khi để sót), cùng phép ghép chống lặp
       // với _committed: final đã phủ đuôi thì không ghép hai lần.
-      const finalText = JavisVoice.ghepDuoiTam(this.accumulatedTranscript, this._duoiTam);
+      const finalText = JavisVoice.ghepDuoiTam(
+        this.accumulatedTranscript || this._committed, this._duoiTam);
+      this._endpointText = "";
       this._committed = "";
       this._duoiTam = "";
       this._batDauLuot = 0;            // lượt này khép lại: trần tính lại từ đầu ở lượt sau
       if (finalText) this.onTranscript(finalText);
+      else this._stopRecorder().catch(() => {});
       this.onEnd();
     };
   }
@@ -412,6 +518,8 @@ class JavisVoice {
     if (!cu) return moi;
     if (moi.startsWith(cu)) return moi;
     if (cu.endsWith(moi)) return cu;
+    const sua = JavisVoice.ghepSua(cu, moi);   // phiên mới giao lại BẢN SỬA của câu đã chốt
+    if (sua !== null) return sua;
     return (cu + " " + moi).trim();
   }
 
@@ -430,7 +538,49 @@ class JavisVoice {
     const a = chuan(cu), b = chuan(moi);
     if (b.startsWith(a)) return moi;
     if (a.endsWith(b) && /\s/.test(b)) return cu;
+    const sua = JavisVoice.ghepSua(cu, moi);
+    if (sua !== null) return sua;
     return cu + " " + moi;
+  }
+
+  // Mảnh mới là BẢN SỬA của đoạn cuối câu đang có không? Có thì trả câu đã thay đoạn cuối bằng
+  // mảnh mới, không thì null. Thuần để test bằng node.
+  // Vì sao (0.64.72): Chrome Android không chỉ KÉO DÀI câu mà còn SỬA LẠI nó giữa các mảnh:
+  // "tìm hiểu cho anh Ford plat for" -> "tìm hiểu cho anh ford plat" (ngắn đi, đổi hoa thường)
+  // -> "... ford plat form". Luật tiền tố ở ghepManh không nhận ra nên nối thêm, và chủ dự án
+  // nhận được năm bản của cùng một câu nối nhau (máy tính bảng Android, 27/09).
+  // Là bản sửa khi mảnh mới (từ 3 chữ) mở đầu ĐÚNG chữ mở đầu một đoạn cuối, và hai bên chỉ
+  // khác nhau ở MỘT chữ cuối, hoặc giống nhau từ 80% số chữ trở lên. Hai câu nói khác nhau
+  // thật ("xem báo cáo doanh thu" rồi "xem báo cáo chi phí", khác hai chữ, giống 71%) vẫn nối.
+  static ghepSua(daCo, manh) {
+    const cu = String(daCo || "").trim();
+    const moi = String(manh || "").trim();
+    const tokA = cu.match(/\S+/g) || [];
+    const tokB = moi.match(/\S+/g) || [];
+    if (tokB.length < 3 || !tokA.length) return null;
+    const chuan = (w) => w.toLowerCase().replace(/^[("'“‘]+|[.,!?;:…)"'”’]+$/g, "");
+    const na = tokA.map(chuan), nb = tokB.map(chuan);
+    const giong = (x, y) => {                // tỉ lệ chữ chung (dãy con chung dài nhất)
+      const d = Array.from({ length: x.length + 1 }, () => new Array(y.length + 1).fill(0));
+      for (let i = 1; i <= x.length; i++)
+        for (let j = 1; j <= y.length; j++)
+          d[i][j] = x[i - 1] === y[j - 1] ? d[i - 1][j - 1] + 1 : Math.max(d[i - 1][j], d[i][j - 1]);
+      return (2 * d[x.length][y.length]) / (x.length + y.length);
+    };
+    for (let p = Math.max(0, na.length - nb.length - 3); p < na.length; p++) {
+      if (na[p] !== nb[0]) continue;
+      const duoi = na.slice(p);
+      let chung = 0;
+      while (chung < duoi.length && chung < nb.length && duoi[chung] === nb[chung]) chung++;
+      if ((chung >= 3 && chung >= duoi.length - 1) || giong(duoi, nb) >= 0.8) {
+        let vt = 0;                           // vị trí ký tự của chữ thứ p trong câu gốc
+        const re = /\S+/g;
+        for (let k = 0; k <= p; k++) { const m = re.exec(cu); vt = m.index; }
+        const truoc = cu.slice(0, vt).trim();
+        return truoc ? truoc + " " + moi : moi;
+      }
+    }
+    return null;
   }
 
   // Ghép đuôi chữ TẠM (chưa final) vào phần đã chốt, lúc phiên kết thúc. Thuần để test bằng
@@ -444,29 +594,10 @@ class JavisVoice {
     const chuan = (s) => s.toLowerCase().replace(/[.,!?;:…]+$/, "").trim();
     const a = chuan(cu), b = chuan(moi);
     if (a === b || a.endsWith(b) || b.startsWith(a)) return b.startsWith(a) && b.length > a.length ? moi : cu;
+    const sua = JavisVoice.ghepSua(cu, moi);
+    if (sua !== null) return sua;
     return (cu + " " + moi).trim();
   }
-
-  // Ms chờ im lặng trước khi chốt câu — bản JS khớp server/pipecat_voice.py (test_voice_fast_turn).
-  static silenceMsForTurn(text, hasInterim, fastTurn) {
-    const SILENCE_CU = 1900, SILENCE_DO = 1400, SILENCE_THUONG = 900, SILENCE_XONG = 400;
-    const CUM_DO = new Set([
-      "và", "thì", "là", "mà", "nhưng", "hoặc", "với", "của", "để", "nếu", "vì", "nên",
-      "khi", "trong", "từ", "tới", "đến", "về", "tại", "như", "cũng",
-      "and", "or", "but", "the", "a", "an", "to", "of", "in", "with", "for", "if", "when",
-    ]);
-    if (!fastTurn) return SILENCE_CU;
-    if (hasInterim) return SILENCE_CU;
-    const t = String(text || "").trim();
-    if (!t) return SILENCE_CU;
-    const cuoi = t.split(/\s+/).pop().replace(/[.,!?;:"'()[\]{}]+$/g, "").toLowerCase();
-    if (CUM_DO.has(cuoi)) return SILENCE_DO;
-    const het = /[.!?…。？！]$/.test(t) || (t.length >= 2 && /["']$/.test(t) && /[.!?…。？！]$/.test(t.slice(0, -1)));
-    if (het) return SILENCE_XONG;
-    return SILENCE_THUONG;
-  }
-
-  setFastTurn(on) { this.fastTurn = !!on; }
 
   // Mic đang hỏng hẳn không? Nơi gọi dùng nó để TẮT chế độ rảnh tay thay vì cứ thử mãi.
   micHong() { return this._micHong; }
@@ -510,11 +641,14 @@ class JavisVoice {
   // Ba triệu chứng đó là một nguyên nhân, và nó là cuộc đua giữa hai đường thu mic.
   //
   // Chữa: trên điện thoại, lúc NGHE thì chỉ để SpeechRecognition giữ mic. Luồng getUserMedia
-  // chỉ sống trong lúc VMOS ĐỌC, là lúc nhận dạng đã bị abort (xem _muteRecognition), nên
+  // chỉ sống trong lúc Javis ĐỌC, là lúc nhận dạng đã bị abort (xem _muteRecognition), nên
   // ngắt lời vẫn nguyên vẹn. Thứ mất đi trên điện thoại chỉ là hiệu ứng phát sáng theo giọng
   // lúc đang nghe, và bản ghi gửi Groq - hai thứ trang trí và tuỳ chọn, đổi lấy cái mic chạy.
   _nhaMicStream() {
+    this._micEpoch++;
     this._stopRecorder().catch(() => {});
+    try { if (this._micSource) this._micSource.disconnect(); } catch (e) {}
+    this._micSource = null;
     const st = this.micStream;
     this.micStream = null;
     this.inAnalyser = null;
@@ -565,11 +699,14 @@ class JavisVoice {
   // `giuTieng` = true: mở nghe trong lúc audio đang TẠM DỪNG vì nghi chen ngang (Voice V1).
   // Không được giết tiếng đang đọc ở đây, vì nếu hoá ra là chen ngang giả thì phải phát tiếp.
   startListening(tuDong, giuTieng) {
+    // Tắt mic giữa cuộc gọi (thanh gọi, 0.65.18): không mở nghe cho tới khi bật lại.
+    if (this.muted) return;
     if (!this.recognition) {
       this.onError("not-supported");
       return;
     }
-    if (this.isListening) return;
+    if (this._dangKet()) this._goKet();
+    if (this.isListening || this._starting || this._stopping || (tuDong && this.isTranscribing)) return;
     if (this._micHong) {
       if (tuDong) return;
       this._micHong = "";
@@ -577,21 +714,40 @@ class JavisVoice {
     // Mở nghe chủ động → huỷ mọi lịch tự-mở-lại còn treo
     if (!giuTieng) this._resumeAfterTTS = false;
     clearTimeout(this._resumeTimer);
+    this._endpointText = "";
     this._committed = "";                     // lượt nói MỚI, không kéo chữ của lượt trước sang
     this._batDauLuot = 0;                     // đồng hồ trần tính lại từ chữ đầu của lượt mới
     // Stop TTS đang đọc nếu user bấm nói
     if (!giuTieng) { this.synth.cancel(); this.stopSpeaking(); }
     if (!tuDong) this._moKhoaAudioIOS(); // iOS: chỉ mở khoá trong cử chỉ bấm mic
+    this._starting = true;
+    this._recognitionStarted = false;
+    this._discardRecognition = false;
+    // Hạ nợ dừng của phiên TRƯỚC ở đây, không phải trong _moNhanDang: lệnh dừng tới trong lúc
+    // lượt đầu đang chờ luồng mic phải được giữ lại cho onstart trả.
+    this._stopPending = false;
     // Điện thoại: TRẢ mic lại trước khi mở nhận dạng, không thì hai đường thu tranh nhau và
     // nhận dạng câm (xem chú thích dài ở _nhaMicStream). Máy tính chạy song song được nên giữ
     // nguyên hiệu ứng phát sáng như cũ.
     if (this._laDiDong()) this._nhaMicStream();
+    else if (this.sttUpload && !this.micStream && !this.inputOnly) {
+      // Lượt ĐẦU sau khi tải trang mà có tai dạng tải lên (0.65.15): chờ luồng mic rồi mới mở
+      // nhận dạng. Không chờ thì bộ ghi bắt đầu SAU Web Speech, _recComplete = false, và câu
+      // đầu tiên không bao giờ tới tai. Chỉ chờ một lần: lượt sau luồng mic đã nằm sẵn. Bị
+      // dừng hay huỷ trong lúc chờ thì onstart tự đóng phiên (nợ _stopPending), như mọi lượt.
+      this._startMicMeter().then(() => this._moNhanDang());
+      return;
+    }
     else this._startMicMeter();  // đo âm mic cho hiệu ứng phát sáng (kèm ghi âm Groq nếu bật)
+    this._moNhanDang();
+  }
+
+  _moNhanDang() {
     try {
-      this._stopPending = false;
-      this._starting = true;
+      this._startRecorder(); // nếu đã có stream, bắt đầu thu TRƯỚC SpeechRecognition
+      this._recognitionStarted = true;
+      this._chuyenLuc = Date.now();
       this.recognition.start();
-      this._startRecorder();  // luồng mic đã có từ lần trước thì ghi ngay, khỏi đợi _startMicMeter
     } catch (e) {
       // "InvalidStateError" = phiên trước đã/đang mở (vòng lặp giữ mic của chế độ rảnh tay gọi
       // lại trong lúc phiên đầu chưa kịp onstart). Phiên đó vẫn sắp mở, nên KHÔNG được hạ cờ
@@ -606,14 +762,52 @@ class JavisVoice {
     // User chủ động tắt nghe → không tự mở lại sau khi TTS đọc xong
     this._resumeAfterTTS = false;
     clearTimeout(this._resumeTimer);
+    if (this._stopping) return;
+    // Freeze only text already shown. If no result has arrived, stop() may deliver
+    // the very first final, which still needs to reach the conversation.
+    this._endpointText = JavisVoice.ghepDuoiTam(this.accumulatedTranscript || this._committed, this._duoiTam);
     if (this.recognition && this.isListening) {
       this.userStopped = true;     // đánh dấu user chủ động dừng → không auto-restart
-      this.recognition.stop();
+      this._stopping = true;
+      this._chuyenLuc = Date.now();
+      try { this.recognition.stop(); } catch (e) { this._stopping = false; }
     } else if (this._starting) {
       // Phiên đang mở dở (start() đã gọi, onstart chưa chạy) nên chưa có gì để dừng. Ghi nợ
       // lại, onstart sẽ đóng ngay. Bỏ nhánh này là mic kẹt mở - xem chú thích ở onstart.
       this._stopPending = true;
     }
+  }
+
+  // Rời phiên / đổi chế độ / Escape: kết quả đang chờ không được gửi vào hội thoại mới.
+  waitForCaptureEnd() {
+    if (!this.isListening && !this._starting && !this._stopping) return Promise.resolve(true);
+    return new Promise(resolve => {
+      const done = ok => { clearTimeout(timer); this._captureWaiters.delete(done); resolve(ok); };
+      // 0.347.0: two silent seconds used to return false, and the caller then hung the call up with "mic not closed
+      // yet". A recognizer that does not close when told to is wedged: rebuild it, which releases the capture.
+      const timer = setTimeout(() => this._goKet(), 2000);
+      this._captureWaiters.add(done);
+    });
+  }
+
+  // stopListening vẫn CHỐT câu (thả Space); cancelListening HỦY câu và nhả tài nguyên.
+  cancelListening() {
+    this._sttEpoch++;
+    for (const ctl of this._sttControllers) ctl.abort();
+    this._sttControllers.clear();
+    this._sttDelivery = Promise.resolve();
+    this._sttPending = 0;
+    this._muteRecognition();
+    this.userStopped = true;
+    this._discardRecognition = true;
+    this._endpointText = "";
+    this.accumulatedTranscript = this._committed = this._duoiTam = "";
+    this._resumeAfterTTS = false;
+    clearTimeout(this._resumeTimer);
+    clearTimeout(this._silenceTimer);
+    this._nhaMicStream();
+    this.onInterim("");
+    this.onTranscribing(false);
   }
 
   toggleListening() {
@@ -653,7 +847,7 @@ class JavisVoice {
     const next = this.speechQueue && this.speechQueue[0];
     if (!next) return;
     const first = this._splitForLatency(next)[0];
-    if (first) this._preloadUrl(this._chunkUrl(first));
+    if (first) this._preloadUrl(this._chunkUrl(first, this._englishFlag(next)));
   }
 
   _preloadUrl(url) {
@@ -668,6 +862,7 @@ class JavisVoice {
     if (!this.speechQueue || this.speechQueue.length === 0) {
       const dangDoc = this.isPlaying;
       this.isPlaying = false;
+      this._awaitingFirstAudio = false;
       this._paused = false;
       this._stopBargeMonitor();
       this._resumeRecognitionIfNeeded();             // đọc xong hết → mở nghe lại nếu trước đó mic đang mở
@@ -680,12 +875,15 @@ class JavisVoice {
       // xong mà nền còn treo ở mức cũ thì ngắt lời lại hoá điếc. Hạ 30% mỗi lượt, vài câu là
       // về đúng môi trường mới, mà vẫn không phải học lại từ số không mỗi lần.
       this._echoFloor = this._echoFloor * 0.7;
-      if (this.onSpeakStart) { try { this.onSpeakStart(); } catch (e) {} }
+      this._awaitingFirstAudio = !!(this.managedEndpoint && this.handsFree);
+      if (!this._awaitingFirstAudio && this.onSpeakStart) { try { this.onSpeakStart(); } catch (e) {} }
     }
     this.isPlaying = true;
-    this._muteRecognition();                         // mic đang mở → tạm ngừng NHẬN DẠNG, khỏi thu giọng TTS vào chat
-    this._giuTaiKhiDoc();                            // rảnh tay: giữ luồng mic sống để CÒN CÁI MÀ ĐO
-    this._startBargeMonitor();                       // cho phép ngắt lời bằng giọng khi đang đọc
+    if (!this._awaitingFirstAudio) {
+      this._muteRecognition();
+      this._giuTaiKhiDoc();
+      this._startBargeMonitor();
+    }
     const text = this.speechQueue.shift();
     const ui = this._uncounted.indexOf(text);        // V3: đoạn này có tính vào số từ đã đọc không
     this._countThis = ui < 0;
@@ -694,20 +892,61 @@ class JavisVoice {
     else this._speakBrowser(text);                   // fallback Web Speech
   }
 
-  // VMOS bắt đầu đọc mà mic đang nghe → tạm NGỪNG nhận dạng (abort, bỏ kết quả dở),
+  // Javis bắt đầu đọc mà mic đang nghe → tạm NGỪNG nhận dạng (abort, bỏ kết quả dở),
   // vì SpeechRecognition sẽ chép chính giọng TTS thành tin nhắn của user. Ngắt lời bằng
   // giọng vẫn hoạt động - barge-in đo mức âm qua luồng mic đã khử vọng, không cần nhận dạng.
   _muteRecognition() {
-    if (!this.recognition || !this.isListening) return;
+    if (!this.recognition || (!this.isListening && !this._starting)) return;
     this._resumeAfterTTS = true;
+    this._discardRecognition = true;
+    this._stopPending = this._starting;
     this.userStopped = true;             // chặn auto-restart trong onend
     clearTimeout(this._silenceTimer);
     this.accumulatedTranscript = "";     // bỏ những gì lỡ nghe - không gửi
+    this._committed = "";
     this._batDauLuot = 0;                // bỏ luôn đồng hồ trần của lượt vừa vứt
     this._duoiTam = "";                  // cả đuôi chữ tạm, kẻo onend ghép nó thành tin
     this.onInterim("");                  // xoá chữ đang hiện dở trên màn hình
     this._stopRecorder().catch(() => {}); // Voice V2: bỏ đoạn ghi âm dở, không gửi Groq
+    this._chuyenLuc = Date.now();
     try { this.recognition.abort(); } catch (e) {}
+  }
+
+  // The recognizer has been opening or closing for longer than KET_MS without a single event from the browser.
+  _dangKet() {
+    return !!(this._starting || this._stopping) && !!this._chuyenLuc
+      && Date.now() - this._chuyenLuc > JavisVoice.KET_MS;
+  }
+
+  // Drop a wedged recognizer and build a fresh one (same language, same settings), then release anyone waiting
+  // for the capture to end. Without this only a page reload recovered (see KET_MS).
+  _goKet() {
+    const cu = this.recognition;
+    if (cu) {
+      try { cu.onstart = cu.onresult = cu.onerror = cu.onend = null; } catch (e) {}
+      try { cu.abort(); } catch (e) {}
+    }
+    const silenceMs = this.silenceMs;
+    this.isListening = false;
+    this._stopping = false;
+    this._recognitionStarted = false;
+    this._chuyenLuc = 0;
+    this._initRecognition();          // resets _starting, _stopPending, userStopped and the handlers
+    this.silenceMs = silenceMs;
+    try { console.warn("[voice] the browser recognizer stopped answering; rebuilt it"); } catch (e) {}
+    for (const done of this._captureWaiters) done(true);
+  }
+
+  _audioActuallyStarted(epoch) {
+    if (epoch !== this._ttsEpoch) return false;
+    if (this._awaitingFirstAudio) {
+      this._awaitingFirstAudio = false;
+      this._muteRecognition();
+      this._giuTaiKhiDoc();
+      this._startBargeMonitor();
+      if (this.onSpeakStart) this.onSpeakStart();
+    }
+    return true;
   }
 
   // Đọc xong (hoặc bị dừng) → mở nghe lại nếu mic từng bị tạm ngừng vì TTS.
@@ -721,7 +960,7 @@ class JavisVoice {
     }, 400);
   }
 
-  // Đang nói chuyện bằng giọng thì phải GIỮ luồng mic sống trong lúc VMOS đọc, kể cả khi
+  // Đang nói chuyện bằng giọng thì phải GIỮ luồng mic sống trong lúc Javis đọc, kể cả khi
   // nhận dạng đã đóng. Ngắt lời đo mức âm chứ không đọc chữ, nên không có luồng mic là không
   // có gì để đo và ngắt lời chết câm. Luồng mic vốn không bao giờ bị tắt tracks, nên thường
   // chỉ cần nối lại bộ đo; lần đầu thì mở (quyền đã cấp từ lúc bật rảnh tay, không hỏi lại).
@@ -750,13 +989,13 @@ class JavisVoice {
     // hẳn trước khi câu trả lời kịp đọc; tới lượt đọc, _muteRecognition() thấy isListening đã
     // false nên thoát ngay và không đặt cờ ấy; vòng giữ mic trong app.js thì bỏ qua vì đang
     // đọc. Cả ba chốt cùng đúng riêng lẻ mà ghép lại thành điếc hoàn toàn (chủ dự án thử thật
-    // 15/09: nói chen vào, VMOS đọc tiếp như không nghe thấy gì).
+    // 15/09: nói chen vào, Javis đọc tiếp như không nghe thấy gì).
     //
     // Nỗi lo cũ vẫn được giữ nguyên, chỉ đổi chốt cho đúng chỗ: không được để luồng mic sống
-    // suốt đời trang rồi lần nào VMOS đọc cũng rình, vì một tiếng động to trong phòng (nhạc,
+    // suốt đời trang rồi lần nào Javis đọc cũng rình, vì một tiếng động to trong phòng (nhạc,
     // TV, người khác nói) sẽ tự mở mic rồi chép thành tin nhắn. Chốt đúng là "người dùng CÓ
     // đang nói chuyện bằng giọng không" (handsFree), chứ không phải "mic có tình cờ còn mở
-    // không". Rảnh tay tắt thì VMOS đọc trong im lặng, không nghe gì hết.
+    // không". Rảnh tay tắt thì Javis đọc trong im lặng, không nghe gì hết.
     if (!this._resumeAfterTTS && !this.handsFree) return;
     if (!this.bargeEnabled) return;                  // người dùng tắt "ngắt lời bằng giọng" trong Cài đặt nhanh
     if (this._dangNha) return;                       // đang nhá tiếng thăm dò, đừng mở bộ rình thứ hai
@@ -764,7 +1003,7 @@ class JavisVoice {
     let hits = 0, gan = [];
     // NGƯỠNG TỰ HỌC, không còn đo một lần rồi thôi. Bản cũ lấy nền trong 600 ms ĐẦU, mà bộ
     // rình khởi động TRƯỚC lúc tiếng thật sự ra loa (còn đang tải file TTS), nên nền đo được
-    // là phòng im và ngưỡng rơi về sàn 0.045: loa ngoài mở to là vượt ngay, VMOS tự ngắt
+    // là phòng im và ngưỡng rơi về sàn 0.045: loa ngoài mở to là vượt ngay, Javis tự ngắt
     // lời mình. Nay nền là trung bình trượt của chính những nhịp KHÔNG nghi ngờ, nên nó dâng
     // dần tới đúng mức vọng của phòng; thêm nữa mỗi lần nhá tiếng kết luận "là vọng" thì nền
     // được nâng thẳng lên trên mức vừa đo (xem _ketThucNha), nên chỉ sau một hai lần là hết
@@ -809,6 +1048,11 @@ class JavisVoice {
   // Âm lượng loa theo trạng thái: đang nhá thì nhỏ, không thì đầy. Gọi ở MỌI chỗ gắn audio
   // mới, vì mỗi khúc TTS là một phần tử Audio khác: quên một chỗ là khúc kế tiếp bật lại âm
   // lượng đầy ngay giữa lúc đang thăm dò, hỏng hết phép so.
+  // The speaker picked in Settings > Voice (audio-devices.js, 26/11/2026); the default when none is or it is gone.
+  static toSpeaker(target) {
+    try { if (window.JavisAudioDevices) window.JavisAudioDevices.applySpeaker(target); } catch (e) {}
+  }
+
   _apAmLuong(audio) {
     try { if (audio) audio.volume = this._dangNha ? JavisVoice.NHA_GAIN : 1; } catch (e) {}
   }
@@ -853,7 +1097,7 @@ class JavisVoice {
     // Người nghe chỉ thấy tiếng nhỏ đi một nhá, không giật, không câm.
     //
     // Nền leo TỪNG BẬC chứ không nhảy thẳng tới mức vừa đo: một tiếng ho to (0.2) mà nhảy
-    // thẳng là nền treo ở đó, ngưỡng vọt lên gần 0.4 và mấy lượt sau nói gì VMOS cũng không
+    // thẳng là nền treo ở đó, ngưỡng vọt lên gần 0.4 và mấy lượt sau nói gì Javis cũng không
     // nghe. Leo bậc thì vọng thật (lặp lại liên tục) vẫn tới nơi sau một hai nhá, còn tiếng
     // ho một lần chỉ đẩy được một bậc nhỏ.
     const tran = (preLevel || 0) * 1.05;
@@ -922,7 +1166,7 @@ class JavisVoice {
     return true;
   }
 
-  // Phần VMOS ĐÃ ĐỌC RA TIẾNG trong lượt này: các khúc đã phát xong cộng phần khúc dở theo
+  // Phần Javis ĐÃ ĐỌC RA TIẾNG trong lượt này: các khúc đã phát xong cộng phần khúc dở theo
   // tỉ lệ thời gian, cắt ở ranh giới từ. Dùng khi bị ngắt lời thật, để tin kế tiếp mang
   // "ngắt_lời=" và model không đọc lại từ đầu (mượn synchronized_transcript của LiveKit).
   static demTu(s) { const m = String(s || "").trim().match(/\S+/g); return m ? m.length : 0; }
@@ -972,6 +1216,10 @@ class JavisVoice {
 
   _cleanForTTS(text) {
     return text
+      // 2026-11-30: Javis's hidden blocks (<!-- JAVIS_... -->, even half-streamed) and an assistant's marker lines
+      // (JAVIS_REACT, JAVIS_LESSON) are never read aloud; the server strips them only after the stream.
+      .replace(/<!--[\s\S]*?(?:-->|$)/g, " ")
+      .replace(/^[ \t]*`?JAVIS_[A-Z_]+:.*$/gm, "")
       .replace(/```[\s\S]*?```/g, " ")        // bỏ code block
       .replace(/\*\*(.+?)\*\*/g, "$1")
       .replace(/\*(.+?)\*/g, "$1")
@@ -990,13 +1238,32 @@ class JavisVoice {
       .trim();
   }
 
-  _chunkUrl(text) {
-    return `${this.ttsBackend}?text=${encodeURIComponent(text)}&voice=${encodeURIComponent(this.ttsVoice)}&rate=${encodeURIComponent(this.ttsRate)}`;
+  // `en` = whether the WHOLE message the chunk belongs to is English (2026-11-08, owner): the server reads an English
+  // answer in English, even with Hoai My picked, and keeps the Vietnamese way of saying English words in a Vietnamese
+  // answer. Decided per message, so one chunk of an English answer that names "Hội thoại" stays English.
+  _chunkUrl(text, en = this._msgEnglish) {
+    const flag = en ? `&en=${encodeURIComponent(en)}` : "";
+    return `${this.ttsBackend}?text=${encodeURIComponent(text)}&voice=${encodeURIComponent(this._voiceFor(text))}&rate=${encodeURIComponent(this.ttsRate)}${flag}`;
+  }
+
+  _englishFlag(text) {
+    const L = typeof window !== "undefined" && window.JavisVoiceLang;
+    return L && L.englishFlag ? L.englishFlag(text) : "";
+  }
+
+  // "auto" (0.220.0): the Edge voice follows the language of the text being read (voice-lang.js).
+  _voiceFor(text) {
+    if (this.ttsVoice !== "auto") return this.ttsVoice;
+    const L = typeof window !== "undefined" && window.JavisVoiceLang;
+    if (!L) return "en-US-EmmaMultilingualNeural";
+    if (!this._langTracker) this._langTracker = new L.Tracker(String(this.lang || "vi").split("-")[0]);
+    return this._langTracker.pick(text);
   }
 
   async _speakBackend(text) {
     // KHÔNG stopSpeaking ở đây - hàng đợi (_pumpQueue) điều phối thứ tự đọc.
     // Chunk ĐẦU nhỏ (1 câu) để audio đầu tiên tổng hợp + tải NHANH → bớt khựng; các chunk sau to (liền mạch).
+    this._msgEnglish = this._englishFlag(text);
     this.ttsChunks = this._splitForLatency(text);
     this._preloaded = null;
     this.isPlaying = true;
@@ -1005,7 +1272,7 @@ class JavisVoice {
 
   // Cắt câu ĐẦU ra riêng cho ngắn (phát nhanh), phần còn lại gộp chunk lớn cho liền mạch.
   _splitForLatency(text) {
-    const sentences = text.match(/[^.!?]+[.!?]+|\s*[^.!?]+$/g) || [text];
+    const sentences = this._sentences(text);
     let first = (sentences.shift() || "").trim();
     // Câu đầu vẫn dài → cắt tại dấu phẩy đầu tiên cho audio đầu ra thật nhanh.
     if (first.length > 160) {
@@ -1020,6 +1287,7 @@ class JavisVoice {
   }
 
   _playChunk(i, retry) {
+    const epoch = this._ttsEpoch;
     // Hết chunk của đoạn này → chuyển sang đoạn kế trong hàng đợi (không tự dừng).
     if (!this.ttsChunks || i >= this.ttsChunks.length) { this._pumpQueue(); return; }
     if (this._laIOS()) {
@@ -1032,14 +1300,16 @@ class JavisVoice {
       this._apAmLuong(a);      // đang nhá tiếng thăm dò thì khúc mới cũng phải nhỏ theo
       this._chunkIndex = i;
       let done = false;
-      const onFail = () => { if (done) return; done = true; a.onerror = null; this._chunkFailed(i, retry); };
+      const onFail = () => { if (done || epoch !== this._ttsEpoch) return; done = true; a.onerror = null; this._chunkFailed(i, retry); };
       a.onended = () => {
-        if (done) return;
+        if (done || epoch !== this._ttsEpoch) return;
+        done = true;
         this._huyCanhTreo();
         if (this._countThis) this._wordsDone += JavisVoice.demTu(this.ttsChunks[i]);
         this._playChunk(i + 1);
       };
       a.onerror = onFail;
+      a.onplaying = () => this._audioActuallyStarted(epoch);
       a.play().catch(onFail);
       this._canhTreo(a, onFail);   // treo im cũng phải đi tiếp, xem chú thích ở _canhTreo
       return;
@@ -1052,11 +1322,15 @@ class JavisVoice {
     this._preloaded = null;
     this.currentAudio = audio;
     this._apAmLuong(audio);    // đang nhá tiếng thăm dò thì khúc mới cũng phải nhỏ theo
+    // The speaker picked in Settings > Voice (no picker on iPhone); a pick changed mid-call applies from here on.
+    JavisVoice.toSpeaker(audio);
+    if (this.audioCtx) JavisVoice.toSpeaker(this.audioCtx);
     this._chunkIndex = i;
     // Đo mạng: từ lúc gọi play() tới lúc thật sự phát. Quá slowMs thì báo "mạng chậm" - đây là
     // số đo thật, không phải trạng thái vẽ cho có (spec Voice V1 mục 4).
     const _t0 = Date.now();
     audio.onplaying = () => {
+      if (!this._audioActuallyStarted(epoch)) return;
       const cham = (Date.now() - _t0) > 2500;
       if (this.onSlow && cham !== !!this._slowFlag) { this._slowFlag = cham; try { this.onSlow(cham); } catch (e) {} }
     };
@@ -1085,14 +1359,15 @@ class JavisVoice {
     // (nếu không: 2 retry chồng nhau + audio mồ côi stopSpeaking không dừng được). Cờ handled = xử lý đúng 1 lần.
     let handled = false;
     const onFail = () => {
-      if (handled) return;
+      if (handled || epoch !== this._ttsEpoch) return;
       handled = true;
       audio.onerror = null;
-      this._chunkFailed(i, retry);   // thử lại backend, vẫn hỏng mới cân nhắc trình duyệt (không rơi tiếng Anh)
+      this._chunkFailed(i, retry);   // thử lại cùng giọng, vẫn lỗi thì báo lên giao diện
     };
     audio.onended = () => {
-      if (handled) return;
+      if (handled || epoch !== this._ttsEpoch) return;
       this._huyCanhTreo();
+      handled = true;
       this._spokenChunks.push(this.ttsChunks[i]);   // khúc này đã ra tiếng trọn vẹn
       if (this._countThis) this._wordsDone += JavisVoice.demTu(this.ttsChunks[i]);
       this._playChunk(i + 1);
@@ -1131,37 +1406,31 @@ class JavisVoice {
     if (this._treoTimer) { clearInterval(this._treoTimer); this._treoTimer = null; }
   }
 
-  // Đoạn TTS backend lỗi: thử LẠI backend 1 lần (lỗi mạng chốc lát) để GIỮ giọng Việt;
-  // vẫn hỏng thì TUYỆT ĐỐI không rơi về giọng mặc định (thường là tiếng Anh) khi đang đọc tiếng Việt -
-  // đó chính là "giọng Anh lạ chèn giữa chừng". Có giọng đúng ngôn ngữ trong máy thì đọc, không thì BỎ đoạn.
+  // Retry the selected voice once. A different voice requires an explicit selection.
   _chunkFailed(i, retry) {
     if (!this.ttsChunks || i >= this.ttsChunks.length) { this._pumpQueue(); return; }
     if (!retry) { this._playChunk(i, true); return; }
-    const okBrowserVoice = this.lang.startsWith("vi") ? !!this.vietnameseVoice : true;
-    if (okBrowserVoice) this._speakBrowser(this.ttsChunks[i], () => this._playChunk(i + 1));
-    else {
-      // Khúc bị BỎ là mất tiếng thật sự mà màn hình không báo gì. Ít nhất phải để lại dấu vết
-      // trong console, không thì lần sau người dùng kêu "không phát voice" là không có gì để lần.
-      try { console.warn("[VMOS TTS] bỏ khúc (backend hỏng, máy không có giọng Việt):", this.ttsChunks[i]); } catch (e) {}
-      // Khúc bị BỎ vẫn tính là đã qua, kẻo bong bóng hiện chữ theo lời kẹt lại ở khúc đó.
-      if (this._countThis) this._wordsDone += JavisVoice.demTu(this.ttsChunks[i]);
-      this._playChunk(i + 1);
-    }
+    this.stopSpeaking();
+    this.onPlaybackError("tts-unavailable");
   }
 
   // onDone: gọi khi đọc xong đoạn (mặc định: lấy đoạn kế trong hàng đợi).
   _speakBrowser(text, onDone) {
+    const epoch = this._ttsEpoch;
     const done = onDone || (() => this._pumpQueue());
     const chunks = this._splitIntoChunks(text, 200);
+    const english = this._englishFlag(text) === "1";   // an English answer: no Vietnamese browser voice
     let idx = 0;
     const playNext = () => {
+      if (epoch !== this._ttsEpoch) return;
       if (idx >= chunks.length) { done(); return; }
       const piece = chunks[idx++];
       const utter = new SpeechSynthesisUtterance(piece);
-      utter.lang = this.lang;
-      if (this.vietnameseVoice) utter.voice = this.vietnameseVoice;
+      utter.lang = english ? "en-US" : this.lang;
+      if (this.vietnameseVoice && !english) utter.voice = this.vietnameseVoice;
       utter.rate = 1.05;
-      utter.onend = () => { if (this._countThis) this._wordsDone += JavisVoice.demTu(piece); playNext(); };
+      utter.onstart = () => this._audioActuallyStarted(epoch);
+      utter.onend = () => { if (epoch !== this._ttsEpoch) return; if (this._countThis) this._wordsDone += JavisVoice.demTu(piece); playNext(); };
       utter.onerror = playNext;
       this.synth.speak(utter);
     };
@@ -1169,6 +1438,8 @@ class JavisVoice {
   }
 
   stopSpeaking() {
+    this._ttsEpoch++;
+    this._awaitingFirstAudio = false;
     const dangDoc = this.isPlaying;
     this._stopBargeMonitor();
     this._huyCanhTreo();
@@ -1201,17 +1472,24 @@ class JavisVoice {
   }
 
   setRecognitionLang(lang) {
-    // "auto" = ĐA NGÔN NGỮ, không cố định. Web Speech không nghe được nhiều tiếng cùng lúc,
-    // nên với máy nghe trình duyệt "auto" nghĩa là để trống lang (Chrome lấy ngôn ngữ của
-    // trình duyệt); còn máy nghe Groq Whisper nhận "auto" và tự dò tiếng (xem /stt). Giữ
+    // "auto" cho Groq Whisper tự dò tiếng (xem /stt). Web Speech chỉ nghe được một tiếng,
+    // nên nó dùng mã cụ thể gần nhất làm bản dự phòng. Giữ
     // this.lang là mã cụ thể gần nhất để phần ĐỌC (utter.lang, chọn giọng Việt) không hỏng.
     this.langAuto = lang === "auto";
     if (!this.langAuto) this.lang = lang;
-    if (this.recognition) this.recognition.lang = this.langAuto ? "" : this.lang;
+    if (this.recognition) this.recognition.lang = this.lang;
+  }
+
+  // Sentences for TTS. Shares the chunker's rule: "0.220.0" and "1.5" are not sentence ends, and
+  // Japanese/Chinese stops (。！？) are, though no space follows them (0.220.0).
+  _sentences(text) {
+    const C = typeof window !== "undefined" && window.JavisVoiceChunker;
+    if (C && C.splitSentences) { const out = C.splitSentences(text); return out.length ? out : [text]; }
+    return text.match(/[^.!?]+[.!?]+|\s*[^.!?]+$/g) || [text];
   }
 
   _splitIntoChunks(text, maxLen) {
-    const sentences = text.match(/[^.!?]+[.!?]+|\s*[^.!?]+$/g) || [text];
+    const sentences = this._sentences(text);
     const chunks = [];
     let current = "";
     for (const s of sentences) {

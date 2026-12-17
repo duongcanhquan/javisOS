@@ -54,6 +54,50 @@ check("có nút mắt điều khiển overlay brain", 'id="brainOverlayToggle"' 
 check("nút mắt ẩn đúng nhãn và thanh năng lực", ".hud-center.brain-overlays-hidden .concept-labels" in STYLE and ".hud-center.brain-overlays-hidden .brain-stats" in STYLE)
 check("trạng thái nút mắt được nhớ", "localStorage.setItem(STORAGE_KEY" in BRAIN_VIEW)
 
+# Bàn phím ảo (chủ repo báo 27/09): ô nhập phải nằm sát bàn phím, không chừa lề vạch Home
+# khi vạch đó đã nằm dưới bàn phím. mobile-chat.js gắn lớp theo visualViewport, CSS dùng nó.
+MOBILE_CHAT = (ROOT / "dashboard" / "mobile-chat.js").read_text(encoding="utf-8")
+check("mobile-chat đo visualViewport và gắn lớp kb-open",
+      "visualViewport" in MOBILE_CHAT and '"kb-open"' in MOBILE_CHAT and "--vv-h" in MOBILE_CHAT)
+check("khung chat đặt theo vùng nhìn thấy khi bàn phím mở",
+      "body.kb-open .hud {" in CSS and "var(--vv-h" in CSS and "body.kb-open .cview {" in CSS)
+# 21/11/2026: each bottom margin also keeps the room of the row under the composer card (--cp-under-h).
+check("bàn phím mở thì ô nhập bỏ lề an toàn", "body.kb-open .hud-voice { margin-bottom: calc(6px + var(--cp-under-h, 0px)); }" in CSS)
+# 0.359.0 (PR #850): app cài trên iPhone, lúc KHÔNG gõ 100dvh có khi lệch vùng nhìn thấy (hụt đầu, thừa đáy). Khung chat
+# lúc nghỉ lấy đúng chiều cao visualViewport, không cộng độ lệch; bàn phím hạ thì kéo trang về đầu.
+_sync = re.search(r"function syncKeyboard\(\) \{([\s\S]*?)\n    \}\n    function henKeyboard", MOBILE_CHAT)
+_sb = _sync.group(1) if _sync else ""
+check("lúc không gõ, khung chat dùng chiều cao vùng nhìn thấy (--app-h)",
+      'rootStyle.setProperty("--app-h", Math.round(vv.height) + "px");' in _sb and "mq.matches && !go" in _sb)
+check("--app-h chỉ là chiều cao, không cộng offsetTop hay pageTop",
+      _sb.count("--app-h") >= 1 and "vv.offsetTop" not in _sb.split('"--app-h"')[1].split("vuaGo = go")[0])
+check("bàn phím vừa hạ mà trang bị trượt thì kéo về đầu", "if (vuaGo && (window.scrollY || document.documentElement.scrollTop)) window.scrollTo(0, 0);" in _sb)
+check("khung chính điện thoại cao theo --app-h, thiếu thì 100dvh",
+      CSS.count("height: 100vh; height: var(--app-h, 100dvh);") == 2)
+# 2026-11-08 (owner, iOS 27): a see-through status bar lets the page draw under the clock, and iOS 26/27 blurs that
+# band in a home-screen app whatever the CSS does (our fixed opaque header did not stop it). A solid "default" bar
+# puts the page below it, so there is nothing left to blur. Do not bring black-translucent back.
+check("iOS status bar is solid (default), so iOS 26/27 has no page under it to blur",
+      'name="apple-mobile-web-app-status-bar-style" content="default"' in INDEX
+      and "black-translucent" not in re.sub(r"<!--[\s\S]*?-->", "", INDEX))
+check("trang quản lý không cộng chồng hai lề đáy dưới ô nhập", ".cview .hud-voice { margin-bottom: var(--cp-under-h, 0px); }" in CSS)
+check("the phone keeps the safe area plus the room of the row under the card",
+      "margin: 5px 8px calc(max(7px, env(safe-area-inset-bottom, 0px)) + var(--cp-under-h, 0px));" in CSS)
+check("Android co trang theo bàn phím", "interactive-widget=resizes-content" in INDEX)
+_cd = re.search(r"\.cd-menu \{[^}]*\}", CSS)
+check("menu chip Coding có nền đặc, không dùng lớp phủ trong suốt",
+      _cd is not None and "var(--surface-1)" not in _cd.group(0) and "var(--bg2)" in _cd.group(0))
+
+# 0.64.64: .hud KHÔNG được fixed khi bàn phím mở - fixed dựng ngữ cảnh xếp chồng mới và ép
+# bảng chọn model (con của header) xuống dưới .cview, kẹt sau khung chat.
+_kb = re.search(r"body\.kb-open \.hud \{[^}]*\}", CSS)
+check("khung chính khi bàn phím mở không dựng ngữ cảnh xếp chồng (không fixed)",
+      _kb is not None and "position: fixed" not in _kb.group(0) and "position: relative" in _kb.group(0))
+PICKER = (ROOT / "dashboard" / "model-picker.js").read_text(encoding="utf-8")
+check("bảng chọn model không tự bật bàn phím trên màn cảm ứng", "pointer: coarse" in PICKER and "camUng()" in PICKER)
+check("bảng chọn model mở ngay, không chờ mạng", "noWait: true" in PICKER and "o.cho" in PICKER)
+check("bấm lại tên nhà đang mở là thu danh sách", 'expanded === prov.dataset.prov ? ""' in PICKER)
+
 if fails:
     raise SystemExit(f"\nFAIL - test_mobile_layout: {len(fails)} lỗi")
 print("\nOK - test_mobile_layout: tất cả pass")

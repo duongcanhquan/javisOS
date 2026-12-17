@@ -107,7 +107,8 @@ check("brain riêng của bot khác brain của Agent", b["brain"] == "shop-cskh
 check("@ trong username bị cắt", b.get("bot_username") == "ShopCSKHBot")
 check("id nhóm ÂM được giữ (nhóm Telegram là số âm)", "-1001234567890" in b["groups"])
 check("chuỗi không phải số bị loại khỏi danh sách nhóm", "khong-phai-so" not in b["groups"])
-check("rate_limit bị kẹp về trần", b["rate_limit"] == chatbot_store.RATE_MAX)
+# 0.85.4: trần câu trả lời mỗi người mỗi giờ đã gỡ, nên bản ghi bot mới không còn khoá này.
+check("bot mới không còn lưu rate_limit (trần mỗi giờ đã gỡ)", "rate_limit" not in b)
 check("reply_when mặc định là mention", b["reply_when"] == "mention")
 # Mặc định phải là "agent": người dùng vừa CHỌN một Agent thì mong bot nói giống Agent đó. Ép
 # cứng chế độ chỉ-tài-liệu như 0.20.0 làm một Agent coach viết rất kỹ vẫn trả lời "em chưa có
@@ -145,7 +146,7 @@ ok, _ = chatbot_store.update_bot(bid, {
 })
 b = chatbot_store.get_bot(bid)
 check("sửa được trường trong danh sách trắng", ok and b["name"] == "Bot CSKH")
-check("rate_limit mới có hiệu lực", b["rate_limit"] == 30)
+check("patch gửi rate_limit tới thì bị bỏ qua như khoá lạ", "rate_limit" not in b)
 check("reply_when mới có hiệu lực", b["reply_when"] == "always")
 check("danh sách nhóm được lọc lại khi sửa", b["groups"] == ["-100999"])
 check("id KHÔNG sửa được qua bản vá", b["id"] == bid)
@@ -329,16 +330,32 @@ chatbot_store.update_bot(bid, {"groups": []})
 
 
 # ============================================================
-# 8. Rào: giới hạn tần suất theo giờ, riêng từng người
+# 8. Không còn trần câu trả lời mỗi người mỗi giờ (0.85.4)
 # ============================================================
-chatbot_runtime._HITS.clear()
-qua = [chatbot_runtime._qua_han_muc("b1", "kh1", 3) for _ in range(5)]
-check("trong hạn mức thì cho qua", qua[:3] == [False, False, False])
-check("quá hạn mức thì chặn", qua[3:] == [True, True])
-check("người KHÁC không bị vạ lây",
-      chatbot_runtime._qua_han_muc("b1", "kh2", 3) is False)
-check("bot KHÁC đếm riêng",
-      chatbot_runtime._qua_han_muc("b2", "kh1", 3) is False)
+# Chủ gỡ 2026-10-07. Trước đó người thứ 21 trong giờ nhận "Anh chị nhắn hơi nhanh" thay vì câu trả lời.
+# Phép thử thật: một người nhắn 25 câu liền, cả 25 câu phải tới bộ não. Trần khi bot TỰ lên tiếng trong
+# nhóm (chatbot_tu_dong) là rào khác và vẫn giữ.
+import asyncio  # noqa: E402
+
+_toi_nao = []
+
+
+async def _nao_gia(text, meta=None, progress=None, channel=None, bot=None):
+    _toi_nao.append(text)
+    return {"text": "dạ", "files": []}
+
+chatbot_runtime.wire(answer=_nao_gia, brain_root=lambda b: "/tmp/khong-dung",
+                     read_agent=lambda b, s: ({"name": "Hoa"}, ""))
+_bid_nhanh, _ = chatbot_store.create_bot({"name": "Bot nhanh", "agent_slug": "cskh", "brain": "b",
+                                          "token": "1:y"})
+_fn_nhanh = chatbot_runtime._make_answer_fn(_bid_nhanh)
+_ra_nhanh = [asyncio.run(_fn_nhanh(f"câu {i}", {"chat_id": "kh1", "chat_type": "private", "user_id": "kh1"}))
+             for i in range(25)]
+check("CANARY: 25 câu liền của một người đều tới bộ não", len(_toi_nao) == 25, )
+check("không câu nào nhận 'nhắn hơi nhanh'",
+      not any("nhắn hơi nhanh" in str((r or {}).get("text")) for r in _ra_nhanh))
+_SRC_RT = (SERVER / "chatbot_runtime.py").read_text(encoding="utf-8")
+check("mã chặn theo giờ đã gỡ hẳn", "_qua_han_muc" not in _SRC_RT and "nhắn hơi nhanh" not in _SRC_RT)
 
 
 # ============================================================
@@ -434,15 +451,15 @@ check("có bot thì rẽ sang đường riêng", "return await _bot_tra_loi(" in
 # Bot sống TRONG một brain: Agent nó dùng và tài liệu nó đọc là cùng một chỗ. Giao diện không
 # hỏi brain nữa (trang thuộc về brain đang mở), nên server phải tự giữ hai trường bằng nhau -
 # lệch được thì bot trỏ vào Agent nằm ngoài brain nó đọc, và không có gì báo.
-check("trang Chatbot lọc bot theo brain", "async def chatbots_list(brain: str = \"\")" in _SRC)
+check("trang Chatbot lọc bot theo brain", "def chatbots_list(brain: str = \"\")" in _SRC)
 check("bỏ trống brain thì trả tất cả (bộ giám sát cần thấy hết)",
-      'if loc and str(b.get("brain") or "") != loc:' in _SRC)
+      'if loc and not brain_ident.same_brain(b.get("brain"), loc):' in _SRC)
 check("tạo bot: hai trường brain tự bù cho nhau",
       'br = (brain or agent_brain or "").strip()' in _SRC)
 check("sửa bot: hai trường brain luôn bằng nhau",
       'form["brain"] = form["agent_brain"] = br' in _SRC)
 check("bot dùng prompt riêng chứ không phải build_system_prompt",
-      "chatbot_runtime.build_bot_prompt(bot)" in _SRC)
+      "chatbot_runtime.build_bot_prompt(bot, meta)" in _SRC)
 check("có đường cho phép MỘT nhóm bằng một cú bấm",
       'async def chatbots_groups(' in _SRC and '"/chatbots/{bot_id}/groups"' in _SRC)
 check("danh sách bot kèm hàng đợi nhóm chờ duyệt",
@@ -470,7 +487,7 @@ check("im lặng có chủ ý khác câu trả lời rỗng",
       'im_lang = bool(reply.get("im_lang"))' in _TG and
       'if im_lang and not str(reply or "").strip() and not files:' in _TG)
 check("bộ giám sát nối chốt chặn vào poller của bot",
-      "precheck_fn=_make_precheck_fn(bot_id)" in
+      "precheck_fn=_gan_tai_khoan(_make_precheck_fn(bot_id)" in
       (SERVER / "chatbot_runtime.py").read_text(encoding="utf-8"))
 check("kênh nghe tin dịch vụ của nhóm (vào nhóm / bị đá / đổi id)",
       "async def _bao_su_kien" in _TG and '"migrate_to_chat_id"' in _TG)
@@ -497,6 +514,49 @@ check("'đã hỏi được Telegram' đo bằng danh tính, không bằng trạ
 check("lệnh nhận được meta để chẩn đoán đúng nhóm đang đứng",
       "res = await self.command_fn(cmd, arg, chat, meta)" in _GW
       and "async def _cmd(cmd, arg, chat, meta=None)" in _RT)
+
+# ---- The bot's name when its partner changes (2026-12-04) ------------------------------------------------------------
+# The form gives a bot its partner's name. Zalo group tags and the reply judge's name calls match the name, so moving a
+# bot to another partner keeps the old name as a call name, read from the stored record (the form never sends
+# reply_policy: it would overwrite call names set elsewhere since it opened).
+nb, _ = chatbot_store.create_bot({"name": "Shop An", "agent_slug": "lan", "brain": "brain", "muc_quyen": "suggest",
+                                  "reply_policy": {"aliases": ["An ơi"], "trainer_ids": ["u1"]}})
+chatbot_store.update_bot(nb, {"name": "Shop An", "agent_slug": "lan"})
+rp = chatbot_store.get_bot(nb).get("reply_policy") or {}
+check("an edit with the same name changes no call name", rp.get("aliases") == ["An ơi"])
+chatbot_store.update_bot(nb, {"name": "Minh", "agent_slug": "minh"})
+rp = chatbot_store.get_bot(nb).get("reply_policy") or {}
+check("a rename without the form's flag adds no call name", chatbot_store.get_bot(nb)["name"] == "Minh"
+      and rp.get("aliases") == ["An ơi"])
+chatbot_store.update_bot(nb, {"name": "Shop An", "agent_slug": "lan"})
+chatbot_store.update_bot(nb, {"name": "Minh", "agent_slug": "minh", "old_name_as_alias": "1"})
+b2 = chatbot_store.get_bot(nb)
+rp = b2.get("reply_policy") or {}
+check("a new partner: the bot takes its name and keeps the old one as a call name, the rest untouched",
+      b2["name"] == "Minh" and rp.get("aliases") == ["An ơi", "Shop An"] and rp.get("trainer_ids") == ["u1"])
+chatbot_store.update_bot(nb, {"name": "Shop An", "agent_slug": "lan", "old_name_as_alias": "1"})
+chatbot_store.update_bot(nb, {"name": "Minh", "agent_slug": "minh", "old_name_as_alias": "1"})
+rp = chatbot_store.get_bot(nb).get("reply_policy") or {}
+check("...and a call name already there is not added twice",
+      [a.casefold() for a in rp.get("aliases") or []].count("shop an") == 1)
+
+# ---- Pancake chat ids (#2256) ------------------------------------------------------------------------------------------
+# A Pancake chat id is "<page id>_<customer id>". The chosen-people list dropped them (TikTok carries base64 with
+# "+ / =", Facebook joins two numbers), so "A.I. here" never held for a Pancake chat and the bot never answered.
+TT_CHAT = "ttm_7301234567890123456_MS4wLjABAAAAx+Yq/9kTz3hQ0w1pVbN8rL2eF4gH6jK0aB1cD2eF3g="
+FB_CHAT = "112233445566778_24987361234567890"
+check("a Pancake TikTok chat id is kept on the people list", chatbot_store._clean_groups([TT_CHAT]) == [TT_CHAT])
+check("a Pancake Facebook chat id is kept on the people list", chatbot_store._clean_groups(FB_CHAT) == [FB_CHAT])
+check("CANARY a pasted name still is not a chat id",
+      chatbot_store._clean_groups(["shop_ha_noi_xinh", "Shop Hà Nội", "ttm_x", "ttm_page_a b c d"]) == [])
+check("a Pancake-shaped id with \"..\" is dropped (it could climb out of a folder)",
+      chatbot_store._clean_groups(["ttm_a_../../etc/passwd", "ttm_.._abcdef/x", "web_shop..com_abcdef"]) == [])
+pb, _ = chatbot_store.create_bot({"name": "Shop TikTok", "agent_slug": "lan", "brain": "brain", "audience": "chon"})
+chatbot_store.update_bot(pb, chatbot_store.allow_patch(chatbot_store.get_bot(pb), "private", TT_CHAT, True))
+check("switching the A.I. on for a Pancake TikTok chat holds",
+      chatbot_store.chat_allowed(chatbot_store.get_bot(pb), "private", TT_CHAT))
+lst, loi = chatbot_store.parse_ngoai_le([{"chat_id": TT_CHAT, "account_id": "acc-pancake-1", "muc_quyen": "suggest"}])
+check("a per-chat exception takes a Pancake TikTok chat id", bool(lst) and lst[0]["chat_id"] == TT_CHAT and not loi)
 
 print()
 if _fails:

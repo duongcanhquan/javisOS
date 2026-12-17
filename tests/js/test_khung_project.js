@@ -75,7 +75,9 @@ check("và CSS của nó không bị hạ opacity như hàng nút hover",
   && !/\.cs-menu-pin \{[^}]*opacity/.test(CSS));
 
 // Kho: ghim xếp lên đầu, và KHÔNG đụng updated_at.
-check("kho xếp project ghim lên đầu", /ORDER BY p\.pinned DESC, p\.updated_at DESC/.test(PY));
+// 0.454.0: the owner's own order (table project_order, drag to reorder) comes first; among projects never ordered, pinned
+// ones still go on top. tests/python/test_reorder_0454.py checks the behaviour on a real store.
+check("kho xếp project ghim lên đầu", /ORDER BY \(po\.pos IS NULL\), po\.pos, p\.pinned DESC, p\.updated_at DESC/.test(PY));
 check("ghim không bump updated_at (nếu không, bỏ ghim là nhảy lên đầu nhóm chưa ghim)",
   /UPDATE projects SET pinned = \? WHERE id = \?/.test(PY));
 check("DB cũ được thêm cột pinned qua migration",
@@ -121,7 +123,7 @@ check("đổi phiên là bỏ cache rồi vẽ lại chip",
 check("chip có listener riêng, không dựa vào refresh() của cột trái",
   (SU.match(/addEventListener\("javis:sessions-changed"/g) || []).length === 2);
 check("đổi project của một cuộc cũng làm chip vẽ lại",
-  /quenPhienProj\(\);\s*\n\s*renderProjChip\(\);\s*\n\s*cached = null;/.test(SU));
+  /quenPhienProj\(\);\s*\n\s*renderProjChip\(\);\s*\n\s*dropLists\(\);/.test(SU));
 
 // ============================================================
 // 3. Hướng dẫn: debounce PHẢI có đường xả
@@ -129,7 +131,7 @@ check("đổi project của một cuộc cũng làm chip vẽ lại",
 check("gõ xong 800ms mới lưu", /setTimeout\(function \(\) \{ luuHuongDan\(ta\.value\); \}, 800\)/.test(SU));
 const xa = (SU.match(/function xaLuuHuongDan\(\)[\s\S]*?\n  \}/) || [""])[0];
 check("có hàm xả cái đang chờ", /clearTimeout\(pdLuuTimer\)/.test(xa) && /luuHuongDan\(ta\.value\)/.test(xa));
-check("đóng ngăn kéo thì xả", /function closeProjDrawer\(\)[\s\S]{0,320}xaLuuHuongDan\(\);/.test(SU));
+check("đóng ngăn kéo thì xả", /function closeProjDrawer\(\) \{\s*\n(?:.*\n)*?\s*xaLuuHuongDan\(\);/.test(SU));
 check("rời tab thì xả", /function showProjTab\(tab\) \{\s*\n\s*xaLuuHuongDan\(\);/.test(SU));
 check("rời ô nhập thì xả", /ta\.onblur = function \(\) \{ xaLuuHuongDan\(\); \};/.test(SU));
 check("trần ký tự khớp server", /PROJ_INSTR_MAX = 4000/.test(SU));
@@ -138,7 +140,7 @@ check("ô nhập tự chặn ở 4000 chứ không để gõ thừa rồi bị c
   /maxlength="' \+ PROJ_INSTR_MAX \+ '"/.test(SU));
 // Chip đọc has_instructions từ danh sách project, nên lưu xong phải nạp lại danh sách.
 check("lưu hướng dẫn xong thì nạp lại danh sách để chấm báo trên chip đúng",
-  /async function luuHuongDan[\s\S]{0,420}loadProjects\(\);/.test(SU));
+  /datTrangThaiLuu\("saved"\);\s*\n(?:.*\n)*?\s*loadProjects\(\);/.test(SU));
 
 // ============================================================
 // 4. Tải file lên: vào SOURCES, và để SERVER tìm tên thư mục
@@ -169,7 +171,7 @@ check("tìm file trong brain dùng /files/search mode=name", /\/files\/search\?b
 const veNut = (SU.match(/function veNutKetQua\([\s\S]*?\n  \}/) || [""])[0];
 check("kết quả tìm kiếm có nút đổi Thêm / Gỡ", !!veNut
   && /proj\.remove_short/.test(veNut) && /proj\.add/.test(veNut));
-check("nút đọc lại trạng thái từ projChiTiet chứ không đóng cứng lúc vẽ",
+check("nút đọc lại trạng thái từ dữ liệu đang mở chứ không đóng cứng lúc vẽ",
   /\(p\.files \|\| \[\]\)\.forEach\(function \(f\) \{ if \(f\.id\) theoDuong\[f\.path\] = f; \}\)/.test(veNut));
 check("và gỡ ngay tại kết quả gọi đúng route xoá file khỏi project",
   /async function goNhanhFile\(f, nut\)[\s\S]*?\/files\/" \+\s*\n?\s*encodeURIComponent\(f\.id\) \+ "\/delete"/.test(SU));
@@ -189,9 +191,8 @@ check("có vòng tải lần lượt từng file kèm đếm n/tổng",
   && /\(i \+ 1\) \+ "\/" \+ ds\.length/.test(SU));
 check("một file hỏng không chặn những file còn lại", /loi\.push\(ds\[i\]\.name/.test(SU));
 check("CANARY: cả tấm ngăn kéo là vùng thả, tự chặn bọt lên window",
-  /noiThaFile\(/.test(SU)
-  && /e\.stopPropagation\(\);\s+\/\/ không để app\.js/.test(SU)
-  && /setAttribute\("data-localdrop", "1"\)/.test(SU));
+  /\.setAttribute\("data-localdrop", "1"\)/.test(SU)
+  && /e\.stopPropagation\(\);\s+\/\/ không để app\.js/.test(SU));
 check("CANARY: app.js bỏ qua drop rơi vào vùng thả riêng",
   /closest\("\[data-localdrop\]"\)/.test(APP)
   && /if \(inLocalDrop\(e\)\) return;/.test(APP));
@@ -216,8 +217,11 @@ check("chú thích nói rõ ghim là nạp sẵn NỘI DUNG, không phải đổ
   /nạp sẵn/.test(VI["proj.pin_on"] || "") && /2000/.test(VI["proj.pin_note"] || ""));
 check("hai trần trong chú thích khớp server", /PROJECT_GHIM_FILE_MAX = 2000/.test(
   fs.readFileSync(path.join(ROOT, "server", "main.py"), "utf8")));
+// pdK() chọn tiền tố khoá theo chế độ đang mở (proj. / cts. / ags.), nên câu hỏi luôn nói
+// đúng tên thứ mà file sắp bị gỡ khỏi.
 check("hỏi lại trước khi gỡ file, và nói rõ file vẫn còn trong brain",
-  /confirm\(pdT\(pdK\("confirm_remove_file"/.test(SU) && /vẫn còn trong brain/.test(VI["proj.confirm_remove_file"] || ""));
+  /confirm\(pdT\(pdK\("confirm_remove_file"\)/.test(SU)
+  && /vẫn còn trong brain/.test(VI["proj.confirm_remove_file"] || ""));
 check("link nói rõ chỉ mở được khi bộ não có công cụ duyệt web",
   /duyệt web/.test(VI["proj.link_note"] || ""));
 check("link mở ở tab mới có rel=noopener", /rel="noopener noreferrer"/.test(SU));
@@ -302,8 +306,10 @@ check("có nút mở khung đó ở thanh tiêu đề", /class="cts-btn"/.test(S
 // LỖI THẬT ở 0.54.0: chỗ này viết `html = '<button class="proj-chip...` nên hễ cuộc thuộc
 // một project là nút vừa dựng bị gán đè mất - mà đó là trường hợp thường gặp nhất, nên nút
 // coi như không tồn tại. Canh bằng dấu cộng, không phải bằng sự có mặt của chuỗi.
+// 2026-11-30: the chip is built on its own (`chipHtml`, the Partners page bar shows it alone), then ADDED to html.
 check("chip CỘNG THÊM vào nút đó chứ không gán đè",
-  /html \+= '<button class="proj-chip/.test(SU) && !/html = '<button class="proj-chip/.test(SU));
+  /chipHtml = '<button class="proj-chip/.test(SU) && /html \+= chipHtml;/.test(SU) &&
+  !/html = '<button class="proj-chip/.test(SU) && !/html = chipHtml/.test(SU));
 // Chat dài đẻ ra tài liệu ở MỌI cuộc, kể cả cuộc chưa xếp vào project nào.
 check("nút hiện theo phiên đã lưu, không phụ thuộc project",
   /var html = currentId\(\)\s*\n\s*\? '<button class="cts-btn"/.test(SU));
@@ -312,8 +318,8 @@ check("gọi endpoint tài sản của phiên", /"\/sessions\/" \+ encodeURIComp
 // dữ liệu là nhân đôi số chỗ phải sửa về sau.
 check("dùng lại vỏ ngăn kéo của project chứ không dựng khung thứ hai",
   (SU.match(/class="pd-panel"/g) || []).length === 1 && /pdCheDo = "cuoc"/.test(SU));
-check("thanh tab dựng động: chế độ cuộc chỉ có File và Link",
-  /if \(pdLaCuoc\(\) \|\| pdLaAgent\(\)\) return \[tabFile, tabLink\];/.test(SU));
+check("thanh tab dựng động: chế độ cuộc và trợ lý chỉ có tab Tài liệu (file, thư mục, link gộp một chỗ)",
+  /if \(pdLaCuoc\(\) \|\| pdLaAgent\(\)\) return \[tabDocs\];/.test(SU));
 check("mở khung project thì trả chế độ về project", /pdDung\(\);\s*\n\s*pdCheDo = "project";/.test(SU));
 check("file đã dời vẫn hiện, mờ đi và gạch ngang",
   /\.pd-row\.mat \{ opacity/.test(CSS) && /\.pd-row\.mat \.pd-row-name \{ text-decoration: line-through/.test(CSS));
@@ -328,17 +334,28 @@ check("ghi rõ link do ai gửi", !!VI["cts.from_you"] && !!VI["cts.from_javis"]
 // ============================================================
 // Bốn icon hiện-khi-rê-chuột ăn ~100px trong popover 280px, và hover thì KHÔNG tồn tại trên
 // màn cảm ứng - ở đó chúng là bốn chức năng không có đường nào bấm tới.
+// Chữ đã vào từ điển i18n (0.55.14) nên kiểm hai vế: hàng acts gọi đúng khoá, và khoá mang
+// đúng cái nhãn. Vế phủ định giữ nguyên ý: KHÔNG còn act icon trần nào bên cạnh nút ba chấm.
 check("một nút ba chấm thay cho bốn icon hover",
   /icon: "ellipsis-vertical", title: window\.t\("sess\.proj_acts"\)/.test(SU)
-  && !/\{ icon: "palette", title: "Đổi icon"/.test(SU));
+  && /Chức năng của project/.test(VI["sess.proj_acts"] || "")
+  && !/\{ icon: "palette", title:/.test(SU));
 check("icon ba chấm có thật trong bộ đã vendor",
   /"ellipsis-vertical":/.test(fs.readFileSync(path.join(ROOT, "dashboard", "vendor", "lucide-icons.js"), "utf8")));
 check("và được khai trong manifest (để lần sinh lại còn giữ)",
   JSON.stringify(JSON.parse(D("icons.manifest.json")).groups).includes("ellipsis-vertical"));
+// Mỗi hàng kiểm hai vế (khoá trong .js + câu trong vi.json) từ 0.55.14. Nhân tiện canh đủ
+// cả năm hàng mà tên mục này hứa, chứ bản cũ bỏ sót ghim và đổi icon.
 check("hộp chức năng có đủ ghim, đổi icon, đổi tên, xoá, và lối quay lại",
-  /function openProjActs/.test(SU) && /window\.t\("sess\.proj_back"\)/.test(SU)
-  && /window\.t\("proj\.rename"\)/.test(SU) && /window\.t\("sess\.proj_delete"\)/.test(SU));
-check("và có cả lối mở khung Hướng dẫn / File / Link", /window\.t\("sess\.proj_drawer"\)/.test(SU));
+  /function openProjActs/.test(SU)
+  && /window\.t\("sess\.proj_pin"\)/.test(SU) && /ghim/i.test(VI["sess.proj_pin"] || "")
+  && /window\.t\("sess\.proj_icon"\)/.test(SU) && /Đổi icon/.test(VI["sess.proj_icon"] || "")
+  && /window\.t\("proj\.rename"\)/.test(SU) && /Đổi tên project/.test(VI["proj.rename"] || "")
+  && /window\.t\("sess\.proj_delete"\)/.test(SU) && /Xoá project/.test(VI["sess.proj_delete"] || "")
+  && /window\.t\("sess\.proj_back"\)/.test(SU) && /Quay lại danh sách/.test(VI["sess.proj_back"] || ""));
+check("và có cả lối mở khung Hướng dẫn / File / Link",
+  /window\.t\("sess\.proj_drawer"\)/.test(SU)
+  && /Mở khung Hướng dẫn/.test(VI["sess.proj_drawer"] || ""));
 // Đi sâu trong CÙNG một popover: hai lớp nổi chồng nhau thì bấm ra ngoài lớp trong đóng
 // nhầm cả hai.
 check("hộp đi sâu trong cùng popover, không bung lớp nổi thứ hai",

@@ -2,18 +2,18 @@
 
 ***Tiếng Việt** · [English](en/15-branding-and-domains.md)*
 
-Trang này hướng dẫn hai việc: đổi logo/avatar của Javis thành ảnh của bạn, và trỏ một tên miền riêng (ví dụ `javis.tencuaban.com`) vào Javis để chạy qua HTTPS. Các thao tác nằm trong **Cài đặt → Giọng nói, thương hiệu & truy cập**.
+Trang này hướng dẫn hai việc: đổi logo/avatar của Javis thành ảnh của bạn, và trỏ một tên miền riêng (ví dụ `javis.tencuaban.com`) vào Javis để chạy qua HTTPS. Các thao tác nằm trong **Cài đặt → Chung**.
 
 ## Tính năng này là gì
 
-- **Ảnh đại diện (logo/avatar):** thay ảnh JAVIS OS mặc định bằng ảnh của bạn. Ảnh mới hiện ngay ở góc trên bên trái, ở thanh bên, ở màn hình đăng nhập, ở cửa sổ chào mừng, làm icon tab trình duyệt (favicon), và làm luôn **icon khi cài / “Mở như app”** (PWA 192×512).
+- **Ảnh đại diện (logo/avatar):** thay ảnh JAVIS OS mặc định bằng ảnh của bạn. Ảnh mới hiện ngay ở góc trên bên trái, ở thanh bên, ở màn hình đăng nhập, ở cửa sổ chào mừng, và làm luôn icon tab trình duyệt (favicon).
 - **Tên miền riêng (HTTPS):** thay vì mở Javis bằng địa chỉ IP kèm cổng (kiểu `http://12.34.56.78:7777`), bạn dùng một tên miền dễ nhớ và có khóa an toàn HTTPS. Javis tự cấp chứng chỉ HTTPS (cơ chế On-Demand TLS qua Caddy), và có nút **Bật SSL** để chủ động xin chứng chỉ ngay thay vì ngồi đợi.
 
-Lưu ý quan trọng ngay từ đầu: phần **Tên miền riêng** chỉ hoạt động khi bạn deploy Javis bằng Docker trên VPS và đã mở cổng 80/443. Nếu bạn chạy Javis trên máy cá nhân, phần đổi logo vẫn dùng bình thường, còn phần tên miền sẽ không lên HTTPS được. Chi tiết deploy xem [Cấu hình .env](16-cau-hinh-env.md) và file `DEPLOY.md` trong thư mục dự án.
+Lưu ý quan trọng ngay từ đầu: phần **Tên miền riêng** chỉ hoạt động khi bạn deploy Javis bằng Docker trên VPS và đã mở cổng 80/443. Nếu bạn chạy Javis trên máy cá nhân (Windows, macOS), hãy dùng mục **Truy cập từ xa** ngay bên dưới: Javis tự dựng Cloudflare Tunnel, có HTTPS và cả tên miền riêng mà không cần VPS. Xem [Truy cập từ xa trên máy Windows hoặc macOS](#truy-cập-từ-xa-trên-máy-windows-hoặc-macos). Chi tiết deploy xem [Cấu hình .env](16-cau-hinh-env.md) và file `DEPLOY.md` trong thư mục dự án.
 
 ## Mở ở đâu trong Javis
 
-Cả hai tính năng nằm trong **Cài đặt → Giọng nói, thương hiệu & truy cập**. Nếu nhóm đang thu gọn, bấm tiêu đề để mở. Bên trong có hai card:
+Cả hai tính năng nằm trong **Cài đặt → Chung**. Trong tab Chung có hai thẻ:
 
 - Ô **ẢNH ĐẠI DIỆN**: có ảnh xem trước, nút **Tải ảnh lên** và nút **Khôi phục mặc định**.
 - Ô **TÊN MIỀN & SSL**: có ô nhập (chỗ trống ghi "vd: javis.tencuaban.com"), nút **Lưu & kiểm tra**, hai badge trạng thái DNS và SSL, hai nút **Bật SSL** và **Kiểm tra lại**, cùng wizard ba bước đổi nội dung theo đúng môi trường VPS/Hostinger.
@@ -22,14 +22,12 @@ Mỗi lần mở Cài đặt, Javis tự nạp lại giá trị đang dùng, ki�
 
 ## Đổi logo/avatar (từng bước)
 
-1. Mở **Cài đặt → Giọng nói, thương hiệu & truy cập**, tìm ô **ẢNH ĐẠI DIỆN**.
+1. Mở **Cài đặt → Chung**, tìm ô **ẢNH ĐẠI DIỆN**.
 2. Bấm nút **Tải ảnh lên**. Cửa sổ chọn tệp của máy hiện ra.
 3. Chọn một tệp ảnh. Định dạng nhận: PNG, JPG, WEBP, GIF. Dung lượng tối đa 5MB.
 4. Sau khi chọn, Javis hiện dòng trạng thái **Đang tải lên…** rồi **Đã cập nhật ảnh ✓** khi xong. Ảnh mới thay ngay ở tất cả vị trí (góc trên, thanh bên, màn đăng nhập, ô xem trước) mà không cần tải lại trang.
 
 Riêng icon tab trình duyệt (favicon) đổi chậm hơn một nhịp: Javis phục vụ nó với bộ nhớ đệm 5 phút, và trình duyệt còn giữ icon rất lì. Muốn thấy ngay thì mở lại tab hoặc tải lại trang bỏ qua cache.
-
-**Icon “Mở như app” / shortcut đã cài:** Javis lấy từ cùng ảnh đại diện (`/brand-icon/192` và `/brand-icon/512`). Hệ điều hành thường **giữ icon cũ** sau lần cài đầu - muốn thấy ảnh mới thì gỡ shortcut / app đã thêm vào màn hình chính rồi cài lại (nút **Mở như app** hoặc trình đơn trình duyệt).
 
 ### Khôi phục ảnh mặc định
 
@@ -56,7 +54,7 @@ Phần này giả định bạn đã deploy Javis bằng Docker trên VPS, đã 
 
 ### Bước A: nhập và lưu tên miền
 
-1. Mở **Cài đặt → Giọng nói, thương hiệu & truy cập**, tìm ô **TÊN MIỀN & SSL**.
+1. Mở **Cài đặt → Chung**, tìm ô **TÊN MIỀN & SSL**.
 2. Nhập tên miền (hoặc tên miền con) bạn muốn dùng vào ô, ví dụ `javis.tencuaban.com`. Không cần gõ `https://`; nếu có gõ, Javis tự bỏ.
 3. Bấm nút **Lưu & kiểm tra** (hoặc nhấn Enter trong ô nhập). Javis hiện **Đang lưu và kiểm tra…**, lưu tên miền, rồi tự chạy kiểm tra DNS/SSL và vẽ wizard ba bước ngay trên UI.
 4. Nếu tên miền sai định dạng, Javis báo: **Tên miền không hợp lệ (vd: javis.tencuaban.com)**. Sửa lại rồi lưu tiếp.
@@ -89,6 +87,49 @@ Khi bước 2 đã ✓, wizard hiện bước **3. Bật HTTPS** với dòng "Kh
 Nút **Kiểm tra lại** dùng được bất cứ lúc nào: nó chỉ đọc trạng thái (hiện **Đang kiểm tra…** rồi vẽ lại badge), không đụng chứng chỉ.
 
 Trên Hostinger, nút **Bật SSL** bị ẩn đi, vì Traefik của hPanel mới là bên cấp chứng chỉ. Xem mục Hostinger bên dưới.
+
+## Truy cập từ xa trên máy Windows hoặc macOS
+
+Mục **TRUY CẬP TỪ XA** (Cài đặt, ngay dưới Tên miền & SSL) mở Javis ra Internet qua **Cloudflare Tunnel** (hoặc riêng tư qua **Tailscale**, xem Cách 3) mà không cần VPS, không mở cổng modem, không gõ lệnh. Javis tự tải `cloudflared` (công cụ chính thức, miễn phí của Cloudflare) đúng bản cho máy (Windows x64/ARM, macOS Intel/Apple Silicon, Linux), chạy nó cùng Javis và tự nối lại khi rớt mạng. Có HTTPS nên micro và giọng nói chạy được trên điện thoại.
+
+**Bắt buộc đặt mật khẩu đăng nhập trước** (mục Tài khoản đăng nhập). Khi tunnel đang bật, Javis luôn đòi đăng nhập và không cho tắt đăng nhập. Nếu mật khẩu bị xoá (ví dụ chạy `reset-auth`), tunnel tự dừng trong vài giây.
+
+### Cách 1: Link nhanh (không cần tài khoản)
+
+1. Chọn **Link nhanh**, bấm **Bật truy cập từ xa**.
+2. Lần đầu Javis tải `cloudflared` (khoảng 40 MB), rồi hiện link dạng `https://ba-tu-ngau-nhien.trycloudflare.com`.
+3. Mở link đó trên điện thoại, đăng nhập bằng mật khẩu.
+
+Link này **đổi mỗi lần Javis khởi động lại**, hợp để thử hoặc dùng tạm.
+
+### Cách 2: Tên miền riêng (link cố định)
+
+Cần một tài khoản Cloudflare miễn phí và một tên miền đang dùng DNS của Cloudflare.
+
+1. Vào [one.dash.cloudflare.com](https://one.dash.cloudflare.com), mục **Networks**, chọn **Tunnels**, bấm **Create a tunnel**, chọn **Cloudflared**, đặt tên.
+2. Ở bước cài connector, bấm sao chép dòng lệnh (bản Windows hay Mac đều được). **Không cần chạy lệnh đó**, chỉ cần dán nguyên dòng vào ô **Token tunnel Cloudflare** trong Javis. Javis tự lấy token ra.
+3. Sang bước **Public Hostname**: chọn tên miền con (ví dụ `javis.tencuaban.com`), Service chọn **HTTP**, ô URL điền địa chỉ dịch vụ Javis hiện ra (mặc định `127.0.0.1:7777`, có nút sao chép).
+4. Quay lại Javis, chọn **Tên miền riêng**, bấm **Bật truy cập từ xa**. Khi trạng thái là **Đang chạy**, Javis đọc tên miền bạn vừa đặt và hiện link `https://javis.tencuaban.com`.
+
+Token được mã hoá khi lưu, không bao giờ gửi ngược ra trình duyệt, và đưa cho `cloudflared` qua biến môi trường chứ không nằm trên dòng lệnh.
+
+### Cách 3: Tailscale (riêng tư, chỉ máy của bạn)
+
+Hợp khi chỉ mình bạn dùng: link không lộ ra Internet, chỉ máy đã cài Tailscale và đăng nhập cùng tài khoản mới mở được. Javis không tự cài Tailscale (nó cần quyền hệ thống và đăng nhập tài khoản), nhưng lo phần còn lại.
+
+1. Cài [Tailscale](https://tailscale.com/download) trên máy chạy Javis và trên điện thoại, đăng nhập cùng một tài khoản.
+2. Trong Javis chọn **Tailscale**, bấm **Bật truy cập từ xa**. Javis tự chạy `tailscale serve`, không cần gõ lệnh.
+3. Lần đầu, Tailscale có thể đòi bật HTTPS cho mạng của bạn: Javis hiện link **Mở trang bật HTTPS**, bấm vào rồi bấm **Enable**. Javis tự thử lại.
+4. Mở link `https://ten-may.ten-mang.ts.net` trên điện thoại đang bật Tailscale.
+
+Link Tailscale vẫn chạy khi Javis khởi động lại; bấm **Tắt** thì Javis gỡ đúng phần nó đã thêm, không đụng các cấu hình Tailscale khác của bạn. Người ngoài mạng Tailscale của bạn không mở được link này, nên nó không dùng cho link chia sẻ hay webhook từ dịch vụ bên ngoài; những việc đó dùng Cách 1 hoặc Cách 2.
+
+### Nên biết
+
+- Máy tắt hoặc ngủ thì link cũng tắt. Muốn mở 24/7, tắt chế độ Sleep (Windows) hoặc bật "Prevent automatic sleeping" (macOS).
+- Javis bật lại tunnel sau khi khởi động lại hoặc cập nhật, nếu lần trước bạn để nó bật.
+- Nếu Javis báo Cloudflare đang trỏ tới một địa chỉ khác, sửa URL dịch vụ trong Public Hostname thành đúng địa chỉ Javis hiện.
+- Bản Docker trên VPS vẫn có thể dùng cách cũ (`docker compose --profile tunnel`) trong `DEPLOY.md`.
 
 ## Bảng tra nhanh nút và trạng thái
 
@@ -147,6 +188,8 @@ Dòng trạng thái dưới cùng của card có thể là:
 
 ## Nếu bạn deploy trên Hostinger (khác cách trên)
 
+> 🛒 Chưa có VPS Hostinger? [Đăng ký tại đây](https://www.hostinger.com?REFERRALCODE=JAVISOS).
+
 Hostinger VPS đã cài sẵn reverse proxy Traefik lo SSL, và cổng 80/443 đã bị Traefik chiếm. Javis vẫn cho nhập tên miền, kiểm tra DNS và tạo sẵn biến cần dùng ngay trên UI, nhưng container không có quyền sửa route Traefik của hPanel. Vì thế nút **Bật SSL** bị ẩn, badge SSL ghi **SSL: qua Hostinger**, và bước 3 của wizard đổi thành **3. Kích hoạt route HTTPS trên Hostinger**:
 
 1. Trỏ DNS: bản ghi `A  <tên miền của bạn> → <IP VPS Hostinger>`.
@@ -158,11 +201,39 @@ Nếu bạn cố bấm Bật SSL trên Hostinger (ví dụ qua API), Javis từ 
 
 Sau khi Redeploy, trở lại Cài đặt và bấm **Kiểm tra lại**. Chi tiết và xử lý sự cố xem mục "Tên miền + HTTPS trên Hostinger" trong `DEPLOY.md`; hai link tài liệu cũng nằm ngay dưới card tên miền.
 
+### Badge SSL nói gì (từ 0.248.0)
+
+Mỗi lần Kiểm tra lại, Javis tự mở `https://<tên miền>` từ chính máy chủ và xem ai trả lời, rồi ghi đúng bước đang hỏng lên badge:
+
+- **SSL: đang bật**: xong, mở link là vào được.
+- **SSL: Hostinger chưa nhận tên miền**: DNS đã tới VPS nhưng Traefik chưa có đường cho tên miền này. Dòng `traefik...rule=Host(...)` của dự án vẫn là tên cũ: đặt `DOMAIN_NAME` đúng tên miền (hoặc sửa thẳng dòng `Host` trong YAML) rồi **Redeploy**. Đây là ca hay gặp nhất: đã nhập tên miền trong Javis và trỏ DNS, nhưng chưa Redeploy với tên miền mới.
+- **SSL: đang chờ cấp chứng chỉ**: đường đã thông tới Javis, Let's Encrypt chưa cấp xong. Đợi vài phút rồi Kiểm tra lại.
+- **SSL: proxy không gọi được Javis**: Traefik báo 502, kiểm tra container Javis có đang chạy.
+- **SSL: tên miền mở nhầm trang khác**: tên miền đang trỏ vào một trang khác hoặc một bản Javis khác (ví dụ stack thứ hai trên cùng VPS).
+- **SSL: không kết nối được cổng 443**: không có gì trả lời ở cổng HTTPS của VPS.
+
+Nếu bạn sửa thẳng dòng `Host(...)` trong YAML thay vì đặt `DOMAIN_NAME`, Javis không còn báo "còn bước Redeploy" khi tên miền đã chạy HTTPS.
+
+## Theme riêng cho người vận hành (CSS)
+
+Ai triển khai Javis cho khách (white-label) có thể đặt một file `theme.css` vào thư mục
+`branding/` trong thư mục dữ liệu của Javis (cạnh logo đã tải lên; Docker là
+`/data/state/branding/theme.css`). Có file này thì mọi trang dashboard tải nó SAU các file CSS
+gốc, nên nó đè được màu, font, bo góc. File nằm ngoài mã nguồn nên sống qua mọi lần cập nhật.
+Xoá file là về giao diện gốc. Trần 512 KB.
+
+- **Màu ở chế độ sáng:** biến màu của chế độ sáng khai trong `:root[data-theme="light"]`, đặc
+  hơn `:root`. Muốn đổi màu cho cả hai chế độ thì khai cả hai khối, ví dụ
+  `:root{--accent:#e4572e}` và `:root[data-theme="light"]{--accent:#e4572e}`.
+- **Chế độ mặc định:** thêm dòng `/* javis-default-mode: light */` (hoặc `dark`, `auto`) trong
+  4 KB đầu file để chọn sáng/tối cho thiết bị chưa từng tự chọn. Người dùng đã tự chọn thì giữ
+  lựa chọn của họ.
+
 ## Mẹo
 
 - Ảnh logo nên là ảnh vuông (tỉ lệ 1:1) để không bị cắt méo, vì Javis hiển thị logo trong khung vuông bo góc.
 - Sau khi tải ảnh mới mà chỗ nào đó vẫn còn ảnh cũ, chờ khoảng 1 phút hoặc tải lại trang; hệ thống có bộ nhớ đệm ngắn cho ảnh logo (favicon lâu hơn, khoảng 5 phút).
-- Nếu chưa có tên miền riêng nhưng vẫn muốn truy cập từ xa có HTTPS: **DuckDNS** (`tenban.duckdns.org`, miễn phí) hoặc Cloudflare Tunnel, từng nút trong [HUONG-DAN-CAI-VPS-KHONG-TEN-MIEN.md](../HUONG-DAN-CAI-VPS-KHONG-TEN-MIEN.md) mục G. Hostinger dùng sẵn `javis.<hostname>.hstgr.cloud`.
+- Nếu chưa có VPS hay tên miền riêng mà vẫn muốn truy cập từ xa có HTTPS, dùng mục **Truy cập từ xa** (xem phần trên).
 - Dùng đúng bản ghi loại **A** (trỏ theo IPv4). Đừng dùng CNAME cho tên miền này trừ khi bạn hiểu rõ hệ quả.
 - Đừng bấm **Bật SSL** liên tục khi DNS chưa đúng. Mỗi lần bấm là một lần Javis buộc Caddy đi xin chứng chỉ, xin hỏng nhiều lần sẽ chạm giới hạn của Let's Encrypt.
 

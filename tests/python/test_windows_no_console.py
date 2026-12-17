@@ -43,9 +43,14 @@ _CO_Y = {
     ("claude_cli.py", "mcp_open_auth_terminal"),
     ("claude_cli.py", "codex_mcp_open_login_terminal"),
     # Khởi động lại Javis sau khi cập nhật: tiến trình mới phải sống lâu hơn tiến trình sinh ra
-    # nó, nên đi bằng DETACHED_PROCESS chứ không phải CREATE_NO_WINDOW.
-    ("main.py", "_trigger"),
+    # nó, nên đi bằng DETACHED_PROCESS chứ không phải CREATE_NO_WINDOW. Chính là lệnh mở
+    # updater.py trong _update_core() (thân của POST /update, tách khỏi do_update() 2026-11-15 để tool
+    # javis_improve dùng chung); trước 0.65.27 mục này ghi "_trigger" chỉ vì một hàm lồng tên
+    # đó (gọi Watchtower) nằm ngay phía trên, và _ham_chua lấy nhầm tên hàm lồng.
+    ("main.py", "_update_core"),
     ("updater.py", "start_server"),
+    # The same nohup start, moved into its own function so the launchd path can fall back to it (PR 1609).
+    ("updater.py", "_start_nohup"),
     # Bench dev, chạy tay từ terminal có sẵn.
     ("bench_hotpath.py", None),
 }
@@ -112,8 +117,13 @@ check("CANARY: không lấy CREATE_NO_WINDOW từ asyncio.subprocess (ở đó n
 sys.path.insert(0, str(ROOT / "server"))
 import winproc  # noqa: E402
 
-check("winproc.no_window() trả 0 ngoài Windows", winproc.no_window() == 0)
-check("winproc.kwargs_no_window() rỗng ngoài Windows", winproc.kwargs_no_window() == {})
+import os
+import subprocess
+
+expected_flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+expected_kwargs = {"creationflags": expected_flags} if os.name == "nt" else {}
+check("winproc.no_window() matches the platform's actual console flag", winproc.no_window() == expected_flags)
+check("winproc.kwargs_no_window() matches the platform", winproc.kwargs_no_window() == expected_kwargs)
 
 print()
 if _fails:

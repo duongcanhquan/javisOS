@@ -25,6 +25,9 @@ const SESS = D("sessions-ui.js");
 const APP = D("app.js");
 const CSS = D("style.css");
 const ICONS = D("icons.js");
+// 0.55.14 dời chữ tiếng Việt vào từ điển i18n, nên câu chữ phải tra ở đây chứ không
+// còn nằm literal trong .js nữa.
+const VI = JSON.parse(D(path.join("i18n", "vi.json")));
 
 const fails = [];
 const check = (name, cond) => { console.log((cond ? "ok   " : "FAIL ") + name); if (!cond) fails.push(name); };
@@ -62,44 +65,58 @@ check("nhãn project trả HTML và tự escape phần chữ",
   /function projLabelHtml\(\)/.test(SESS) && /return projIcon\(p\) \+ " " \+ esc\(p\.name\);/.test(SESS));
 
 // Project đang mở là chỗ đứng trên MỘT máy -> localStorage, không đẩy lên server.
+// 2026-11-30: each history column (the Chat page, each assistant's) keeps its own pick; the Chat page keeps its old key.
 check("project đang mở nhớ ở localStorage theo brain",
-  SESS.indexOf("PROJ_KEY") !== -1 && /function projKey\(\) \{ return PROJ_KEY \+ "\." \+ brain\(\); \}/.test(SESS));
+  SESS.indexOf("PROJ_KEY") !== -1
+  && /function projKeyFor\(channel\) \{ return PROJ_KEY \+ "\." \+ brain\(\) \+ \(channel \? "\|" \+ channel : ""\); \}/.test(SESS)
+  && /function projKey\(\) \{ return projKeyFor\(kenhLoc\); \}/.test(SESS));
 
 // ============================================================
 // 2. Xoá project phải NÓI RÕ hội thoại không mất
 // ============================================================
 // Đây là ràng buộc UX chứ không chỉ là chữ: người dùng sẽ không bấm nếu tưởng mất hội thoại,
 // và tệ hơn là bấm rồi tưởng mất thật.
+// Chữ đã vào từ điển i18n (0.55.14) nên kiểm ĐỦ HAI VẾ: giao diện gọi đúng khoá, VÀ khoá đó
+// mang đúng câu trấn an. Thiếu vế nào cũng là test hở - chỉ kiểm khoá thì đổi nội dung khoá
+// thành câu ngược nghĩa vẫn xanh, chỉ kiểm từ điển thì gỡ hẳn dòng chữ khỏi giao diện vẫn xanh.
 check("CANARY: hộp xác nhận xoá project nói rõ hội thoại KHÔNG bị xoá",
-  /window\.t\("sess\.proj_del_n"/.test(SESS));
+  SESS.indexOf('window.t("sess.proj_del_n"') !== -1
+  && /KHÔNG bị xoá/.test(VI["sess.proj_del_n"] || ""));
 
 // ============================================================
-// 3. Nút mới: có handler riêng + chặn nổi bọt
+// 3. Ghim và xếp vào nhóm nằm trong menu "..." của hàng (2026-11-09)
 // ============================================================
-["pin", "mov"].forEach((cls) => {
-  const re = new RegExp('querySelector\\("\\.' + cls + '"\\)[\\s\\S]{0,120}?\\.onclick = function \\(ev\\) \\{\\s*ev\\.stopPropagation\\(\\);');
-  check(`nút .${cls} có handler riêng và chặn nổi bọt ngay đầu`, re.test(SESS));
-});
+// "Chuyển vào project" có ở mọi cột có project: trang Trò chuyện và, từ 2026-11-30, lịch sử của một trợ lý (một trợ
+// lý làm nhiều project). Lịch sử của quy trình vẫn không có (projectsOn).
+check("menu của hàng có ghim / bỏ ghim",
+  SESS.indexOf('smItem("pin", s.pinned ? "pin-off" : "pin", s.pinned ? "proj.pin_off" : "sess.pin_top")') !== -1);
+check("CANARY: Chuyển vào project chỉ vắng ở cột không có project, chứ không bị gỡ hẳn",
+  SESS.indexOf('if (projectsOn()) h2 += smItem("proj", "folder", "sess.move_to", { more: true });') !== -1);
+check("chọn project trong menu đi đúng đường moveTo",
+  SESS.indexOf('if (act.indexOf("move:") === 0) { dongMenuDong(false); return moveTo(s, act.slice(5)); }') !== -1);
 
 // ============================================================
 // 4. KHÔNG được nhét nhánh mới vào item.onclick
 // ============================================================
 // test_chat_side_actions.js chạy CHÍNH khối này với đúng 5 tham số. Thêm tên lạ vào là nó nổ.
-const m = SESS.match(/item\.onclick = function \(e\) \{\s*var hit = e\.target[\s\S]*?openSession\(s\.id\);\s*\};/);
+const m = SESS.match(/item\.onclick = function \(e\) \{\n([\s\S]*?)\n      \};/);
 check("vẫn tìm được khối item.onclick (test kia dựa vào nó)", !!m);
 if (m) {
-  const than = m[0].replace(/^[\s\S]*?\{\s*/, "").replace(/\s*\};$/, "");
+  const than = m[1];
   ["togglePin", "moveMenu", "post(", "openMenu"].forEach((ten) => {
     check(`item.onclick KHÔNG gọi ${ten} (test_chat_side_actions bóc khối này ra chạy riêng)`,
       than.indexOf(ten) === -1);
   });
-  check("item.onclick vẫn chỉ dò .ren/.del", than.indexOf('closest(".ren, .del")') !== -1);
+  check("item.onclick chỉ dò nút ...", than.indexOf('closest(".ci-more")') !== -1);
 }
 
 // ============================================================
 // 5. Ghim: nhóm riêng trên đầu, và server sắp trước
 // ============================================================
-check("mục đã ghim gom thành nhóm riêng", SESS.indexOf('"Đã ghim"') !== -1);
+// Hai vế, vì nhãn nhóm đã vào từ điển i18n (0.55.14).
+check("mục đã ghim gom thành nhóm riêng",
+  SESS.indexOf('window.t("sess.grp_pinned")') !== -1
+  && /ghim/i.test(VI["sess.grp_pinned"] || ""));
 // Icon để PHÂN LOẠI thuộc về Project, không phải từng hội thoại: hàng nào trong danh sách
 // cũng là một cuộc trò chuyện nên icon ở đó không phân loại được gì, chỉ thêm một nút phải
 // bấm vào hàng nút vốn đã chật. Chủ repo chốt 2026-08-04, sau khi bản đầu làm ngược lại.
@@ -121,14 +138,25 @@ check("hàng project trong menu dùng icon mặc định", /icon: p\.icon \|\| "
 // 0.54.1 dời bốn icon hover vào một hộp chức năng mở bằng nút ba chấm, nên chỗ này không
 // còn là `title:` một icon trần nữa mà là một hàng có NHÃN CHỮ. Khả năng thì vẫn nguyên -
 // đó mới là thứ mục này canh.
+// Nhãn hàng đã vào từ điển i18n (0.55.14), nên vế "hộp có hàng Đổi icon" kiểm bằng khoá +
+// nội dung khoá; vế "bấm vào thì mở được bộ chọn icon" vẫn là mã nên giữ nguyên.
 check("vẫn đổi được icon của project",
-  /window\.t\("sess\.proj_icon"\)/.test(SESS) && /pickIcon\(anchor, p\.icon \|\| ""/.test(SESS));
+  /label: window\.t\("sess\.proj_icon"\), icon: "palette"/.test(SESS)
+  && /Đổi icon/.test(VI["sess.proj_icon"] || "")
+  && /pickIcon\(anchor, p\.icon \|\| ""/.test(SESS));
 // Ghim đổi THỨ TỰ danh sách, mà cache lại giữ thứ tự cũ -> phải bỏ cache rồi tải lại,
 // không thì bấm ghim xong nhìn như không có gì xảy ra.
 check("CANARY: ghim xong thì bỏ cache danh sách (nếu không thứ tự cũ còn nguyên trên màn hình)",
-  /async function togglePin[\s\S]{0,320}cached = null;/.test(SESS));
+  /async function togglePin[\s\S]{0,320}dropLists\(\);/.test(SESS)
+  && /function dropLists\(\) \{ cached = null; kept\.clear\(\); \}/.test(SESS));
+// 2026-12-14: one kept list per history (brain + channel + project + archived view), see test_history_cache.js.
 check("cache phân biệt theo cả bộ lọc project, không chỉ brain",
-  /cached\.project === \(kenhLoc \? "" : curProject\(\)\)/.test(SESS));
+  /c\.project === listProject\(\)/.test(SESS) && /p = listProject\(\)/.test(SESS)
+  && /function listKey\(b, kenh, p, arch\)/.test(SESS));
+// Cùng lý do, và là cái bẫy mới của 0.59.4: hai chỗ gắn (cột lịch sử trang Trò chuyện và cột
+// lịch sử của một cộng sự) dùng CHUNG một biến cache, nên thiếu kênh trong khoá là mở trang
+// Cộng sự thấy nháy một nhịp danh sách hội thoại của cả brain rồi mới đúng.
+check("cache phân biệt theo cả KÊNH đang lọc", /c\.kenh === kenhLoc/.test(SESS));
 
 // ============================================================
 // 6. Chat mới rơi vào project đang mở
@@ -142,7 +170,13 @@ check("không claim khi đang xem 'Tất cả' hay 'Chưa xếp nhóm'",
 check("CANARY: app.js gọi claim ngay khi mint id hội thoại mới",
   /savedSessionId = newSid\(\);[\s\S]{0,400}JavisProjects\.claim\(savedSessionId\)/.test(APP));
 check("claim bọc try/catch (thiếu module không được làm hỏng đường gửi tin)",
-  /try \{ if \(window\.JavisProjects\) window\.JavisProjects\.claim/.test(APP));
+  /try \{ if \(window\.JavisProjects\) (_projClaim = )?window\.JavisProjects\.claim/.test(APP));
+// 2026-11-15: the first message waits for the claim, so the project's GitHub repos (and instructions) reach the very
+// first turn: the server reads the chat's project when the turn starts (main._seed_chat_repos).
+check("claim trả về lời gọi để tin đầu tiên chờ nó",
+  /claim: function \(sid\)[\s\S]{0,200}return post\(/.test(SESS));
+check("tin đầu tiên chờ claim cùng lúc với ghim thư mục và repo",
+  /_pinWait = Promise\.all\(\[_before\.catch\(\(\) => \{\}\), _projClaim\.catch\(\(\) => \{\}\)\]\)/.test(APP));
 
 // ============================================================
 // 7. Đổi brain thì project đi theo

@@ -71,6 +71,18 @@ check("lệnh thẳng trong lượt thắng tất cả",
 
 _d = lang_mod.resolve(turn_text="dịch bài này sang tiếng Anh giúp anh")
 check("'dịch bài này sang tiếng Anh' KHÔNG phải lệnh đổi ngôn ngữ", _d.source != "turn")
+# 0.65.29: câu THAN về ngôn ngữ không phải lệnh đổi sang ngôn ngữ đó. Chủ dự án hỏi "sao em lại
+# trả lời bằng tiếng Anh vậy?" thì bản cũ ghim tiếng Anh cho lượt đó, tức là trả lời câu than
+# bằng đúng thứ tiếng đang bị than.
+for _cau in ("sao em lại trả lời bằng tiếng Anh vậy?", "tại sao em nói tiếng Anh",
+             "vì sao lại trả lời bằng tiếng Anh", "why did you reply in English?",
+             "sao em trả lời bằng tiếng Anh"):
+    _d = lang_mod.resolve(turn_text=_cau)
+    check(f"câu than '{_cau}' KHÔNG ghim ngôn ngữ đó", not (_d.source == "turn" and _d.lang == "en"))
+_d = lang_mod.resolve(turn_text="Ý là em trả lời anh bằng tiếng Việt chứ sao em lại trả lời bằng tiếng Anh vậy?")
+check("than tiếng Anh kèm lệnh tiếng Việt -> ghim tiếng Việt", _d.lang == "vi" and _d.source == "turn")
+_d = lang_mod.resolve(turn_text="em trả lời bằng tiếng Anh được không")
+check("nhờ trả lời tiếng Anh dạng hỏi lịch sự vẫn là lệnh", _d.lang == "en" and _d.source == "turn")
 
 check("chatbot ghim thắng cài đặt của chủ",
       lang_mod.resolve(turn_text="anh muốn xem doanh thu tháng này",
@@ -105,14 +117,15 @@ check("việc nền không cấu hình gì thì về mặc định",
 # Khối prompt phải nói ĐÚNG một trong hai chuyện, không được nói cả hai.
 _khoi_bam = lang_mod.khoi_ngon_ngu(lang_mod.resolve(turn_text="show me the revenue by channel"))
 _khoi_ghim = lang_mod.khoi_ngon_ngu(lang_mod.resolve(turn_text="cho anh xem", reply_pref="en"))
+# 2026-11-15: the block speaks English (the kernel did already), see lang.khoi_ngon_ngu.
 check("khối BÁM bảo model theo người dùng, không nêu tên ngôn ngữ nào",
-      "thứ tiếng người dùng vừa viết" in _khoi_bam
-      and "Ngôn ngữ trả lời:" not in _khoi_bam)
+      "language of the user's latest message" in _khoi_bam
+      and "Reply language:" not in _khoi_bam)
 check("khối GHIM nêu đúng tên ngôn ngữ",
-      "Ngôn ngữ trả lời: English (en)." in _khoi_ghim
-      and "thứ tiếng người dùng vừa viết" not in _khoi_ghim)
+      "Reply language: English (en), set in Settings." in _khoi_ghim
+      and "language of the user's latest message" not in _khoi_ghim)
 check("khối BÁM vẫn dặn giữ nguyên tên riêng, đường dẫn, khối mã",
-      "KHÔNG dịch" in _khoi_bam)
+      "Do not translate" in _khoi_bam)
 
 
 # ============================================================
@@ -217,8 +230,9 @@ check("mã hợp lệ giữ nguyên", chatbot_store._clean_ngon_ngu("EN_us") == 
 _p_auto = chatbot_runtime.build_bot_prompt({"name": "Trợ lý", "ngon_ngu": "auto"})
 _p_en = chatbot_runtime.build_bot_prompt({"name": "Trợ lý", "ngon_ngu": "en"})
 check("bot auto được dạy bám theo ngôn ngữ khách", "ngôn ngữ khách đang nhắn" in _p_auto)
-check("bot ghim en được dạy luôn trả lời tiếng Anh",
-      "English" in _p_en and "Answer in English." in _p_en)
+# 2026-11-15 (owner): no per-bot language pin any more; a value saved on an older bot record is not read.
+check("bot có ngon_ngu cũ vẫn bám theo ngôn ngữ khách",
+      "ngôn ngữ khách đang nhắn" in _p_en and "Answer in English." not in _p_en)
 check("prompt bot LUÔN có một dòng ngôn ngữ, kể cả khi không khai gì",
       "NGÔN NGỮ" in chatbot_runtime.build_bot_prompt({"name": "Trợ lý"}))
 

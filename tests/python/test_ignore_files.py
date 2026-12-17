@@ -88,12 +88,26 @@ NHAY_CAM = [
     "server/.secret_key", "server/.hub_token", "server/.oauth_mcp.json",
     "server/.sessions.json", "server/settings.json", "server/mcp_servers.json",
     "server/.mcp_hub_auto.json", "server/mcp_audit.jsonl", ".env",
+    "server/.api_tokens.json", "server/auth_audit.jsonl", "server/.sessions_meta.json",
+    "server/.auth_stamp.json", "server/security_log.jsonl", "server/security_log.1.jsonl",
+    "server/.login_networks.json", "server/brain_outside.jsonl",
+    # Accounts besides the owner's, with its staged copy (accounts.py, 2026-12-14)
+    "server/.accounts.json", "server/..accounts.json.abcd1234.tmp",
+    "server/user_profile.md", "server/user_profile.md.tmp", "server/.user_profile.md.test.tmp",
+    "server/.admin_setup.sqlite3", "server/.admin_setup.sqlite3-journal",
+    "server/settings.json.bak", "server/settings.json.bad-12345678",
+    "server/.settings.json.123.45.tmp", "server/.settings.json.bak.123.45.tmp",
+    "server/..auth_stamp.json.123.45.tmp",
+    # Extra plan accounts keep their own login here (plan_accounts.py, 2026-12-09)
+    "server/accounts/a1b2/codex/auth.json", "server/accounts/a1b2/agy/.gemini/antigravity-cli/token.json",
 ]
 CHAY = [
     "server/conversations.db", "server/usage_index.db", "server/session_brain.db",
     "server/kanban.sqlite3", "server/tg_brain.json", "server/update_state.json",
     "server/logs/x.jsonl", "server/brain-trash/x/y.md", "server/plugins/p/plugin.py",
     "server/connector-home/x", "server/usage.json", "server/javis.log",
+    "server/tools/javis-zalo/node_modules/javis-zalo/src/index.js",
+    "server/plan_bans.json",
 ]
 NANG = [
     "server/brains-backup/.git/objects/x", "server/.staging/sach.txt", ".staging/x",
@@ -113,6 +127,18 @@ def git_ignore(p: str) -> bool:
 sot_git = [p for p in NHAY_CAM + CHAY + NANG if not git_ignore(p)]
 check(f"git bỏ qua hết {len(NHAY_CAM + CHAY + NANG)} đường dẫn trên"
       + (f" (SÓT: {sot_git})" if sot_git else ""), not sot_git)
+
+# Every state file secret_guard.py refuses the AI is a secret by definition, so it must also stay out of git and the
+# image. Read from secret_guard itself: .auth_stamp.json, .sessions_meta.json and the security log were added there
+# (2026-11-09) without ignore entries, and the gap only showed as a flaky "untracked artifact" failure in CI.
+import secret_guard  # noqa: E402
+
+_HOME_ONLY = {".credentials.json", "authorized_keys"}   # live under ~/.claude and ~/.ssh, never in STATE_DIR
+guarded = [f"server/{n}" for n in secret_guard._ALWAYS if n not in _HOME_ONLY]
+guard_leaks = [p for p in guarded if not git_ignore(p) or not docker_loai(p, DOCKERIGNORE)]
+check(f"git and Docker ignore all {len(guarded)} state files in secret_guard._ALWAYS"
+      + (f" (MISSING: {guard_leaks}; add them to .gitignore and .dockerignore, or to _HOME_ONLY if they are"
+         f" not STATE_DIR files)" if guard_leaks else ""), not guard_leaks)
 
 
 # Quy tắc phải nằm trong .gitignore ĐÃ COMMIT, không phải .git/info/exclude của một máy.
@@ -147,6 +173,14 @@ xau = [f for f in theo_doi.split("\n")
        if f.endswith((".secret_key", ".hub_token", "conversations.db", "settings.json"))
        or f in ("server/mcp_servers.json", ".env")]
 check("không file bí mật nào đang bị git theo dõi" + (f" ({xau})" if xau else ""), not xau)
+
+# Runtime state the server rewrites in STATE_DIR (server/ by default). While tracked, every release shipped a new copy
+# and the updater's stash conflicted with it (#2090). Same list as updater.RUNTIME_STATE_FILES.
+state_files = ["server/engine_down_notified.json", "server/mcp-stdio-pids.json", "server/push_policy.json"]
+tracked_state = [p for p in state_files if p in theo_doi.split("\n")]
+check("runtime state files are not tracked" + (f" ({tracked_state})" if tracked_state else ""), not tracked_state)
+loose_state = [p for p in state_files if not git_ignore(p)]
+check("git ignores every runtime state file" + (f" (MISSING: {loose_state})" if loose_state else ""), not loose_state)
 
 # ---------------------------------------------------------------- 6. Mã nguồn cần thiết KHÔNG bị loại
 CAN_CO = [

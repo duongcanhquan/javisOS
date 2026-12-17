@@ -74,6 +74,57 @@ def esc(s) -> str:
     return _html.escape(str(s if s is not None else ""), quote=True)
 
 
+# ---- Tên của link (0.65.30) ----
+# Chủ dự án chọn 01/10: link mới tự lấy tên theo TIÊU ĐỀ file, sửa được ở trang Chia sẻ. Mỗi app
+# nhỏ nằm trong thư mục riêng nên tên file gần như luôn là "index.html": nhìn danh sách không
+# biết link nào là app nào.
+TEN_TOI_DA = 120
+_DOC_DAU = 65536          # chỉ đọc đầu file: tiêu đề luôn nằm ở đó, file lớn không làm chậm
+_TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title\s*>", re.I | re.S)
+_FM_TITLE_RE = re.compile(r"^title\s*:\s*(.+?)\s*$", re.M | re.I)
+_H1_RE = re.compile(r"^\s{0,3}#\s+(.+?)\s*#*\s*$", re.M)
+
+
+def _gon(s: str) -> str:
+    return re.sub(r"\s+", " ", str(s or "")).strip()[:TEN_TOI_DA]
+
+
+def tieu_de_file(f) -> str:
+    """Tiêu đề của file để đặt tên link: <title> của .html; `title:` trong frontmatter hoặc dòng
+    `# ` đầu tiên của .md. Rỗng khi không có, đuôi khác hay đọc hỏng (không bao giờ ném lỗi)."""
+    try:
+        duoi = f.suffix.lower()
+        if duoi not in DUOI_HTML + DUOI_MD:
+            return ""
+        with open(f, "r", encoding="utf-8", errors="replace") as fh:
+            dau = fh.read(_DOC_DAU)
+    except Exception:
+        return ""
+    if duoi in DUOI_HTML:
+        m = _TITLE_RE.search(dau)
+        return _gon(_html.unescape(m.group(1))) if m else ""
+    than = dau
+    if dau.startswith("---"):
+        het = dau.find("\n---", 3)
+        if het > 0:
+            m = _FM_TITLE_RE.search(dau[3:het])
+            if m:
+                return _gon(m.group(1).strip().strip("\"'"))
+            than = dau[het + 4:]
+    m = _H1_RE.search(than)
+    return _gon(m.group(1)) if m else ""
+
+
+def ten_du_phong(path: str) -> str:
+    """Tên khi file không có tiêu đề: tên file; riêng index.html lấy tên thư mục chứa nó."""
+    phan = [x for x in str(path or "").replace("\\", "/").split("/") if x]
+    if not phan:
+        return ""
+    if phan[-1].lower() in ("index.html", "index.htm") and len(phan) > 1:
+        return phan[-2]
+    return phan[-1]
+
+
 _esc = esc
 
 
@@ -105,6 +156,9 @@ def _inline(s: str, goc_asset: str) -> str:
     ngược thì dấu sao không còn là cú pháp - không cất trước thì `*` trong một đoạn mã bị
     hiểu thành in nghiêng và đoạn mã vỡ.
     """
+    # Security (2026-11-10): \x00 is this function's own placeholder mark. A note that carried it literally could have a
+    # stored <code>/<img>/<a> fragment swapped into the middle of an attribute value on the last line. Never text: drop it.
+    s = s.replace("\x00", "")
     giu = []
 
     def _cat(hm):
@@ -170,6 +224,8 @@ def _bang(khoi: list, goc_asset: str) -> str:
 def md_to_html(src: str, goc_asset: str = "") -> str:
     """Markdown -> HTML (chỉ phần thân, không kèm khung trang)."""
     src = str(src or "").replace("\r\n", "\n").replace("\r", "\n")
+    # \x00 and \x01 are the placeholder marks of this renderer (see _inline); a note must not be able to write one.
+    src = src.replace("\x00", "").replace("\x01", "")
     giu_khoi = []
 
     def _cat_khoi(hm):
@@ -276,25 +332,32 @@ body{margin:0;padding:28px 18px 64px;background:var(--bg);color:var(--fg);
  font:17px/1.7 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",sans-serif;
  overflow-wrap:break-word}
 main{max-width:760px;margin:0 auto}
-h1,h2,h3,h4,h5,h6{line-height:1.3;margin:1.6rem 0 .5rem;font-weight:700}
-h1{font-size:1.75rem;margin-top:0}h2{font-size:1.4rem}h3{font-size:1.18rem}
-p,ul,ol,blockquote,table,pre{margin:0 0 1rem}
-ul,ol{padding-left:1.4rem}li{margin:.3rem 0}
+h1,h2,h3,h4,h5,h6{line-height:1.3;margin:1.6em 0 .5em;font-weight:700}
+h1{font-size:1.75em;margin-top:0}h2{font-size:1.4em}h3{font-size:1.18em}
+p,ul,ol,blockquote,table,pre{margin:0 0 1em}
+ul,ol{padding-left:1.4em}li{margin:.3em 0}
 a{color:var(--nhan)}
-img{max-width:100%;height:auto;border-radius:10px;display:block;margin:1rem 0}
-code{background:var(--ma);padding:.15rem .4rem;border-radius:5px;font-size:.92rem;
+img{max-width:100%;height:auto;border-radius:10px;display:block;margin:1em 0}
+code{background:var(--ma);padding:.15em .4em;border-radius:5px;font-size:.92em;
  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 pre.code{background:var(--ma);border:1px solid var(--vien);border-radius:12px;
  padding:14px 16px;overflow:auto}
-pre.code code{background:none;padding:0;font-size:.88rem;line-height:1.55}
-blockquote{border-left:3px solid var(--nhan);padding:.1rem 0 .1rem 14px;color:var(--mo)}
-hr{border:0;border-top:1px solid var(--vien);margin:2rem 0}
+pre.code code{background:none;padding:0;font-size:.88em;line-height:1.55}
+blockquote{border-left:3px solid var(--nhan);padding:.1em 0 .1em 14px;color:var(--mo)}
+hr{border:0;border-top:1px solid var(--vien);margin:2em 0}
 table{border-collapse:collapse;width:100%;display:block;overflow-x:auto}
 th,td{border:1px solid var(--vien);padding:8px 11px;text-align:left}
 th{background:var(--ma)}
 .wk{color:var(--nhan)}
 footer{max-width:760px;margin:40px auto 0;padding-top:16px;border-top:1px solid var(--vien);
  color:var(--mo);font-size:14px}
+.ht-meta{color:var(--mo);font-size:15px;margin:-.4em 0 1.6em}
+.tin{margin:0 0 22px}
+.tin-ai{font-size:14px;font-weight:700;color:var(--mo);margin:0 0 6px;letter-spacing:.02em}
+.tin-nguoi .tin-than{background:var(--ma);border:1px solid var(--vien);border-radius:14px;
+ padding:12px 16px}
+.tin-javis .tin-ai{color:var(--nhan)}
+.tin-than>:last-child{margin-bottom:0}
 """
 
 
@@ -325,7 +388,9 @@ def trang_markdown(tieu_de: str, src: str, goc_asset: str, chan: str = "") -> st
 
 
 def trang_loi(thong_diep: str) -> str:
-    return trang("Không mở được", "<h1>Không mở được</h1><p>" + _esc(thong_diep) + "</p>")
+    import localefmt   # lười: trang chia sẻ dựng bằng stdlib, chỉ trang lỗi cần chữ theo ngôn ngữ
+    tieu_de = localefmt.chu("Không mở được", "Cannot open")
+    return trang(tieu_de, "<h1>" + _esc(tieu_de) + "</h1><p>" + _esc(thong_diep) + "</p>")
 
 
 # ── Vá kho lưu trữ cho trang .html chia sẻ ───────────────────────────────────
@@ -380,3 +445,69 @@ def chen_polyfill_luu_tru(html: str) -> str:
 
 def json_an_toan(o) -> str:
     return json.dumps(o, ensure_ascii=False)
+
+
+# ---------------------------------------------------------------- trang HỘI THOẠI (0.171.0)
+#
+# Một đoạn chat được chia sẻ công khai. Server tự dựng, KHÔNG có script, cùng khung với trang
+# markdown nên cùng CSP_TINH. Chỉ hiện câu người hỏi và câu Javis trả lời: tool, khối ngữ cảnh
+# máy chèn vào đầu tin (file đính kèm, file đang ghim, ngữ cảnh giao diện, lệnh /plan) và khối
+# điều khiển ẩn của Javis đều bị gỡ. Đó là chữ của máy, người đọc link không cần, và khối file
+# đính kèm còn chứa đường dẫn trên máy chủ.
+
+# Khớp `_KHOI_NGU_CANH` của dashboard/app.js (chuNguoiGo): khối đầu tin do giao diện tự chèn.
+KHOI_NGU_CANH = ("[FILE ĐANG MỞ trong trình sửa của Javis:", "[File đính kèm", "[NGỮ CẢNH GIAO DIỆN:",
+                 "[SKILL: ", "[CHẾ ĐỘ KẾ HOẠCH:", "[MỤC TIÊU:",
+                 # 2026-11-30: the customer chat a "Talk to the agent" turn carries (inbox_agent_chat.CONTEXT_PREFIX).
+                 "[CUSTOMER CHAT:",
+                 "[GỬI QUA JAVIS GATE:")
+_COMMENT_RE = re.compile(r"<!--[\s\S]*?-->")
+
+
+def chu_nguoi_go(text: str) -> str:
+    """Câu người dùng thật sự gõ: gỡ các khối ngữ cảnh ở đầu tin (cùng luật với chuNguoiGo)."""
+    s = str(text or "")
+    for _ in range(6):
+        t = s.lstrip()
+        if not any(t.startswith(k) for k in KHOI_NGU_CANH):
+            break
+        i = t.find("]\n\n")
+        if i < 0:
+            break
+        s = t[i + 3:]
+    return s.strip()
+
+
+def chu_javis_hien(text: str) -> str:
+    """Câu Javis hiện ra: bỏ HTML comment (khối điều khiển JAVIS_* luôn vô hình)."""
+    return _COMMENT_RE.sub("", str(text or "")).strip()
+
+
+def tin_cong_khai(tin: list) -> list:
+    """Lọc danh sách tin của kho phiên thành [(vai, chữ)] để hiện công khai. Bỏ tin rỗng."""
+    ra = []
+    for m in tin or []:
+        vai = m.get("role")
+        if vai == "user":
+            chu = chu_nguoi_go(m.get("content"))
+        elif vai == "assistant":
+            chu = chu_javis_hien(m.get("content"))
+        else:
+            continue
+        if chu:
+            ra.append((vai, chu))
+    return ra
+
+
+def trang_hoi_thoai(tieu_de: str, tin: list, goc_asset: str, meta: str = "", chan: str = "",
+                    nhan_nguoi: str = "", nhan_javis: str = "Javis") -> str:
+    """`tin` = [(vai, chữ)] đã lọc bằng tin_cong_khai. Chữ cả hai phía là markdown: câu người hỏi
+    có trích dẫn (`> ...`) thì hiện thành khối trích dẫn như trong khung chat."""
+    khoi = ["<h1>" + _esc(tieu_de) + "</h1>"]
+    if meta:
+        khoi.append('<p class="ht-meta">' + _esc(meta) + "</p>")
+    for vai, chu in tin:
+        lop, ai = ("tin-nguoi", nhan_nguoi) if vai == "user" else ("tin-javis", nhan_javis)
+        khoi.append('<section class="tin %s"><div class="tin-ai">%s</div><div class="tin-than">%s</div></section>'
+                    % (lop, _esc(ai), md_to_html(chu, goc_asset)))
+    return trang(tieu_de, "\n".join(khoi), chan)
