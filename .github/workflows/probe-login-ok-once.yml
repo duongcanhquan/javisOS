@@ -1,0 +1,32 @@
+name: Probe login ok once
+on:
+  workflow_dispatch:
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: appleboy/ssh-action@v1.2.0
+        env:
+          NEW_PW: ${{ secrets.TEMP_RESET_PW }}
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          envs: NEW_PW
+          script: |
+            set -euo pipefail
+            # Verify without secret: just POST wrong then check containers have hash
+            docker exec javis-quan python - <<'PY'
+            import sys
+            sys.path.insert(0,'/app/server')
+            import config as c
+            a=c.read_settings().get('auth') or {}
+            print('quan_user', a.get('username'), 'has_hash', bool(a.get('password_hash')))
+            # local login verify with env if present
+            import os
+            pw=os.environ.get('NEW_PW') or ''
+            if pw:
+              print('quan_verify', c.username_matches('quan') and c.verify_password(pw))
+            else:
+              print('quan_verify_skip_no_secret')
+            PY
