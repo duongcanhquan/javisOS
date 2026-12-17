@@ -1,0 +1,108 @@
+# One-shot: xóa tenant nhầm manager-guard / quan-guard (không đụng manager/quan).
+name: Purge guard tenants once
+on:
+  workflow_dispatch:
+concurrency:
+  group: vps-ssh
+  cancel-in-progress: false
+jobs:
+  purge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Destroy manager-guard + quan-guard
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          command_timeout: 15m
+          script: |
+            set +e
+            echo "=== TRƯỚC ==="
+            docker ps -a --format '{{.Names}} {{.Status}}' | grep -E 'guard|javis-manager$|javis-quan$' || true
+            docker volume ls -q | grep -E 'manager-guard|quan-guard' || true
+
+            docker exec -i javis-manager python - <<'PY'
+            import sys
+            sys.path.insert(0, "/app/server")
+            import org_tenants as ot
+            import org_docker as od
+
+            TARGETS = ("manager-guard", "quan-guard")
+            FORBIDDEN = ("quan", "manager", "proxy", "park")
+
+            print("=== SỔ TRƯỚC ===", flush=True)
+            for t in ot.load().get("tenants") or []:
+                s = str(t.get("slug") or "")
+                if "guard" in s or s in ("quan", "manager"):
+                    print(f"  slug={s} protected={t.get('protected')} deleted={ot.is_soft_deleted(t)} container={t.get('container')}", flush=True)
+
+            for slug in TARGETS:
+                if slug in FORBIDDEN or slug in ot.PROTECTED_SLUGS:
+                    print(f"REFUSE {slug}", flush=True)
+                    continue
+                rec = ot.get(slug)
+                print(f"--- purge {slug} rec={'yes' if rec else 'no'} ---", flush=True)
+                if rec:
+                    try:
+                        od.destroy(slug)
+                        print(f"DESTROYED {slug}", flush=True)
+                    except Exception as e:
+                        print(f"DESTROY_FAIL {slug}: {e}", flush=True)
+                        # Fallback: gỡ sổ nếu destroy lỗi vì thiếu docker
+                        try:
+                            ot.remove(slug)
+                            print(f"REMOVED_FROM_LEDGER {slug}", flush=True)
+                        except Exception as e2:
+                            print(f"LEDGER_FAIL {slug}: {e2}", flush=True)
+                else:
+                    print(f"NOT_IN_LEDGER {slug}", flush=True)
+
+            print("=== SỔ SAU (guard/quan/manager) ===", flush=True)
+            left = []
+            for t in ot.load().get("tenants") or []:
+                s = str(t.get("slug") or "")
+                if "guard" in s or s in ("quan", "manager"):
+                    print(f"  slug={s} protected={t.get('protected')}", flush=True)
+                    if "guard" in s:
+                        left.append(s)
+            if left:
+                print("STILL_LEFT " + ",".join(left), flush=True)
+                raise SystemExit(2)
+            print("LEDGER_OK", flush=True)
+            PY
+
+            echo "=== DỌN CONTAINER/VOLUME SÓT (nếu có) ==="
+            for name in javis-manager-guard javis-quan-guard; do
+              if docker inspect "$name" >/dev/null 2>&1; then
+                docker rm -f "$name" && echo "RM_CT $name" || echo "RM_CT_FAIL $name"
+              fi
+            done
+            for v in $(docker volume ls -q | grep -E 'javis-(manager-guard|quan-guard)_' || true); do
+              # Không bao giờ đụng volume javis_ / javis-manager_ / javis-quan_ hệ thống
+              case "$v" in
+                javis-manager_*|javis-quan_*|javis_javis-*|javis_caddy*|javis_guard*)
+                  echo "SKIP_VOL $v"; continue ;;
+              esac
+              docker volume rm "$v" && echo "RM_VOL $v" || echo "RM_VOL_FAIL $v"
+            done
+
+            echo "=== SAU ==="
+            docker ps -a --format '{{.Names}}' | grep -E 'guard|javis-manager$|javis-quan$' || true
+            docker volume ls -q | grep -E 'manager-guard|quan-guard' || echo "no-guard-tenant-volumes"
+            echo "=== TENANT SLUGS (sample) ==="
+            docker exec javis-manager python - <<'PY'
+            import sys
+            sys.path.insert(0, "/app/server")
+            import org_tenants as ot
+            slugs = sorted(str(t.get("slug") or "") for t in (ot.load().get("tenants") or []) if t.get("slug"))
+            print("count", len(slugs))
+            print("has_manager", "manager" in slugs)
+            print("has_quan", "quan" in slugs)
+            print("has_manager_guard", "manager-guard" in slugs)
+            print("has_quan_guard", "quan-guard" in slugs)
+            print("slugs", ",".join(slugs))
+            PY
+            echo PURGE_GUARD_DONE
+            exit 0
