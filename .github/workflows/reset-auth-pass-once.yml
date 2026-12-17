@@ -1,0 +1,66 @@
+# One-shot: reset MK manager + tenant quan (mật khẩu qua secret TEMP_RESET_PW).
+name: Reset auth pass once
+on:
+  workflow_dispatch:
+    inputs:
+      manager_user:
+        description: Manager username
+        default: admin
+        required: true
+      quan_user:
+        description: Quan tenant username
+        default: quan
+        required: true
+jobs:
+  reset:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Reset passwords over SSH
+        uses: appleboy/ssh-action@v1.2.0
+        env:
+          NEW_PW: ${{ secrets.TEMP_RESET_PW }}
+          MGR_USER: ${{ github.event.inputs.manager_user }}
+          QUAN_USER: ${{ github.event.inputs.quan_user }}
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          command_timeout: 12m
+          envs: NEW_PW,MGR_USER,QUAN_USER
+          script: |
+            set -euo pipefail
+            if [ -z "${NEW_PW:-}" ] || [ "${#NEW_PW}" -lt 10 ]; then
+              echo "NEW_PW missing or too short"
+              exit 1
+            fi
+            docker exec -e NEW_PW -e MGR_USER -e QUAN_USER -i javis-manager python - <<'PY'
+            import os, sys, subprocess
+            sys.path.insert(0, "/app/server")
+            import org_docker as od
+
+            pw = os.environ["NEW_PW"]
+            mgr_user = (os.environ.get("MGR_USER") or "admin").strip() or "admin"
+            quan_user = (os.environ.get("QUAN_USER") or "quan").strip() or "quan"
+            if len(pw) < 10:
+                raise SystemExit("pw_short")
+
+            def reset(cname, user, slug=None):
+                print(f"RESET_START {cname} user={user}", flush=True)
+                od.set_admin(cname, user, pw, slug=slug)
+                print(f"RESET_OK {cname}", flush=True)
+
+            reset("javis-manager", mgr_user)
+            # quan may be stopped — set_admin wakes it
+            reset("javis-quan", quan_user, slug="quan")
+
+            for cname in ("javis-manager", "javis-quan"):
+                out = subprocess.check_output([
+                    "docker", "exec", cname, "python", "-c",
+                    "import sys; sys.path.insert(0,'/app/server'); import config as c; "
+                    "a=c.read_settings().get('auth') or {}; "
+                    "print('user='+str(a.get('username')), 'has_hash='+str(bool(a.get('password_hash'))))"
+                ], text=True)
+                print(cname, out.strip(), flush=True)
+            print("RESET_AUTH_DONE", flush=True)
+            PY
