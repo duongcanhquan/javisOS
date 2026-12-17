@@ -1,0 +1,84 @@
+# One-shot: audit disk + dọn cache an toàn trong volume (không xóa não/settings).
+name: Probe disk deep once
+on:
+  workflow_dispatch:
+concurrency:
+  group: vps-ssh
+  cancel-in-progress: false
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Audit + safe cache scrub
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          command_timeout: 30m
+          script: |
+            set -euo pipefail
+            echo "=== DF ==="
+            df -h / | head -2
+            echo "=== javis_* volumes (legacy?) ==="
+            docker volume ls -q | grep -E '^javis_' || true
+            for v in $(docker volume ls -q | grep -E '^javis_' || true); do
+              mounted=0
+              for c in $(docker ps -a --format '{{.Names}}'); do
+                if docker inspect -f '{{range .Mounts}}{{if eq .Type "volume"}}{{.Name}} {{end}}{{end}}' "$c" 2>/dev/null | grep -qw "$v"; then
+                  echo "MOUNTED $v <- $c"
+                  mounted=1
+                fi
+              done
+              if [ "$mounted" = 0 ]; then echo "UNMOUNTED $v"; fi
+              du -sh "/var/lib/docker/volumes/$v/_data" 2>/dev/null || true
+            done
+
+            echo "=== top cache dirs inside large volumes ==="
+            for v in javis-maihuong_javis-brains javis_javis-data javis_javis-brains javis-manager_javis-data javis-tuan_javis-data javis-bach_javis-data; do
+              d="/var/lib/docker/volumes/$v/_data"
+              [ -d "$d" ] || continue
+              echo "--- $v ---"
+              du -xh "$d" --max-depth=2 2>/dev/null | sort -h | tail -15 || true
+            done
+
+            echo "=== scrub safe caches (npm/pip/tmp/__pycache__/logs) in ALL javis volumes ==="
+            freed_before=$(df -B1 / | awk 'NR==2{print $4}')
+            n=0
+            while IFS= read -r v; do
+              [ -n "$v" ] || continue
+              root="/var/lib/docker/volumes/$v/_data"
+              [ -d "$root" ] || continue
+              # CẤM đụng brains content ngoài cache; chỉ xóa thư mục cache phổ biến
+              for sub in \
+                ".npm" ".cache" ".pip" "pip-cache" "__pycache__" \
+                "tmp" ".tmp" "node_modules/.cache" \
+                ".local/share/Trash" "root/.npm" "root/.cache" \
+                "home/node/.npm" "home/node/.cache"; do
+                p="$root/$sub"
+                if [ -e "$p" ]; then
+                  sz=$(du -sh "$p" 2>/dev/null | awk '{print $1}' || echo "?")
+                  rm -rf "$p" && echo "RM $sz $v/$sub" && n=$((n+1)) || true
+                fi
+              done
+              # log lớn trong data
+              find "$root" -type f \( -name '*.log' -o -name '*-json.log' \) -size +20M -print -delete 2>/dev/null | head -20 || true
+              # overlay pip/npm deep
+              find "$root" -type d \( -name '.npm' -o -name '__pycache__' -o -name '.cache' \) 2>/dev/null \
+                | head -80 | while read -r p; do
+                    # skip nếu nằm trong .git
+                    echo "$p" | grep -q '/.git/' && continue
+                    sz=$(du -sh "$p" 2>/dev/null | awk '{print $1}' || echo "?")
+                    rm -rf "$p" && echo "RM_FIND $sz $p" || true
+                  done
+            done < <(docker volume ls -q | grep -E '^javis' || true)
+            echo "scrub_ops=$n"
+
+            # dọn overlay2 unused? already pruned images
+            docker system df || true
+            echo "=== DF SAU ==="
+            df -h / | head -2
+            freed_after=$(df -B1 / | awk 'NR==2{print $4}')
+            echo "avail_before=$freed_before avail_after=$freed_after"
+            echo DISK_DEEP_DONE
