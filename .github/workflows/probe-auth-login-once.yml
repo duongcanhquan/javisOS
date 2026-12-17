@@ -1,0 +1,115 @@
+# One-shot: chẩn đoán auth manager + tenant (KHÔNG in mật khẩu / hash).
+name: Probe auth login once
+on:
+  workflow_dispatch:
+concurrency:
+  group: vps-ssh
+  cancel-in-progress: false
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Auth diagnostics over SSH
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          command_timeout: 12m
+          script: |
+            set -euo pipefail
+            echo "=== VERSION / IMAGE ==="
+            docker exec javis-manager cat /app/VERSION 2>/dev/null || true
+            docker inspect javis-manager --format 'img={{.Config.Image}}' 2>/dev/null || true
+            echo "=== AUTH DIAG ==="
+            docker exec -i javis-manager python - <<'PY'
+            import json, os, sys, urllib.request
+            sys.path.insert(0, "/app/server")
+            import org_tenants as ot, org_docker as od
+
+            CODE = r'''
+            import json, os, sys
+            sys.path.insert(0, "/app/server")
+            import config as c
+            print("STATE_DIR", str(c.STATE_DIR))
+            print("SETTINGS_PATH", str(c.SETTINGS_PATH))
+            print("settings_exists", c.SETTINGS_PATH.is_file())
+            try:
+                print("settings_size", c.SETTINGS_PATH.stat().st_size if c.SETTINGS_PATH.is_file() else -1)
+            except Exception as e:
+                print("settings_stat_err", type(e).__name__)
+            # secret key presence (no content)
+            sk = c.STATE_DIR / ".secret_key"
+            print("secret_key_exists", sk.is_file())
+            cfg = c.read_settings()
+            a = cfg.get("auth") or {}
+            print("username", repr(a.get("username")))
+            print("has_hash", bool(a.get("password_hash")))
+            print("hash_len", len(str(a.get("password_hash") or "")))
+            print("salt_len", len(str(a.get("salt") or "")))
+            totp = a.get("totp") if isinstance(a.get("totp"), dict) else {}
+            print("totp_enabled", bool(totp.get("enabled")))
+            print("totp_hong", bool(c.totp_hong(cfg)) if hasattr(c, "totp_hong") else "n/a")
+            print("auth_enabled", c.auth_enabled(cfg))
+            for k in ("JAVIS_REQUIRE_LOGIN", "JAVIS_ADMIN_PASSWORD", "JAVIS_ADMIN_USER", "JAVIS_HOST", "JAVIS_STATE_DIR"):
+                v = os.environ.get(k)
+                print("env", k, ("set_len="+str(len(v))) if v else "unset")
+            # leftover multi-account / alternate settings
+            for root in (str(c.STATE_DIR), "/data", "/brains", "/app/server"):
+                if not os.path.isdir(root):
+                    continue
+                found = []
+                for dirpath, dirnames, filenames in os.walk(root):
+                    if dirpath[len(root):].count(os.sep) > 2:
+                        dirnames[:] = []
+                        continue
+                    for fn in filenames:
+                        low = fn.lower()
+                        if low in ("settings.json", ".sessions.json", "accounts.json", ".accounts.json") or "account" in low:
+                            found.append(os.path.join(dirpath, fn))
+                    if len(found) >= 20:
+                        break
+                print("scan", root, "hits", len(found))
+                for p in found[:15]:
+                    try:
+                        print(" ", p, os.path.getsize(p))
+                    except Exception:
+                        print(" ", p, "?")
+            try:
+                with urllib.request.urlopen("http://127.0.0.1:7777/auth/status", timeout=5) as r:
+                    print("auth_status", r.status, r.read()[:300].decode("utf-8", "replace"))
+            except Exception as e:
+                print("auth_status_err", type(e).__name__, e)
+            '''
+
+            def dig(cname, label):
+                print(f"\n--- {label} ({cname}) ---", flush=True)
+                try:
+                    print("docker_status", od.container_status(cname), flush=True)
+                except Exception as e:
+                    print("docker_status_err", type(e).__name__, e, flush=True)
+                    return
+                try:
+                    out = od._exec(cname, ["python", "-c", CODE], timeout=90.0)
+                    print(out[-3500:] if len(out) > 3500 else out, flush=True)
+                except Exception as e:
+                    print("exec_err", type(e).__name__, str(e)[:400], flush=True)
+
+            dig("javis-manager", "manager")
+            ts = ot.load().get("tenants") or []
+            print("\nregistry_tenants", len(ts), flush=True)
+            n = 0
+            for t in ts:
+                if t.get("deleted_at") or t.get("protected"):
+                    continue
+                slug = str(t.get("slug") or "").strip()
+                if not slug:
+                    continue
+                cname = str(t.get("container") or f"javis-{slug}")
+                dig(cname, slug)
+                n += 1
+                if n >= 8:
+                    break
+            print("\nAUTH_PROBE_DONE", flush=True)
+            PY
