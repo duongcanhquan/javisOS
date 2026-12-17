@@ -33,6 +33,10 @@ WEBHOOK_PATH = "/messenger/webhook"
 # so it is not part of the run-time check.
 REQUIRED_SCOPES = ("pages_messaging", "pages_manage_metadata", "pages_read_engagement")
 WEBHOOK_FIELDS = tuple(SUBSCRIBED_FIELDS.split(","))
+# Instagram through the same Page (0.447.0): the linked account, its direct messages and its comments.
+IG_SCOPES = ("instagram_basic", "instagram_manage_messages", "instagram_manage_comments")
+_IG_OBJECT = "instagram"
+_IG_WEBHOOK_FIELDS = "messages,messaging_postbacks,comments"
 
 
 def _app_token(app_id: str, app_secret: str) -> str:
@@ -164,6 +168,62 @@ async def page_subscription(client, page_id: str, page_token: str, app_id: str) 
         if str(a.get("id") or "") == str(app_id):
             return {"ok": True, "found": True, "fields": [str(f) for f in (a.get("subscribed_fields") or [])]}
     return {"ok": True, "found": False, "fields": []}
+
+
+# ---- Instagram through the same Page (0.447.0) ----
+
+async def instagram_account(client, page_id: str, page_token: str) -> dict:
+    """The Instagram professional account linked to a Page. {"ok", "id", "username"}; "id" is empty when none linked."""
+    d = await _get(client, str(page_id), {"fields": "instagram_business_account{id,username}",
+                                          "access_token": page_token})
+    if d.get("error"):
+        return {"ok": False, "id": "", "username": "", "error": _err(d, "instagram lookup failed")}
+    ig = d.get("instagram_business_account") or {}
+    return {"ok": True, "id": str(ig.get("id") or ""), "username": str(ig.get("username") or "")}
+
+
+async def instagram_webhook(client, app_id: str, app_secret: str) -> dict:
+    """The app's `instagram` subscription: {"ok", "found", "callback_url", "active", "fields"}."""
+    d = await _get(client, f"{app_id}/subscriptions", {"access_token": _app_token(app_id, app_secret)})
+    if d.get("error"):
+        return {"ok": False, "error": _err(d, "subscriptions read failed")}
+    for s in d.get("data") or []:
+        if s.get("object") == _IG_OBJECT:
+            fields = [str(f.get("name") if isinstance(f, dict) else f) for f in (s.get("fields") or [])]
+            return {"ok": True, "found": True, "callback_url": str(s.get("callback_url") or ""),
+                    "active": bool(s.get("active")), "fields": fields}
+    return {"ok": True, "found": False, "callback_url": "", "active": False, "fields": []}
+
+
+async def set_instagram_webhook(client, app_id: str, app_secret: str, callback_url: str, verify_token: str) -> dict:
+    """Register the app's `instagram` webhook (messages and comments) on the same address as the Page one."""
+    d = await _post(client, f"{app_id}/subscriptions", {
+        "object": _IG_OBJECT, "callback_url": callback_url, "fields": _IG_WEBHOOK_FIELDS,
+        "include_values": "true", "verify_token": verify_token,
+        "access_token": _app_token(app_id, app_secret)})
+    if d.get("error") or not d.get("success"):
+        return {"ok": False, "error": _err(d, "instagram webhook setup failed")}
+    return {"ok": True}
+
+
+def instagram_item(ig: dict, scopes, wh: dict) -> dict:
+    """Warning row for Instagram (0.447.0): linked account, permissions, webhook. Never red: the Page works without."""
+    lack = [x for x in IG_SCOPES if x not in (scopes or [])]
+    if not ig.get("id"):
+        return _item("instagram", None, ("Instagram của Trang", "The Page's Instagram"),
+                     ig.get("error", "") or localefmt.chu("chưa gắn", "none linked"),
+                     ("Gắn tài khoản Instagram chuyên nghiệp vào Trang (Cài đặt Trang, Tài khoản liên kết), rồi đăng "
+                      "nhập Facebook lại ở thẻ Kết nối Meta.",
+                      "Link an Instagram professional account to the Page (Page settings, Linked accounts), then log in "
+                      "with Facebook again on the Meta card."))
+    if not (wh or {}).get("found") or not (wh or {}).get("active"):
+        lack.append("webhook instagram")
+    return _item("instagram", True if not lack else None, ("Nhận tin và bình luận Instagram",
+                                                           "Receives Instagram messages and comments"),
+                 ("@" + ig["username"] if ig.get("username") else ig["id"]) + (" · " + ", ".join(lack) if lack else ""),
+                 ("Đăng nhập Facebook lại ở thẻ Kết nối Meta (nút chính, không phải Chỉ Messenger), cấp đủ quyền.",
+                  "Log in with Facebook again on the Meta card (the main button, not Messenger only), grant every permission."),
+                 auto=True)
 
 
 def _item(cid: str, ok, label: tuple, detail: str = "", fix: tuple = ("", ""), auto: bool = False) -> dict:

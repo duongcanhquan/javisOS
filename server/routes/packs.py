@@ -120,6 +120,31 @@ def _connector_cua_app() -> list:
         return []
 
 
+def _gone_from_brain(pid: str, hang: dict, g: dict) -> bool:
+    """True when this installed pack is only brain items (no connector, no plugin) and none is left."""
+    if (hang.get("connectors") or []) or (hang.get("plugins") or []):
+        return False
+    prov = g.get("provides") or {}
+    if (prov.get("connectors") or []) or (prov.get("plugins") or []):
+        return False
+    if not any(prov.get(k) for k in ("agents", "workflows", "skills")):
+        return False
+    try:
+        import pack_vault
+        return pack_vault.con_lai(pid)["present"] == 0
+    except Exception:
+        return False
+
+
+def _items_brain(pid: str, brain: str) -> dict:
+    """pack_vault.brain_of for the brain the dashboard has open. Never raises."""
+    try:
+        import pack_vault
+        return pack_vault.brain_of(pid, _DEPS.brain_root(str(brain or "brain")) if brain else "")
+    except Exception:
+        return {"brain": "", "name": "", "present": 0, "here": 0, "other": False, "names": []}
+
+
 def _tu_choi():
     return JSONResponse({"ok": False, "error": "Cần đăng nhập vào Javis để quản lý gói."},
                         status_code=401)
@@ -228,10 +253,28 @@ def _make_router() -> APIRouter:
                               & app_dang_cap)]
         # Gói nào đã cài rồi thì đánh dấu, để lưới hiện "Đã cài" thay vì mời cài lại.
         da_cai = pack_install.doc_so()
+        brain = str(request.query_params.get("brain") or "")
+        # 0.440.0: gói đổi mã khai `replaces`. Thẻ của mã cũ thôi hiện; máy đang cài mã cũ
+        # thấy thẻ mới ở trạng thái "đã cài, có bản mới": bấm cập nhật chuyển sang mã mới.
+        bi_thay = {o for g in d.get("packs") or [] for o in (g.get("replaces") or [])}
+        d["packs"] = [g for g in d.get("packs") or [] if g["id"] not in bi_thay]
         for g in d.get("packs") or []:
             hang = da_cai.get(g["id"])
+            if not hang:
+                cu = next((o for o in (g.get("replaces") or []) if o in da_cai), "")
+                if cu:
+                    hang = da_cai[cu]
+                    g["replaces_installed"] = cu
             g["installed"] = bool(hang)
             g["installed_version"] = (hang or {}).get("version", "")
+            if hang and _gone_from_brain(g.get("replaces_installed") or g["id"], hang, g):
+                g["installed"] = False
+                g["removed_from_brain"] = True
+            elif hang:
+                w = _items_brain(g.get("replaces_installed") or g["id"], brain)
+                if w["other"]:
+                    g["items_brain"] = w["name"]
+                    g["add_to_brain"] = True
             # Thẻ cần biết gói đang bật hay tắt để vẽ đúng nút. Gói thả tay vào thư mục (không
             # có hàng trong sổ) mặc định là BẬT - người vận hành đã tự đặt nó vào rồi.
             g["enabled"] = bool(hang.get("enabled", True)) if hang else True

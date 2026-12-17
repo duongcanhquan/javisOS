@@ -1,5 +1,12 @@
 # Nhật ký cập nhật
 
+## [0.56.110] - 2026-12-17
+### Mới (port chọn lọc từ Minh Quý, giữ UI/org fork)
+- **Trình duyệt** trên máy chạy Javis (menu Code).
+- **Tài nguyên máy** (CPU/RAM/ổ + dọn cache) trong nhóm Hệ thống.
+- **Javis Store · Cập nhật tất cả** khi có từ 2 gói bản mới.
+- **Meta:** nối Instagram, gỡ nhiều Fanpage, tìm Page, OAuth Messenger / Messenger+Instagram.
+
 ## [0.56.109] - 2026-12-17
 ### Sửa
 - **Đăng nhập tenant/admin:** form điền sẵn đúng tên máy (không còn mặc định trống khiến hay gõ nhầm `admin`); mật khẩu bỏ khoảng trắng ẩn khi kiểm/lưu; gõ `admin` trên máy có tên khác thì báo rõ tên đúng.

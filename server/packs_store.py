@@ -99,7 +99,12 @@ def _lam_sach(m: dict) -> dict:
         # dữ liệu người lạ viết.
         "provides": {"connectors": [_chuoi(x, 64) for x in
                                     ((m.get("provides") or {}).get("connectors") or [])[:50]
-                                    if _chuoi(x, 64)]},
+                                    if _chuoi(x, 64)],
+                     # `channels` (2026-12-14): the inbox channels the entry lists, by file stem.
+                     # "Update all" shows them on the confirm and guards the download against them.
+                     "channels": [_chuoi(str(x).replace("/", "").replace("\\", ""), 64)
+                                  for x in ((m.get("provides") or {}).get("channels") or [])[:20]
+                                  if x]},
         "category": _chuoi(m.get("category"), 32),
         "category_label": _map_nn(m.get("category_label"), 40),
         # `tier` là thứ người phát hành KHAI, chỉ để lọc và để hiện nhãn. Bậc THẬT do trình cài

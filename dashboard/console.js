@@ -43,6 +43,8 @@
     marketing: "megaphone",
     kanban: "square-kanban",
     terminal: "terminal",
+    browser: "globe",
+    resources: "cpu",
     models: "cpu",
     tool_apis: "key",
     channels: "send",
@@ -96,8 +98,8 @@
   // tiếng Việt khi thiếu key, nên một bản dịch làm dở không bao giờ để lại key trần trên rail.
   const RAIL_ITEMS = [
     "home", "chat", "settings", "workspace", "nhac_truong", "skills", "conversations", "files", "drive",
-    "terminal", "selfimprove", "learn", "meetings", "baigiang", "video", "marketing", "kanban", "models", "tool_apis", "channels", "mcp", "plugins",
-    "packs", "logs", "account", "usage", "share", "org",
+    "terminal", "browser", "selfimprove", "learn", "meetings", "baigiang", "video", "marketing", "kanban", "models", "tool_apis", "channels", "mcp", "plugins",
+    "packs", "logs", "account", "usage", "resources", "share", "org",
     "guide_what", "guide_connect", "guide_studio", "guide_work",
   ].map(id => ({ id, icon: ICON[id], get label() { return t(`page.${id}.label`); } }));
 
@@ -112,13 +114,13 @@
     // chức năng của Second Brain - chủ repo nói rõ điều đó khi thấy bản đầu xếp nhầm.
     // Thêm chức năng Code mới = thêm 1 mục vào RAIL_ITEMS + 1 id vào đây + 1 dòng trong
     // CHUC_NANG của dashboard/code-term.js.
-    { id: "code", get label() { return t("nav.group.code"); },        icon: GICON["Code"],     ids: ["terminal"] },
+    { id: "code", get label() { return t("nav.group.code"); },        icon: GICON["Code"],     ids: ["terminal", "browser"] },
     { id: "nang_luc", get label() { return t("nav.group.nang_luc"); },    icon: GICON["Năng lực"], ids: ["workspace", "nhac_truong", "conversations", "skills", "plugins"] },
     { id: "viec", get label() { return t("nav.group.viec"); },        icon: GICON["Việc"],     ids: ["meetings", "baigiang", "video", "marketing", "kanban", "selfimprove"] },
     { id: "ket_noi", get label() { return t("nav.group.ket_noi"); },     icon: GICON["Kết nối"],  ids: ["mcp", "packs", "channels", "models", "tool_apis"] },
     { id: "huong_dan", get label() { return t("nav.group.huong_dan"); },   icon: GICON["Hướng dẫn"], ids: ["guide_what", "guide_connect", "guide_studio", "guide_work"] },
     { id: "quan_tri", get label() { return t("nav.group.quan_tri"); },    icon: ic("building-2"), ids: ["org"], foot: true },
-    { id: "he_thong", get label() { return t("nav.group.he_thong"); },    icon: GICON["Hệ thống"], ids: ["usage", "settings", "share", "logs", "account"], foot: true },
+    { id: "he_thong", get label() { return t("nav.group.he_thong"); },    icon: GICON["Hệ thống"], ids: ["usage", "resources", "settings", "share", "logs", "account"], foot: true },
   ];
   const RAIL_BY_ID = Object.fromEntries(RAIL_ITEMS.map(i => [i.id, i]));
 
@@ -216,8 +218,7 @@
   //
   // `page.<id>.title` cho phép tiêu đề trang KHÁC nhãn trên rail khi cần (rail chật nên
   // "Việc", trang rộng nên "Việc (Kanban)"); thiếu key đó thì tự rơi về `page.<id>.label`.
-  const VIEW_META = Object.fromEntries(["home", "chat", "settings", "workspace", "nhac_truong", "skills", "files", "drive", "terminal", "selfimprove", "chatbots", "conversations", "learn", "meetings", "baigiang", "video", "marketing", "kanban", "models", "tool_apis", "channels", "mcp", "plugins", "packs", "logs", "account", "usage", "share", "org", "guide_what", "guide_connect", "guide_studio", "guide_work"].map(id => [id, {
-    icon: VIEW_ICON[id],
+  const VIEW_META = Object.fromEntries(["home", "chat", "settings", "workspace", "nhac_truong", "skills", "files", "drive", "terminal", "browser", "selfimprove", "chatbots", "conversations", "learn", "meetings", "baigiang", "video", "marketing", "kanban", "models", "tool_apis", "channels", "mcp", "plugins", "packs", "logs", "account", "usage", "resources", "share", "org", "guide_what", "guide_connect", "guide_studio", "guide_work"].map(id => [id, {    icon: VIEW_ICON[id],
     get label() {
       const rieng = t(`page.${id}.title`);
       return rieng === `page.${id}.title` ? t(`page.${id}.label`) : rieng;
@@ -492,6 +493,8 @@
     workspace: { file: "workspace.js",       ready: () => !!window.JavisWorkspace },
     chatbots:  { file: "chatbots.js",        ready: () => !!(window.JavisChatbots && window.JavisChatbots.render) },
     nhac_truong: { file: "nhac-truong.js",   ready: () => !!(window.JavisNhacTruong && window.JavisNhacTruong.render) },
+    browser:   { files: ["browser-panel.css", "browser-panel.js"], ready: () => !!(window.JavisBrowser && window.JavisBrowser.render) },
+    resources: { files: ["resources.css", "resources.js"], ready: () => !!(window.JavisResources && window.JavisResources.mount) },
   };
   const _pageLazyProm = Object.create(null);
 
@@ -513,29 +516,57 @@
     return "/asset/" + encodeURIComponent(_dashAssetVer()) + "/" + file;
   }
 
+  function _loadCssOnce(file) {
+    const href = _pageScriptUrl(file);
+    if ([...document.querySelectorAll("link[data-javis-lazy]")].some((el) => el.getAttribute("href") === href)) {
+      return Promise.resolve();
+    }
+    return new Promise((ok, loi) => {
+      const l = document.createElement("link");
+      l.rel = "stylesheet";
+      l.href = href;
+      l.setAttribute("data-javis-lazy", file);
+      l.onload = () => ok();
+      l.onerror = () => loi(new Error("Không tải được " + file));
+      document.head.appendChild(l);
+    });
+  }
+
+  function _loadJsOnce(file, ready) {
+    return new Promise((ok, loi) => {
+      const s = document.createElement("script");
+      s.src = _pageScriptUrl(file);
+      s.async = true;
+      s.onload = () => {
+        if (ready && !ready()) {
+          loi(new Error(file + " đã tải nhưng chưa đăng ký renderer"));
+          return;
+        }
+        ok();
+      };
+      s.onerror = () => loi(new Error("Không tải được " + file));
+      document.head.appendChild(s);
+    });
+  }
+
   function ensurePageScript(pageId) {
     const spec = PAGE_LAZY[pageId];
     if (!spec) return Promise.resolve();
     if (spec.ready()) return Promise.resolve();
     if (_pageLazyProm[pageId]) return _pageLazyProm[pageId];
-    _pageLazyProm[pageId] = new Promise((ok, loi) => {
-      const s = document.createElement("script");
-      s.src = _pageScriptUrl(spec.file);
-      s.async = true;
-      s.onload = () => {
-        if (!spec.ready()) {
-          delete _pageLazyProm[pageId];
-          loi(new Error(spec.file + " đã tải nhưng chưa đăng ký renderer"));
-          return;
+    const files = spec.files || (spec.file ? [spec.file] : []);
+    _pageLazyProm[pageId] = (async () => {
+      try {
+        for (const file of files) {
+          if (String(file).endsWith(".css")) await _loadCssOnce(file);
+          else await _loadJsOnce(file, null);
         }
-        ok();
-      };
-      s.onerror = () => {
+        if (!spec.ready()) throw new Error((files.join(",") || pageId) + " đã tải nhưng chưa đăng ký renderer");
+      } catch (e) {
         delete _pageLazyProm[pageId];
-        loi(new Error("Không tải được " + spec.file));
-      };
-      document.head.appendChild(s);
-    });
+        throw e;
+      }
+    })();
     return _pageLazyProm[pageId];
   }
 
@@ -673,6 +704,28 @@
         };
         if (window.JavisOrg) return window.JavisOrg.render(node);
         node.innerHTML = placeholder("org", "org.js chưa sẵn sàng.");
+      });
+    }
+    if (id === "browser") {
+      return withLazyPage("browser", el, (node) => {
+        node.classList.add("cview-flush");
+        const prev = _pageLeave;
+        _pageLeave = () => {
+          node.classList.remove("cview-flush");
+          try { window.JavisBrowser && window.JavisBrowser.leave && window.JavisBrowser.leave(); } catch (e) {}
+          if (prev) try { prev(); } catch (e) {}
+        };
+        if (window.JavisBrowser) return window.JavisBrowser.render(node);
+        node.innerHTML = placeholder("browser", "browser-panel.js chưa sẵn sàng.");
+      });
+    }
+    if (id === "resources") {
+      return withLazyPage("resources", el, (node) => {
+        if (!window.JavisResources) {
+          node.innerHTML = placeholder("resources", "resources.js chưa sẵn sàng.");
+          return;
+        }
+        _pageLeave = window.JavisResources.mount(node) || null;
       });
     }
     el.innerHTML = placeholder(id);

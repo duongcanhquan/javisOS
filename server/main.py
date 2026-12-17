@@ -137,6 +137,7 @@ import cli_autoinstall   # trạng thái agy/grok do container Docker tự cài
 import workflow_chat     # persona_cua_phien: kênh agent:/workflow: đổi cách _do_turn chạy lượt
 import channel_accounts  # tài khoản kênh dạng token (0.61.0), bot chỉ trỏ tới
 import messenger_bot    # Messenger webhook + transport
+import messenger_oauth  # Log in with Facebook OAuth flow (0.434.0)
 import messenger_setup  # Messenger connect wizard
 import channels          # sổ đăng ký kênh của Hộp thư hội thoại (0.61.0)
 import conversations     # Hộp thư hội thoại khách: kho khách -> hội thoại -> tin (Chatbot V2)
@@ -206,7 +207,9 @@ _AUTH_PUBLIC_EXACT = ("/", "/favicon.ico", "/auth/status", "/auth/login", "/auth
                       # Chỉ cờ boolean: rail Tổ chức cần biết trước khi cookie ổn.
                       "/org/status",
                       # Meta Messenger: GET handshake + POST có X-Hub-Signature-256 (kiểm trong route).
-                      "/messenger/webhook")
+                      "/messenger/webhook",
+                      # Meta OAuth: browser redirect về từ Facebook; privacy page cho Meta App Review.
+                      "/messenger/oauth/callback", "/messenger/privacy")
 # Endpoint CHỈ-LOCALHOST: agent (Claude CLI chạy cùng máy/container) curl được mà không cần
 # cookie đăng nhập; request từ ngoài (qua Traefik/Caddy/LAN) đến từ IP khác loopback → vẫn bị chặn.
 # /reminders/cancel đi cùng nhóm với /reminders (TẠO nhắc): huỷ là thao tác YẾU HƠN tạo, nên
@@ -1116,6 +1119,7 @@ _PAGE_LAZY_ASSETS = (
     "org.js", "drive-projects.js",
     "guides.js", "tool-apis.js", "usage.js", "workspace.js", "chatbots.js",
     "nhac-truong.js",
+    "browser-panel.js", "browser-panel.css", "resources.js", "resources.css",
 )
 
 
@@ -4255,6 +4259,50 @@ packs_routes.register(app, packs_routes.PacksDeps(
     # main.py, mà lời gọi register phải nằm đúng chỗ này để giữ thứ tự route. Lambda hoãn
     # việc tra tên tới lúc thật sự gọi, khi đó hàm đã tồn tại.
     brain_root=lambda b: _brain_root(b),
+))
+
+# Tài nguyên máy + Trình duyệt (port từ Minh Quý, giữ auth phiên fork).
+import routes.resources as resource_routes  # noqa: E402
+app.include_router(resource_routes.router)
+
+
+@app.on_event("startup")
+async def _start_resource_monitor():
+    try:
+        app.state.resource_monitor = asyncio.create_task(
+            resource_routes.monitor(_notify_owner))
+    except Exception as e:  # noqa: BLE001
+        print(f"[resources] monitor start: {type(e).__name__}: {e}", file=sys.stderr)
+
+
+@app.on_event("shutdown")
+async def _stop_resource_monitor():
+    task = getattr(app.state, "resource_monitor", None)
+    if task:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+import routes.browser as browser_routes  # noqa: E402
+
+
+def _browser_has_session(r) -> bool:
+    cookies = getattr(r, "cookies", None)
+    if cookies is None:
+        return False
+    try:
+        tok = cookies.get("javis_session", "")
+    except Exception:
+        return False
+    return bool(cfgmod.valid_session(tok))
+
+
+browser_routes.register(app, browser_routes.BrowserDeps(
+    has_session=_browser_has_session,
+    brain_root=lambda b: _brain_root(b),
+    kept_files=lambda _b: set(),
+    state_dir=lambda: cfgmod.STATE_DIR,
+    javis_port=lambda: int(os.getenv("JAVIS_PORT", "7777") or 7777),
 ))
 
 
@@ -20882,6 +20930,75 @@ def _ms_bot_running(account_id: str, page_id: str) -> bool:
                 or any(b.get("enabled") for b in chatbot_store.bots_using_account(account_id)))
 
 
+def _ms_saved_apps() -> list:
+    """The Meta apps already used by a connected Page that still hold their App secret.
+    The card offers them so adding another Page is one more Log in with Facebook (0.434.0)."""
+    apps: dict = {}
+    for a in channel_accounts.list_accounts(channel="messenger"):
+        app_id = str((a.get("meta") or {}).get("app_id") or "").strip()
+        if not app_id or not _ms_saved_secret(app_id, [a]):
+            continue
+        apps.setdefault(app_id, {"app_id": app_id, "pages": []})["pages"].append(
+            (a.get("meta") or {}).get("bot_name") or a.get("label") or a.get("external_id") or "")
+    return list(apps.values())
+
+
+def _ms_saved_secret(app_id: str, accounts=None) -> str:
+    """The App secret stored with a connected Page of this app, or ''."""
+    app_id = str(app_id or "").strip()
+    if not app_id:
+        return ""
+    for a in (accounts if accounts is not None else channel_accounts.list_accounts(channel="messenger")):
+        if str((a.get("meta") or {}).get("app_id") or "").strip() != app_id:
+            continue
+        sec = messenger_bot.split_credentials(channel_accounts.get_token(a.get("id", ""))).get("app_secret", "")
+        if sec:
+            return sec
+    return ""
+
+
+def _ms_save_account(request: Request, page_id: str, app_id, app_secret, res: dict, label="", brain="",
+                     extra_meta=None) -> tuple:
+    """Store (or update) the Messenger account of one Page after `messenger_setup.connect` succeeded."""
+    secret = f"{page_id} {res['page_token']} {str(app_secret or '').strip()}"
+    meta = {"bot_name": res.get("page_name", ""), "app_id": str(app_id or "").strip(),
+            "webhook_url": _ms_webhook_url(request), **(extra_meta or {})}
+    old = channel_accounts.owner_of(page_id, "messenger")
+    if old:
+        aid = old["id"]
+        ok, loi = channel_accounts.update_account(aid, {"token": secret, "external_id": page_id,
+                                                        "meta": {**(old.get("meta") or {}), **meta}})
+        if not ok:
+            return "", loi, True
+        for b in chatbot_store.bots_using_account(aid):
+            if b.get("enabled"):
+                try:
+                    chatbot_runtime.start_bot(b["id"])
+                except Exception:
+                    pass
+        return aid, "", True
+    aid, loi = channel_accounts.create_account({
+        "channel": "messenger", "token": secret, "external_id": page_id, "meta": meta,
+        "label": str(label or "").strip() or res.get("page_name", "") or page_id,
+        "brain": str(brain or "").strip()})
+    return aid, loi or "", False
+
+
+def _ms_with_bot_row(res: dict, aid: str, page_id: str) -> dict:
+    chk = res.get("check") or {}
+    chk.setdefault("items", []).append(messenger_setup._item(
+        "bot", True if _ms_bot_running(aid, page_id) else None, ("Có bot đang trực", "A bot is answering"), "",
+        ("Vào Chatbot, Bot, tạo hoặc bật bot cho kênh này.",
+         "Open Chatbot, Bots and create or turn on a bot for this channel.")))
+    return chk
+
+
+def _ms_base(request: Request) -> str:
+    return web_security.external_base(
+        request.url.scheme, request.url.netloc,
+        request.headers.get("x-forwarded-proto", ""), request.headers.get("x-forwarded-host", ""))
+
+
 @app.get("/channels/webhook-info")
 async def channels_webhook_info(request: Request, channel: str = ""):
     if str(channel or "").strip().lower() != "messenger":
@@ -20920,12 +21037,13 @@ async def messenger_webhook(request: Request):
 @app.get("/messenger/setup")
 async def messenger_setup_info(request: Request, brain: str = ""):
     url = _ms_webhook_url(request)
+    # Every brain lists every Page (owner, 27/11/2026: show all connections regardless of brain).
     accs = channel_accounts.list_accounts(channel="messenger")
-    loc = str(brain or "").strip()
-    if loc:
-        accs = [a for a in accs if (a.get("meta") or {}).get("brain", "") in ("", loc)]
+    base = url[: -len("/messenger/webhook")]
     return {"ok": True, "webhook_url": url, "https": url.startswith("https://"),
-            "verify_token": _ms_verify_token(), "accounts": [_ms_account_view(a) for a in accs]}
+            "verify_token": _ms_verify_token(), "accounts": [_ms_account_view(a) for a in accs],
+            "apps": _ms_saved_apps(),
+            "oauth_redirect": base + messenger_oauth.CALLBACK_PATH, "privacy_url": base + messenger_oauth.PRIVACY_PATH}
 
 
 @app.post("/messenger/connect")
@@ -20935,42 +21053,240 @@ async def messenger_connect(request: Request):
     except Exception:
         body = {}
     page_id = str(body.get("page_id") or "").strip()
-    res = await messenger_setup.connect(page_id, body.get("app_id"), body.get("app_secret"),
+    secret_in = str(body.get("app_secret") or "").strip() or _ms_saved_secret(body.get("app_id"))
+    res = await messenger_setup.connect(page_id, body.get("app_id"), secret_in,
                                         body.get("token"), _ms_webhook_url(request), _ms_verify_token())
     if not res.get("ok"):
         return JSONResponse({"ok": False, "error": res.get("error", ""), "step": res.get("step", "")},
                             status_code=400)
-    secret = f"{page_id} {res['page_token']} {str(body.get('app_secret') or '').strip()}"
-    brain = str(body.get("brain") or "").strip()
-    meta = {"bot_name": res.get("page_name", ""), "app_id": str(body.get("app_id") or "").strip(),
-            "webhook_url": _ms_webhook_url(request), "brain": brain}
-    old = channel_accounts.owner_of(page_id, "messenger")
-    if old:
-        aid = old["id"]
-        ok, loi = channel_accounts.update_account(aid, {"token": secret, "external_id": page_id,
-                                                        "meta": {**(old.get("meta") or {}), **meta}})
-        if not ok:
-            return JSONResponse({"ok": False, "error": loi}, status_code=400)
-        for b in chatbot_store.bots_using_account(aid):
-            if b.get("enabled"):
-                try:
-                    chatbot_runtime.start_bot(b["id"])
-                except Exception:
-                    pass
-    else:
-        aid, loi = channel_accounts.create_account({
-            "channel": "messenger", "token": secret, "external_id": page_id, "meta": meta,
-            "label": str(body.get("label") or "").strip() or res.get("page_name", "") or page_id})
-        if loi:
-            return JSONResponse({"ok": False, "error": loi}, status_code=400)
+    aid, loi, updated = _ms_save_account(request, page_id, body.get("app_id"), secret_in, res,
+                                         body.get("label"), body.get("brain"))
+    if loi:
+        return JSONResponse({"ok": False, "error": loi}, status_code=400)
     a = channel_accounts.get_account(aid) or {}
-    chk = res.get("check") or {}
-    chk.setdefault("items", []).append(messenger_setup._item(
-        "bot", True if _ms_bot_running(aid, page_id) else None, ("Có bot đang trực", "A bot is answering"), "",
-        ("Vào Chatbot, tạo hoặc bật bot cho kênh Messenger.",
-         "Open Chatbot and create or turn on a bot for Messenger.")))
-    return {"ok": True, "updated": bool(old), "account": _ms_account_view(a), "check": chk,
+    return {"ok": True, "updated": updated, "account": _ms_account_view(a),
+            "check": _ms_with_bot_row(res, aid, page_id),
             "repair_errors": res.get("repair_errors", [])}
+
+
+# ---- Log in with Facebook OAuth (0.434.0) ----
+
+async def _ms_link_instagram(c, page_id: str, page_token: str, app_id: str, app_secret: str, url: str) -> tuple:
+    """Find the Instagram account linked to a Page and register the app instagram webhook (0.447.0)."""
+    ig = await messenger_setup.instagram_account(c, page_id, page_token)
+    if not ig.get("ok"):
+        return {}, localefmt.chu("Instagram: ", "Instagram: ") + ig.get("error", "")
+    if not ig.get("id"):
+        return {}, localefmt.chu(
+            "Trang n\u00e0y ch\u01b0a g\u1eafn t\u00e0i kho\u1ea3n Instagram chuy\u00ean nghi\u1ec7p n\u00e0o.",
+            "This Page has no Instagram professional account linked.")
+    wh = await messenger_setup.set_instagram_webhook(c, app_id, app_secret, url, _ms_verify_token())
+    return ig, "" if wh.get("ok") else (
+        localefmt.chu("Webhook Instagram: ", "Instagram webhook: ") + wh.get("error", ""))
+
+
+@app.post("/messenger/oauth/start")
+async def messenger_oauth_start(request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    secret = str(body.get("app_secret") or "").strip() or _ms_saved_secret(body.get("app_id"))
+    res = await messenger_oauth.start(body.get("app_id"), secret,
+                                      _ms_base(request) + messenger_oauth.CALLBACK_PATH,
+                                      str(body.get("brain") or ""), str(body.get("label") or ""),
+                                      instagram=bool(body.get("instagram", True)),
+                                      insights=bool(body.get("insights", True)))
+    if not res.get("ok"):
+        return JSONResponse(res, status_code=400)
+    return res
+
+
+@app.get("/messenger/oauth/callback")
+async def messenger_oauth_callback(state: str = Query(""), code: str = Query(""), error: str = Query(""),
+                                   error_description: str = Query("")):
+    res = await messenger_oauth.callback(state, code, error, error_description)
+    if res.get("ok"):
+        title = localefmt.chu(
+            "\u2713 \u0110\u00e3 \u0111\u0103ng nh\u1eadp Facebook", "\u2713 Signed in with Facebook")
+        body_text = localefmt.chu(
+            "T\u00ecm th\u1ea5y {} Fanpage. Quay l\u1ea1i tab Javis \u0111\u1ec3 ch\u1ecdn Trang mu\u1ed1n n\u1ed1i.".format(len(res["pages"])),
+            "Found {} Page(s). Go back to the Javis tab to pick the Pages.".format(len(res["pages"])))
+    else:
+        title = localefmt.chu("\u26a0 Ch\u01b0a \u0111\u0103ng nh\u1eadp \u0111\u01b0\u1ee3c", "\u26a0 Sign-in did not finish")
+        body_text = str(res.get("error", ""))
+    import html as html_mod
+    page_html = (
+        "<!doctype html><html><head><meta charset='utf-8'>"
+        "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+        "<title>Javis</title></head>"
+        "<body style='font-family:system-ui,sans-serif;font-size:18px;"
+        "background:#111;color:#eee;text-align:center;padding:72px 16px'>"
+        "<h2>{}</h2><p>{}</p>".format(html_mod.escape(title), html_mod.escape(body_text))
+        + ("<script>setTimeout(function(){try{window.close()}catch(e){}},1500)</script>"
+           if res.get("ok") else "")
+        + "</body></html>")
+    from fastapi.responses import HTMLResponse
+    return HTMLResponse(page_html)
+
+
+@app.get("/messenger/oauth/result")
+async def messenger_oauth_result(state: str = ""):
+    res = messenger_oauth.result(state)
+    if res.get("pages"):
+        res["pages"] = [
+            dict(pg, connected=bool(channel_accounts.owner_of(str(pg.get("id") or ""), "messenger")))
+            for pg in res["pages"]]
+    return res
+
+
+@app.post("/messenger/oauth/finish")
+async def messenger_oauth_finish(request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    state = str(body.get("state") or "")
+    p = messenger_oauth.take(state)
+    if not p:
+        return JSONResponse(messenger_oauth.result(state) | {"ok": False}, status_code=400)
+    known = {x["id"]: x for x in p.get("pages") or []}
+    ids = [str(i) for i in (body.get("page_ids") or []) if str(i) in known]
+    if not ids:
+        return JSONResponse({"ok": False, "error": localefmt.chu(
+            "H\u00e3y tick \u00edt nh\u1ea5t m\u1ed9t Fanpage.", "Tick at least one Page.")}, status_code=400)
+    mode = str(body.get("comments") or getattr(messenger_bot, "COMMENT_MODE_DEFAULT", "inbox"))
+    if mode not in getattr(messenger_bot, "COMMENT_MODES", ("off", "inbox", "reply")):
+        mode = getattr(messenger_bot, "COMMENT_MODE_DEFAULT", "inbox")
+    url = _ms_webhook_url(request)
+    out = []
+    import httpx
+    async with httpx.AsyncClient(timeout=25) as c:
+        for pid in ids:
+            res = await messenger_setup.connect(pid, p["app_id"], p["app_secret"], p["user_token"], url,
+                                                _ms_verify_token(), client=c)
+            if not res.get("ok"):
+                out.append({"page_id": pid, "page_name": known[pid]["name"],
+                            "ok": False, "error": res.get("error", "")})
+                continue
+            old_acc = channel_accounts.owner_of(pid, "messenger")
+            old_meta = (old_acc or {}).get("meta") or {}
+            extra = {"login": "facebook"} if old_acc else {"comments": mode, "login": "facebook"}
+            ig_note = ""
+            if p.get("instagram"):
+                ig, ig_note = await _ms_link_instagram(c, pid, res["page_token"],
+                                                        p["app_id"], p["app_secret"], url)
+                if ig.get("id"):
+                    keep_off = (old_meta.get("instagram") == "off"
+                                and str(old_meta.get("ig_id") or "") == str(ig["id"]))
+                    extra.update({"ig_id": ig["id"], "ig_username": ig.get("username", ""),
+                                  "instagram": "off" if keep_off else "on"})
+            elif old_meta.get("ig_id") and old_meta.get("instagram") == "on":
+                ig_note = localefmt.chu(
+                    "Instagram: l\u1ea7n n\u1ed1i Messenger kh\u00f4ng c\u00f3 quy\u1ec1n Instagram, "
+                    "n\u00ean Instagram c\u1ee7a Trang t\u1ea1m ng\u01b0ng.",
+                    "Instagram: a Messenger login carries no Instagram permission, "
+                    "so the Page's Instagram stops replying.")
+            aid, loi, updated = _ms_save_account(
+                request, pid, p["app_id"], p["app_secret"], res,
+                known[pid]["name"] if not p.get("label") else p["label"],
+                p.get("brain", ""), extra)
+            if loi:
+                out.append({"page_id": pid, "page_name": known[pid]["name"], "ok": False, "error": loi})
+                continue
+            out.append({
+                "page_id": pid, "page_name": res.get("page_name") or known[pid]["name"], "ok": True,
+                "updated": updated,
+                "account": _ms_account_view(channel_accounts.get_account(aid) or {}),
+                "check": _ms_with_bot_row(res, aid, pid),
+                "repair_errors": res.get("repair_errors", []) + ([ig_note] if ig_note else [])})
+    if all(r["ok"] for r in out):
+        messenger_oauth.forget(state)
+    return {"ok": any(r["ok"] for r in out), "results": out}
+
+
+@app.post("/messenger/instagram")
+async def messenger_instagram_toggle(request: Request):
+    """Turn a Page's Instagram on or off in Javis (0.447.0). Off: its messages and comments are dropped."""
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    aid = str(body.get("account_id") or "").strip()
+    a = channel_accounts.get_account(aid)
+    if not a or a.get("channel") != "messenger":
+        return JSONResponse({"ok": False, "error": localefmt.chu(
+            "Kh\u00f4ng c\u00f3 t\u00e0i kho\u1ea3n Messenger n\u00e0y", "No such Messenger account")},
+            status_code=404)
+    if not (a.get("meta") or {}).get("ig_id"):
+        return JSONResponse({"ok": False, "error": localefmt.chu(
+            "Trang n\u00e0y ch\u01b0a n\u1ed1i Instagram", "This Page has no Instagram connected")},
+            status_code=400)
+    ok, loi = channel_accounts.update_account(aid, {"meta": {
+        **(a.get("meta") or {}), "instagram": "on" if body.get("on") else "off"}})
+    if not ok:
+        return JSONResponse({"ok": False, "error": loi}, status_code=400)
+    return {"ok": True, "account": _ms_account_view(channel_accounts.get_account(aid) or a)}
+
+
+@app.post("/messenger/comments")
+async def messenger_comments_mode(request: Request):
+    """Set how one Page's comments are handled: off, inbox or reply."""
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    aid = str(body.get("account_id") or "").strip()
+    mode = str(body.get("mode") or "")
+    a = channel_accounts.get_account(aid)
+    if not a or a.get("channel") != "messenger":
+        return JSONResponse({"ok": False, "error": localefmt.chu(
+            "Kh\u00f4ng c\u00f3 t\u00e0i kho\u1ea3n Messenger n\u00e0y", "No such Messenger account")},
+            status_code=404)
+    if mode not in getattr(messenger_bot, "COMMENT_MODES", ("off", "inbox", "reply")):
+        return JSONResponse({"ok": False, "error": localefmt.chu(
+            "Ch\u1ebf \u0111\u1ed9 b\u00ecnh lu\u1eadn kh\u00f4ng h\u1ee3p l\u1ec7", "Invalid comment mode")},
+            status_code=400)
+    ok, loi = channel_accounts.update_account(aid, {"meta": {**(a.get("meta") or {}), "comments": mode}})
+    if not ok:
+        return JSONResponse({"ok": False, "error": loi}, status_code=400)
+    return {"ok": True, "account": _ms_account_view(channel_accounts.get_account(aid) or a)}
+
+
+@app.post("/messenger/private-reply")
+async def messenger_private_reply_setting(request: Request):
+    """Turn on or off one Page's bot sending a commenter one private message (bot_private_reply, 2026-11-30)."""
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    aid = str(body.get("account_id") or "").strip()
+    a = channel_accounts.get_account(aid)
+    if not a or a.get("channel") != "messenger":
+        return JSONResponse({"ok": False, "error": localefmt.chu(
+            "Kh\u00f4ng c\u00f3 t\u00e0i kho\u1ea3n Messenger n\u00e0y", "No such Messenger account")},
+            status_code=404)
+    value = "on" if body.get("on") in (True, 1, "1", "on", "true") else "off"
+    ok, loi = channel_accounts.update_account(aid, {"meta": {**(a.get("meta") or {}), "private_reply": value}})
+    if not ok:
+        return JSONResponse({"ok": False, "error": loi}, status_code=400)
+    return {"ok": True, "account": _ms_account_view(channel_accounts.get_account(aid) or a)}
+
+
+@app.get("/messenger/privacy")
+async def messenger_privacy():
+    """Privacy policy page for the owner's Meta app (needed to go Live)."""
+    try:
+        brand = str(cfgmod.read_settings().get("workspace_name") or "") or "Javis OS"
+    except Exception:
+        brand = "Javis OS"
+    try:
+        pages = [(a.get("meta") or {}).get("bot_name") or a.get("label") or ""
+                 for a in channel_accounts.list_accounts(channel="messenger")]
+    except Exception:
+        pages = []
+    from fastapi.responses import HTMLResponse
+    return HTMLResponse(messenger_oauth.privacy_html(brand, pages))
 
 
 @app.post("/messenger/check")
