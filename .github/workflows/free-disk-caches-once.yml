@@ -1,0 +1,96 @@
+# One-shot: dọn cache/home/.npm/.cache + volume không gắn. Không xóa não/settings.
+name: Free disk caches once
+on:
+  workflow_dispatch:
+concurrency:
+  group: vps-ssh
+  cancel-in-progress: false
+jobs:
+  free:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Scrub caches + unmounted leftovers
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          command_timeout: 35m
+          script: |
+            set +e
+            echo "=== DF TRƯỚC ==="
+            df -h / | head -2
+
+            echo "=== RM volume KHÔNG gắn (caddy cũ / guard) ==="
+            for v in javis_caddy-config javis_caddy-data javis_guard-data; do
+              docker volume inspect "$v" >/dev/null 2>&1 || continue
+              mounted=0
+              for c in $(docker ps -a --format '{{.Names}}'); do
+                docker inspect -f '{{range .Mounts}}{{if eq .Type "volume"}}{{.Name}}{{"\n"}}{{end}}{{end}}' "$c" 2>/dev/null | grep -qx "$v" && mounted=1
+              done
+              if [ "$mounted" = 0 ]; then
+                sz=$(du -sh "/var/lib/docker/volumes/$v/_data" 2>/dev/null | awk '{print $1}')
+                docker volume rm "$v" && echo "VOL_RM $sz $v" || echo "VOL_FAIL $v"
+              else
+                echo "VOL_KEEP_MOUNTED $v"
+              fi
+            done
+
+            echo "=== RM home caches trên mọi volume javis*data ==="
+            while IFS= read -r v; do
+              [ -n "$v" ] || continue
+              root="/var/lib/docker/volumes/$v/_data"
+              [ -d "$root" ] || continue
+              for sub in \
+                home/.cache home/.npm \
+                root/.cache root/.npm \
+                home/.local/share/Trash \
+                state/tmp state/.staging \
+                leanctx_sandbox \
+                tmp .tmp; do
+                p="$root/$sub"
+                if [ -e "$p" ]; then
+                  sz=$(du -sh "$p" 2>/dev/null | awk '{print $1}')
+                  rm -rf "$p" && echo "RM $sz $v/$sub"
+                fi
+              done
+              # gemini tmp/cache only (giữ credential)
+              for p in "$root"/home/.gemini/tmp "$root"/home/.gemini/cache "$root"/home/.gemini/*/tmp; do
+                [ -e "$p" ] || continue
+                sz=$(du -sh "$p" 2>/dev/null | awk '{print $1}')
+                rm -rf "$p" && echo "RM $sz $p"
+              done
+            done < <(docker volume ls -q | grep -E 'javis.*(data|brains)' || true)
+
+            echo "=== maihuong: scratch + remotion node_modules (giữ exports) ==="
+            MH="/var/lib/docker/volumes/javis-maihuong_javis-brains/_data/Brain Default"
+            if [ -d "$MH/scratch" ]; then
+              sz=$(du -sh "$MH/scratch" | awk '{print $1}')
+              find "$MH/scratch" -mindepth 1 -maxdepth 1 -mtime +7 -exec rm -rf {} + 2>/dev/null
+              echo "SCRATCH_OLD7 $sz -> $(du -sh "$MH/scratch" 2>/dev/null | awk '{print $1}')"
+            fi
+            if [ -d "$MH/remotion-sinh-vien/node_modules" ]; then
+              sz=$(du -sh "$MH/remotion-sinh-vien/node_modules" | awk '{print $1}')
+              rm -rf "$MH/remotion-sinh-vien/node_modules" && echo "RM $sz maihuong remotion node_modules"
+            fi
+            # exports: chỉ xóa file tạm/render cũ >14 ngày (mp4/webm/zip lớn)
+            if [ -d "$MH/exports" ]; then
+              before=$(du -sb "$MH/exports" | awk '{print $1}')
+              find "$MH/exports" -type f \( -name '*.mp4' -o -name '*.webm' -o -name '*.mov' -o -name '*.zip' -o -name '*.tar' \) -mtime +14 -print -delete 2>/dev/null | tail -30
+              after=$(du -sb "$MH/exports" | awk '{print $1}')
+              echo "EXPORTS_BYTES $before -> $after"
+            fi
+
+            echo "=== quan/playwright browsers cũ (giữ 1 bản nếu nhiều) ==="
+            PB="/var/lib/docker/volumes/javis_javis-data/_data/playwright-browsers"
+            if [ -d "$PB" ]; then
+              du -sh "$PB"/* 2>/dev/null | sort -h | tail -10
+            fi
+
+            docker image prune -af >/dev/null 2>&1
+            echo "=== DF SAU ==="
+            df -h / | head -2
+            docker system df
+            echo CACHE_FREE_DONE
+            exit 0
