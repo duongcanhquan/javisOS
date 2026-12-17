@@ -490,6 +490,13 @@ check("nhận lại slug từ container và volume",
           ["javis-lananh", "javis-manager", "javis-proxy", "javis-park"],
           ["javis-thuy_javis-brains", "javis_javis-brains"],
       ) == ["lananh", "thuy"])
+check("không nhận sidecar guard/watchtower/tunnel thành tenant",
+      ot.slugs_from_infra(
+          ["javis-quan-guard", "javis-manager-guard", "javis-quan-watchtower",
+           "javis-manager-tunnel", "javis-lananh"],
+          ["javis-manager-guard_javis-brains", "javis-quan-guard_javis-brains",
+           "javis-lananh_javis-brains"],
+      ) == ["lananh"])
 ot_path.write_text("", encoding="utf-8")
 empty_view = ot.load()
 check("file sổ rỗng không bị ghi thành chỉ quan",

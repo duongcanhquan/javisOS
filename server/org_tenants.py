@@ -249,6 +249,16 @@ def ensure_quan(data: dict) -> bool:
 
 
 _INFRA_SKIP = frozenset({"manager", "proxy", "park", "javis"})
+# Sidecar compose: ${JAVIS_NAME}-guard / -watchtower / -tunnel → tên máy javis-quan-guard,
+# javis-manager-guard. Không được nhận thành tenant "quan-guard" / "manager-guard".
+_INFRA_SUFFIXES = ("-guard", "-watchtower", "-tunnel")
+
+
+def _is_infra_slug(slug: str) -> bool:
+    s = (slug or "").strip().lower()
+    if not s or s in _INFRA_SKIP or s in PROTECTED_SLUGS:
+        return True
+    return any(s.endswith(sfx) for sfx in _INFRA_SUFFIXES)
 
 
 def slugs_from_infra(container_names: list[str], volume_names_in: list[str]) -> list[str]:
@@ -259,7 +269,7 @@ def slugs_from_infra(container_names: list[str], volume_names_in: list[str]) -> 
         if not n.startswith("javis-"):
             continue
         slug = n[len("javis-"):].strip().lower()
-        if not slug or slug in _INFRA_SKIP or slug in PROTECTED_SLUGS or validate_slug(slug):
+        if not slug or _is_infra_slug(slug) or validate_slug(slug):
             continue
         found.add(slug)
     suffix = "_javis-brains"
@@ -268,7 +278,7 @@ def slugs_from_infra(container_names: list[str], volume_names_in: list[str]) -> 
         if not (v.startswith("javis-") and v.endswith(suffix)):
             continue
         slug = v[len("javis-"):-len(suffix)].strip().lower()
-        if not slug or slug in _INFRA_SKIP or slug in PROTECTED_SLUGS or validate_slug(slug):
+        if not slug or _is_infra_slug(slug) or validate_slug(slug):
             continue
         found.add(slug)
     return sorted(found)
@@ -359,7 +369,7 @@ def adopt_missing(slugs: list[str]) -> int:
     added = 0
     for slug in slugs:
         s = str(slug or "").strip().lower()
-        if not s or s in known or s in PROTECTED_SLUGS or validate_slug(s):
+        if not s or s in known or _is_infra_slug(s) or validate_slug(s):
             continue
         src = backups.get(s)
         if isinstance(src, dict):
