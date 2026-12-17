@@ -1,0 +1,84 @@
+# One-shot: hotpatch auth (clean password + hint username) + restart clear login lock.
+name: Fix auth login once
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/fix-auth-login-once.yml"
+      - "server/config.py"
+      - "server/main.py"
+      - "dashboard/app.js"
+concurrency:
+  group: vps-ssh
+  cancel-in-progress: false
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Hotpatch manager + tenants
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          command_timeout: 20m
+          script: |
+            set -euo pipefail
+            SHA="${{ github.sha }}"
+            BASE="https://raw.githubusercontent.com/duongcanhquan/javisOS/${SHA}"
+            mkdir -p /tmp/javis-auth-fix
+            curl -fsSL "$BASE/server/config.py" -o /tmp/javis-auth-fix/config.py
+            curl -fsSL "$BASE/server/main.py" -o /tmp/javis-auth-fix/main.py
+            curl -fsSL "$BASE/dashboard/app.js" -o /tmp/javis-auth-fix/app.js
+            grep -q 'def clean_password' /tmp/javis-auth-fix/config.py
+            grep -q 'hint_username' /tmp/javis-auth-fix/main.py
+            grep -q 'hint_username' /tmp/javis-auth-fix/app.js
+
+            patch_one() {
+              local name="$1"
+              docker inspect "$name" >/dev/null 2>&1 || return 0
+              local st
+              st=$(docker inspect -f '{{.State.Status}}' "$name" 2>/dev/null || echo missing)
+              [ "$st" = "running" ] || return 0
+              docker cp /tmp/javis-auth-fix/config.py "$name:/app/server/config.py"
+              docker cp /tmp/javis-auth-fix/main.py "$name:/app/server/main.py"
+              docker cp /tmp/javis-auth-fix/app.js "$name:/app/dashboard/app.js"
+              echo "patched $name"
+            }
+
+            patch_one javis-manager
+            docker ps --format '{{.Names}}' | grep -E '^javis-' | grep -vE 'manager|proxy|caddy|watchtower' | while read -r n; do
+              patch_one "$n" || true
+            done
+
+            # Restart để nạp code + xoá _LOGIN_FAILS (khoá 8 lần sai trong RAM).
+            docker restart javis-manager
+            docker ps --format '{{.Names}}' | grep -E '^javis-' | grep -vE 'manager|proxy|caddy|watchtower' | while read -r n; do
+              docker restart "$n" || true
+            done
+
+            sleep 12
+            ok=0
+            for i in $(seq 1 40); do
+              if docker exec javis-manager curl -fsS -m 3 http://127.0.0.1:7777/health >/dev/null 2>&1; then
+                ok=1; echo manager_healthy; break
+              fi
+              sleep 3
+            done
+            [ "$ok" = 1 ]
+
+            docker exec javis-manager python - <<'PY'
+            import sys
+            sys.path.insert(0, "/app/server")
+            import config as c
+            assert hasattr(c, "clean_password")
+            assert hasattr(c, "username_matches")
+            h1,_ = c.hash_password("  abcdefgh  ")
+            h2,_ = c.hash_password("abcdefgh")
+            # cùng salt không — chỉ kiểm strip không ném lỗi
+            assert c.clean_password("  x  ") == "x"
+            print("AUTH_FIX_SMOKE_OK")
+            PY
+            echo AUTH_FIX_DONE

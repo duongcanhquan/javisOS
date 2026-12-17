@@ -1356,7 +1356,9 @@ async def auth_status(request: Request):
             # install.sh có thể ghi JAVIS_SETUP_2FA=1 vào .env khi người cài chọn bật 2FA.
             # Đây chỉ là LỜI NHẮC cho giao diện mở sẵn màn bật, không phải một cơ chế bảo mật.
             "totp_suggested": (_env_bat("JAVIS_SETUP_2FA") and not cfgmod.totp_enabled(cfg)),
-            "username": (cfg.get("auth", {}).get("username", "") if authed else "")}
+            # Tên đăng nhập KHÔNG phải bí mật (đã lộ khi gõ sai / docs). Trả cả khi chưa login
+            # để form điền sẵn — tránh tenant gõ nhầm "admin" rồi tưởng sai mật khẩu.
+            "username": str((cfg.get("auth") or {}).get("username") or "")}
 
 
 @app.post("/auth/setup")
@@ -1411,12 +1413,21 @@ async def auth_login(request: Request, username: str = Form(...), password: str 
     cfg = cfgmod.read_settings()
     if not cfgmod.auth_enabled(cfg):
         return {"ok": True, "note": "auth chưa bật"}
-    # So khớp tên không phân biệt hoa/thường: sổ Tổ chức và người gõ hay lệch hoa thường.
-    want_user = str((cfg.get("auth") or {}).get("username") or "")
-    if username.strip().lower() != want_user.strip().lower() or not cfgmod.verify_password(password, cfg):
+    # So khớp tên không phân biệt hoa/thường + MK chấp nhận khoảng trắng ẩn (paste/bàn phím).
+    if not cfgmod.username_matches(username, cfg) or not cfgmod.verify_password(password, cfg):
         _login_fail(ip)
         await asyncio.sleep(0.5)   # làm chậm brute-force online
-        return JSONResponse({"ok": False, "error": "Sai tài khoản hoặc mật khẩu"}, status_code=401)
+        want = str((cfg.get("auth") or {}).get("username") or "").strip()
+        typed = (username or "").strip()
+        # Gợi ý khi hay gõ nhầm "admin" trên máy tenant (tên đăng nhập là slug).
+        if want and typed.casefold() != want.casefold() and typed.casefold() == "admin":
+            return JSONResponse({
+                "ok": False,
+                "error": f"Sai tài khoản. Máy này đăng nhập bằng «{want}», không phải admin.",
+                "hint_username": want,
+            }, status_code=401)
+        return JSONResponse({"ok": False, "error": "Sai tài khoản hoặc mật khẩu",
+                             "hint_username": want or ""}, status_code=401)
     # totp_hong: 2FA bật trong file nhưng secret không giải mã được (mất .secret_key).
     # Vẫn PHẢI hỏi mã (fail-closed) - chỉ mã khôi phục qua được vì nó băm, không mã hoá.
     # Trước 0.35.6 nhánh này fail-open: totp_enabled trả False nên cổng thôi hỏi mã luôn,

@@ -985,7 +985,21 @@ def apply_tool_env(cfg=None):
 
 
 # ---- Mật khẩu ----
+def clean_password(password) -> str:
+    """Mật khẩu khi LƯU: bỏ whitespace đầu/cuối (bàn phím/paste hay thêm khoảng trắng ẩn)."""
+    return str(password or "").strip()
+
+
+def username_matches(typed, cfg=None) -> bool:
+    """Tên đăng nhập không phân biệt hoa/thường và khoảng trắng quanh."""
+    cfg = cfg or read_settings()
+    want = str((cfg.get("auth", {}) or {}).get("username") or "").strip().casefold()
+    return bool(want) and str(typed or "").strip().casefold() == want
+
+
 def hash_password(password, salt=None):
+    # Lưu luôn bản đã strip để khoảng trắng ẩn từ paste/bàn phím không khoá chủ ngoài.
+    password = clean_password(password)
     salt = salt or secrets.token_hex(16)
     h = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 120_000).hex()
     return h, salt
@@ -1031,12 +1045,16 @@ def gate_active():
 
 
 def verify_password(password, cfg=None):
+    """Khớp nguyên văn trước (hash cũ có thể lưu kèm khoảng trắng), rồi bản đã strip."""
     cfg = cfg or read_settings()
     a = cfg.get("auth", {})
-    if not a.get("password_hash"):
+    if not a.get("password_hash") or not clean_password(password):
         return False
-    h, _ = hash_password(password, a.get("salt"))
-    return secrets.compare_digest(h, a["password_hash"])
+    for cand in (str(password), clean_password(password)):
+        h, _ = hash_password(cand, a.get("salt"))
+        if secrets.compare_digest(h, a["password_hash"]):
+            return True
+    return False
 
 
 # ---- Xác thực 2 lớp (TOTP). Toán nằm ở totp.py, đây chỉ là chỗ CẤT ----

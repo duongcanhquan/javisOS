@@ -1,5 +1,10 @@
 # Nhật ký cập nhật
 
+## [0.56.109] - 2026-12-17
+### Sửa
+- **Đăng nhập tenant/admin:** form điền sẵn đúng tên máy (không còn mặc định trống khiến hay gõ nhầm `admin`); mật khẩu bỏ khoảng trắng ẩn khi kiểm/lưu; gõ `admin` trên máy có tên khác thì báo rõ tên đúng.
+- Restart xoá khoá tạm «quá nhiều lần sai» trong RAM sau nhiều lần thử.
+
 ## [0.56.108] - 2026-12-02
 ### Sửa
 - **Anthropic API không còn đứt giữa vòng tool** vì chữ ký thinking lệch lịch sử: nhờ API bỏ block lệch (`drop_block`), hoặc tự gỡ thinking rồi gửi lại một lần.

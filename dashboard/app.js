@@ -3095,6 +3095,9 @@ async function initAuthGate() {
     wz.classList.add("open");
   } else {
     authOverlay.classList.add("open");
+    // Prefill đúng tên máy (tenant thường ≠ admin) — hết lỗi “sai MK” vì gõ nhầm tài khoản.
+    const u = document.getElementById("authUser");
+    if (u && s.username && !u.value.trim()) u.value = String(s.username);
   }
 }
 document.getElementById("authSubmit").addEventListener("click", async () => {
@@ -3102,7 +3105,8 @@ document.getElementById("authSubmit").addEventListener("click", async () => {
   const codeInp = document.getElementById("authCode");
   const fd = new FormData();
   fd.append("username", document.getElementById("authUser").value.trim());
-  fd.append("password", document.getElementById("authPass").value);
+  // Strip khoảng trắng ẩn (paste/bàn phím) — khớp server clean_password.
+  fd.append("password", (document.getElementById("authPass").value || "").trim());
   if (codeInp && codeInp.value.trim()) fd.append("code", codeInp.value.trim());
   const err = document.getElementById("authErr"); err.textContent = "";
   try {
@@ -3114,6 +3118,12 @@ document.getElementById("authSubmit").addEventListener("click", async () => {
     if (d.needs_2fa && codeWrap) {
       codeWrap.style.display = "";
       if (codeInp) { codeInp.value = ""; codeInp.focus(); }
+    }
+    if (d.hint_username) {
+      const u = document.getElementById("authUser");
+      if (u && (!u.value.trim() || u.value.trim().toLowerCase() === "admin")) {
+        u.value = String(d.hint_username);
+      }
     }
     err.textContent = d.error || "Đăng nhập thất bại";
   } catch (e) { err.textContent = "Lỗi mạng"; }
