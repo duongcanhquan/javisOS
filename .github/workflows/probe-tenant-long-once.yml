@@ -1,4 +1,4 @@
-# One-shot: chẩn đoán tenant long chậm (read-only, so sánh với tenant khác)
+# One-shot: chẩn đoán tenant long chậm - kết nối MCP + tiến trình (read-only)
 name: Probe tenant long slow once
 on:
   workflow_dispatch:
@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - name: Diagnose tenant long (compare)
+      - name: Diagnose tenant long (mcp)
         uses: appleboy/ssh-action@v1.2.0
         with:
           host: ${{ secrets.VPS_HOST }}
@@ -21,69 +21,53 @@ jobs:
             set +e
             C=javis-long
             date -u
-            echo "=== created/started for all javis-* (recreate check) ==="
-            for n in $(docker ps --format '{{.Names}}' | sort); do docker inspect $n --format '{{.Name}} created={{.Created}} started={{.State.StartedAt}} restarts={{.RestartCount}}'; done
-            echo "=== HOST ==="
-            uptime; free -m | head -2
-            echo "=== SAMPLES long (6x/5s) ==="
-            CID=$(docker inspect -f '{{.Id}}' $C)
-            T0=$(grep nr_throttled /sys/fs/cgroup/system.slice/docker-$CID.scope/cpu.stat | awk '{print $2}')
-            P0=$(grep nr_periods /sys/fs/cgroup/system.slice/docker-$CID.scope/cpu.stat | awk '{print $2}')
-            for i in 1 2 3 4 5 6; do docker stats --no-stream --format '{{.Name}} cpu={{.CPUPerc}} mem={{.MemUsage}} pids={{.PIDs}}' $C; sleep 5; done
-            T1=$(grep nr_throttled /sys/fs/cgroup/system.slice/docker-$CID.scope/cpu.stat | awk '{print $2}')
-            P1=$(grep nr_periods /sys/fs/cgroup/system.slice/docker-$CID.scope/cpu.stat | awk '{print $2}')
-            echo "throttled periods during sample: $((T1-T0)) / $((P1-P0))"
-            echo "=== PROCESSES in long (top by cpu) ==="
-            docker top $C -eo pid,ppid,pcpu,pmem,rss,etime,args 2>/dev/null | cut -c1-200 | head -40
-            echo "=== PROVIDER per tenant ==="
+            echo "=== MCP connections per tenant (count enabled/total) ==="
             for n in $(docker ps --format '{{.Names}}' | grep '^javis-' | grep -vE 'proxy|manager'); do
               echo -n "$n "
-              docker exec -i $n python - <<'PY' 2>/dev/null
-            import json
+              docker exec -i $n sh -c 'cd /app/server && python - 2>/dev/null' <<'PY'
             try:
-                d = json.load(open("/data/state/settings.json"))
-                m = d.get("model", {})
-                print("main=", (m.get("main") or {}).get("provider"), (m.get("main") or {}).get("model"), "| aux=", (m.get("auxiliary") or {}).get("provider"), "| reasoning=", m.get("reasoning"))
+                import mcp_store
+                cs = mcp_store.list_connections()
+                en = [c for c in cs if c.get("enabled")]
+                stdio = [c for c in en if (c.get("transport") or "") == "stdio"]
+                print("total=%d enabled=%d stdio_enabled=%d" % (len(cs), len(en), len(stdio)))
             except Exception as e:
-                print("ERR", e)
+                print("ERR", type(e).__name__, e)
             PY
             done
-            echo "=== MCP servers configured in long (names only) ==="
+            echo "=== long: connections detail (no secrets) ==="
+            docker exec -i $C sh -c 'cd /app/server && python -' <<'PY'
+            import mcp_store
+            for c in mcp_store.list_connections():
+                print({k: c.get(k) for k in ("id","connector_id","label","transport","enabled","auth","perm") if k in c})
+            print("--- resolved dial specs (enabled) ---")
+            for r in mcp_store.resolved(enabled_only=True):
+                print(r.get("label"), "|", r.get("transport"), "|", r.get("command"), (r.get("args") or [])[:4], "|", (r.get("url") or "")[:60])
+            PY
+            echo "=== .mcp_agy_full / hub json (keys only) ==="
             docker exec -i $C python - <<'PY'
-            import json, glob
-            for p in glob.glob("/data/state/*mcp*.json") + glob.glob("/data/state/**/mcp*.json", recursive=True):
+            import json
+            for p in ("/data/state/.mcp_agy_full_2dc0bb79ba.json", "/data/state/.mcp_hub_full.json", "/data/state/.mcp_hub_auto.json"):
                 try:
                     d = json.load(open(p))
+                    for name, s in (d.get("mcpServers") or d).items():
+                        print(p.split("/")[-1], name, s.get("command"), [str(a)[:50] for a in (s.get("args") or [])][:6], list((s.get("env") or {}).keys()))
                 except Exception as e:
-                    print(p, "ERR", e); continue
-                print("FILE", p)
-                def walk(x, depth=0):
-                    if isinstance(x, dict):
-                        for k, v in x.items():
-                            if isinstance(v, dict) and ("command" in v or "url" in v or "enabled" in v or "transport" in v):
-                                print("  ", k, "enabled=", v.get("enabled"), "cmd=", str(v.get("command") or v.get("url"))[:60], str(v.get("args"))[:80])
-                            elif depth < 2:
-                                walk(v, depth + 1)
-                walk(d)
+                    print(p, "ERR", e)
             PY
-            echo "=== state dir files ==="
-            docker exec $C sh -c 'ls -la /data/state | head -40'
-            echo "=== agy / antigravity logs (24h) ==="
-            docker logs --since 24h $C 2>&1 | grep -v 'system sync' | grep -iE 'agy|antigravity|helium|gemini' | tail -25
-            echo "=== chat/run related logs (24h) ==="
-            docker logs --since 24h $C 2>&1 | grep -v 'system sync' | grep -iE 'runner|run_agent|stream|spawn|session|pool|queue|busy|slow|took|elapsed|duration' | tail -25
-            echo "=== docker logs size (all) ==="
-            du -sh /var/lib/docker/containers/*/*-json.log 2>/dev/null | sort -h | tail -8
-            echo "=== dockerd journal rate ==="
-            journalctl -u docker --since "5 min ago" --no-pager 2>/dev/null | wc -l
-            journalctl -u docker --since "5 min ago" --no-pager 2>/dev/null | sed -E 's/^[A-Za-z]+ +[0-9]+ [0-9:]+ [^ ]+ //' | cut -c1-110 | sort | uniq -c | sort -rn | head -10
-            echo "=== healthcheck config long vs quan ==="
-            docker inspect $C --format '{{json .Config.Healthcheck}}'
-            echo "=== docker events rate (10s) ==="
-            timeout 10 docker events 2>/dev/null | awk '{print $3,$4}' | sort | uniq -c | sort -rn | head -8
-            echo "=== who calls docker (stats/exec) : manager procs ==="
-            docker top javis-manager -eo pid,pcpu,etime,args 2>/dev/null | cut -c1-160 | head -12
-            echo "=== dockerd cpu over 10s ==="
-            top -b -n2 -d5 -p $(pidof dockerd) | grep -E 'dockerd' | tail -2
-            echo "=== npm _npx dirs in long (ENOTEMPTY issue) ==="
-            docker exec $C sh -c 'ls -la /data/home/.npm/_npx 2>/dev/null | head; du -sh /data/home/.npm/_npx 2>/dev/null'
+            echo "=== discover/mcp log frequency per tenant (since container start) ==="
+            for n in $(docker ps --format '{{.Names}}' | grep '^javis-' | grep -vE 'proxy|manager'); do echo "$n discover=$(docker logs $n 2>&1 | grep -c 'mcp discover') ws_term=$(docker logs $n 2>&1 | grep -c 'ws/terminal')"; done
+            echo "=== long: process CPU sampling 4x/5s (docker top) ==="
+            for i in 1 2 3 4; do echo "--- t$i"; docker top $C -eo pid,pcpu,rss,etime,args 2>/dev/null | sort -k2 -nr | cut -c1-170 | head -8; sleep 5; done
+            echo "=== long: total CPU seconds by cmd (ps cumulative) ==="
+            docker exec $C sh -c 'ps -eo time,etime,rss,comm,args --sort=-time 2>/dev/null | cut -c1-170 | head -12'
+            echo "=== long: which workspace-mcp / uvx procs exist ==="
+            docker exec $C sh -c 'ps -eo pid,ppid,etime,args | grep -E "uvx|npx|npm exec|workspace-mcp|mcp-" | grep -v grep | cut -c1-170'
+            echo "=== long: agy usage: ws terminal sessions & env ==="
+            docker exec $C sh -c 'ps -eo pid,ppid,etime,rss,args | grep -E "agy|bash|pty" | grep -v grep | cut -c1-170'
+            echo "=== long: agy conversations db + .gemini big dirs ==="
+            docker exec $C sh -c 'du -sh /data/home/.gemini/* 2>/dev/null | sort -h | tail -8; ls -la /data/home/.gemini/antigravity-cli 2>/dev/null | head -15'
+            echo "=== npm/uv cache health in long ==="
+            docker exec $C sh -c 'du -sh /data/home/.cache/uv /data/home/.npm 2>/dev/null; ls /data/home/.cache/uv/archive-v0 2>/dev/null | wc -l'
+            echo "=== sqlite WAL sizes (long) ==="
+            docker exec $C sh -c 'ls -la /data/state/*-wal /data/state/*.db 2>/dev/null | awk "{print \$5, \$9}" | sort -nr | head -8'
