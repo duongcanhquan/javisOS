@@ -1,4 +1,4 @@
-# One-shot: chẩn đoán tenant long chậm (read-only)
+# One-shot: chẩn đoán tenant long chậm (read-only, đo trạng thái ổn định)
 name: Probe tenant long slow once
 on:
   workflow_dispatch:
@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - name: Diagnose tenant long
+      - name: Diagnose tenant long (steady state)
         uses: appleboy/ssh-action@v1.2.0
         with:
           host: ${{ secrets.VPS_HOST }}
@@ -20,50 +20,53 @@ jobs:
           script: |
             set +e
             C=javis-long
+            echo "=== UPTIME container ==="
+            docker inspect $C --format 'started={{.State.StartedAt}} created={{.Created}} restarts={{.RestartCount}} oom={{.State.OOMKilled}} health={{.State.Health.Status}} mem={{.HostConfig.Memory}} cpus={{.HostConfig.NanoCpus}}'
+            date -u
             echo "=== HOST ==="
-            uptime; nproc; free -m; swapon --show; df -h / | tail -1
-            echo "=== HOST TOP (cpu) ==="
-            top -b -n1 -o %CPU | head -20
-            echo "=== DOCKER STATS (all, no-stream) ==="
-            docker stats --no-stream --format 'table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.MemPerc}}\t{{.NetIO}}\t{{.BlockIO}}\t{{.PIDs}}' | sort -k2 -r | head -30
-            echo "=== CONTAINER long inspect ==="
-            docker inspect $C --format 'status={{.State.Status}} started={{.State.StartedAt}} restarts={{.RestartCount}} oom={{.State.OOMKilled}} mem_limit={{.HostConfig.Memory}} cpus={{.HostConfig.NanoCpus}} cpushares={{.HostConfig.CpuShares}} image={{.Config.Image}}'
-            docker ps -a --format '{{.Names}} {{.Status}}' | grep -i long
+            uptime; free -m | head -2
+            echo "=== SAMPLES long (6x/5s) ==="
+            for i in 1 2 3 4 5 6; do docker stats --no-stream --format '{{.Name}} cpu={{.CPUPerc}} mem={{.MemUsage}} pids={{.PIDs}}' $C; sleep 5; done
+            echo "=== THROTTLING (cgroup cpu.stat) ==="
+            CID=$(docker inspect -f '{{.Id}}' $C)
+            cat /sys/fs/cgroup/system.slice/docker-$CID.scope/cpu.stat 2>/dev/null | grep -E 'nr_periods|nr_throttled|throttled_usec|usage_usec'
+            cat /sys/fs/cgroup/system.slice/docker-$CID.scope/memory.events 2>/dev/null
             echo "=== PROCESSES in long ==="
-            docker top $C -eo pid,ppid,pcpu,pmem,etime,args 2>/dev/null | sort -k3 -nr | head -25
-            echo "=== PROCESS COUNT / zombies ==="
-            docker exec $C sh -c 'ps -eo stat | sort | uniq -c' 2>/dev/null
-            echo "=== LOGS (last 80, errors) ==="
-            docker logs --tail 80 $C 2>&1 | tail -80
-            echo "=== ERR/timeouts counts last 2000 lines ==="
-            docker logs --tail 2000 $C 2>&1 | grep -ciE 'error|timeout|429|rate|overload|traceback|retry'
-            docker logs --tail 2000 $C 2>&1 | grep -iE 'error|timeout|429|rate.?limit|overload|traceback' | tail -25
-            echo "=== DATA SIZES inside long ==="
-            docker exec $C sh -c 'du -sh /data /data/* 2>/dev/null | sort -h | tail -25; echo ---; du -sh /root/.claude /root/.gemini /root/.cache /root/.npm /tmp 2>/dev/null' 2>/dev/null
-            echo "=== BIG FILES in long (>50M) ==="
-            docker exec $C sh -c 'find /data /root -xdev -type f -size +50M -exec ls -lh {} \; 2>/dev/null | head -20'
-            echo "=== NUM files (inode pressure) ==="
-            docker exec $C sh -c 'find /data -xdev -type f 2>/dev/null | wc -l'
-            echo "=== VOLUME sizes for long ==="
-            du -sh /var/lib/docker/volumes/javis-long_* 2>/dev/null
-            echo "=== COMPARE: quan, thai (cpu/mem) ==="
-            docker stats --no-stream --format '{{.Name}} cpu={{.CPUPerc}} mem={{.MemUsage}}' javis-quan javis-thai javis-manager 2>/dev/null
-            echo "=== Health / latency inside long ==="
-            docker exec $C sh -c 'for i in 1 2 3; do curl -s -o /dev/null -w "local_api %{time_total}s code=%{http_code}\n" http://127.0.0.1:8000/api/health || true; done' 2>/dev/null
-            docker exec $C sh -c 'curl -s -o /dev/null -w "anthropic %{time_connect}s connect %{time_total}s total code=%{http_code}\n" https://api.anthropic.com/ ; curl -s -o /dev/null -w "google %{time_total}s\n" https://generativelanguage.googleapis.com/ ; getent hosts api.anthropic.com' 2>/dev/null
-            echo "=== Host latency to API ==="
-            curl -s -o /dev/null -w "host->anthropic %{time_total}s\n" https://api.anthropic.com/
-            echo "=== dmesg OOM ==="
-            dmesg 2>/dev/null | grep -iE 'oom|killed process' | tail -10
-            echo "=== Tenant settings (no secrets): model/engine ==="
-            docker exec $C python - <<'PY'
-            import json, os, glob
-            for p in glob.glob("/data/**/settings*.json", recursive=True)[:5]:
+            docker top $C -eo pid,ppid,pcpu,pmem,etime,args 2>/dev/null | head -30
+            echo "=== Health URL ==="
+            docker exec $C sh -c 'for p in /api/health /health /; do curl -s -o /dev/null -w "$p %{time_total}s code=%{http_code}\n" http://127.0.0.1:7777$p; done' 2>/dev/null
+            echo "=== LOG: non system-sync, last 60 ==="
+            docker logs --tail 3000 $C 2>&1 | grep -v 'system sync' | tail -60
+            echo "=== LOG count by type (24h) ==="
+            docker logs --since 24h $C 2>&1 | grep -v 'system sync' | grep -ciE 'error|timeout|429|overload|traceback|rate.?limit'
+            docker logs --since 24h $C 2>&1 | grep -v 'system sync' | grep -iE 'error|timeout|429|overload|traceback|rate.?limit' | tail -25
+            echo "=== DATA in long ==="
+            docker exec $C sh -c 'du -sh /data/* /data/home/* 2>/dev/null | sort -h | tail -15; echo ---; du -sh /data/home/.claude /data/home/.gemini /data/home/.cache /data/home/.codex /data/home/.npm 2>/dev/null'
+            echo "=== brains in long ==="
+            docker exec $C sh -c 'for d in /data/brains/*/; do echo "$d files=$(find "$d" -type f 2>/dev/null | wc -l) size=$(du -sh "$d" 2>/dev/null | cut -f1)"; done' 2>/dev/null
+            echo "=== recent session/chat files (biggest) ==="
+            docker exec $C sh -c 'find /data -xdev -type f \( -name "*.jsonl" -o -name "*.sqlite*" -o -name "*.db" \) -size +5M -exec ls -lh {} \; 2>/dev/null | head -15'
+            echo "=== env (non-secret) ==="
+            docker exec $C sh -c 'env | grep -E "^JAVIS_" | grep -viE "key|token|secret|pass"' 2>/dev/null | sort
+            echo "=== settings model/engine (no secrets) ==="
+            docker exec -i $C python - <<'PY'
+            import json, glob, os
+            for p in glob.glob("/data/*.json")[:20] + glob.glob("/data/**/settings.json", recursive=True)[:3]:
                 try:
                     d = json.load(open(p))
-                except Exception as e:
-                    print(p, "ERR", e); continue
-                print(p, os.path.getsize(p))
-                for k in ("engine", "model", "provider", "default_model", "agent", "thinking", "effort"):
-                    if k in d: print(" ", k, "=", d[k])
+                except Exception:
+                    continue
+                if not isinstance(d, dict): continue
+                hit = {k: d[k] for k in d if any(s in k.lower() for s in ("model","engine","provider","effort","think","runtime","cli")) and not any(s in k.lower() for s in ("key","token","secret"))}
+                if hit: print(p, json.dumps(hit, ensure_ascii=False)[:600])
             PY
+            echo "=== LATENCY from long ==="
+            docker exec $C sh -c 'for u in https://api.anthropic.com/ https://api.openai.com/ https://generativelanguage.googleapis.com/; do curl -s -o /dev/null -w "$u dns=%{time_namelookup}s conn=%{time_connect}s total=%{time_total}s\n" -m 10 $u; done' 2>/dev/null
+            echo "=== IPv6 issue check ==="
+            docker exec $C sh -c 'getent ahosts api.anthropic.com | head -4; curl -4 -s -o /dev/null -w "ipv4 %{time_total}s\n" -m 10 https://api.anthropic.com/; curl -6 -s -o /dev/null -w "ipv6 %{time_total}s code=%{http_code}\n" -m 10 https://api.anthropic.com/' 2>/dev/null
+            echo "=== ALL tenants: cpu/mem snapshot ==="
+            docker stats --no-stream --format '{{.Name}} cpu={{.CPUPerc}} mem={{.MemPerc}}' | sort -t= -k2 -nr | head -20
+            echo "=== dockerd / host top ==="
+            top -b -n1 -o %CPU | head -14
+            echo "=== disk IO wait ==="
+            vmstat 1 4 | tail -4
