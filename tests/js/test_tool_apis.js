@@ -18,7 +18,8 @@ try {
   check("tool-apis.js cú pháp hợp lệ", false);
 }
 
-check("export render + htmlFrom", typeof TA.render === "function" && typeof TA.htmlFrom === "function");
+check("export render + mount + htmlFrom",
+  typeof TA.render === "function" && typeof TA.mount === "function" && typeof TA.htmlFrom === "function");
 
 const html = TA.htmlFrom({
   groups: [
@@ -34,27 +35,36 @@ const html = TA.htmlFrom({
     label: "Atlas Cloud", label_en: "Atlas Cloud",
     dung_de: "Collage giấy", dung_de_en: "Paper collage",
     where: "https://www.atlascloud.ai/console/api-keys",
-    set: false, from_env: false, suffix: "",
+    set: false, from_env: false, suffix: "", enabled: true,
   }, {
     id: "image_seedream", env: "IMAGE_SEEDREAM_API_KEY", group: "image", kind: "secret",
     label: "Seedream", label_en: "Seedream",
     dung_de: "Ảnh slide", dung_de_en: "Slide images",
-    where: "", set: false, from_env: false, suffix: "",
+    where: "", set: false, from_env: false, suffix: "", enabled: true,
   }, {
     id: "tts_azure", env: "TTS_AZURE_API_KEY", group: "voice", kind: "secret",
     label: "Azure TTS", label_en: "Azure TTS",
     dung_de: "Đọc lời", dung_de_en: "Narration",
-    where: "", set: true, from_env: false, suffix: "aaaa",
+    where: "", set: true, from_env: false, suffix: "aaaa", enabled: false,
   }],
-  custom: [{ env: "MY_VIDEO_API_KEY", set: true, from_env: false, suffix: "zz99" }],
+  custom: [{ env: "MY_VIDEO_API_KEY", set: true, from_env: false, suffix: "zz99", enabled: true }],
 });
 check("vẽ thẻ Atlas", html.indexOf("Atlas Cloud") !== -1 && html.indexOf("ATLASCLOUD_API_KEY") !== -1);
 check("vẽ nhóm ảnh Seedream", html.indexOf("Seedream") !== -1 && html.indexOf("IMAGE_SEEDREAM_API_KEY") !== -1);
 check("vẽ nhóm giọng Azure TTS", html.indexOf("Azure TTS") !== -1);
 check("vẽ khóa tự thêm", html.indexOf("MY_VIDEO_API_KEY") !== -1);
 check("có form thêm khóa", html.indexOf("id=\"taAdd\"") !== -1 && html.indexOf("id=\"taNewEnv\"") !== -1);
+check("có nút copy + toggle", html.indexOf("ta-copy") !== -1 && html.indexOf("ta-toggle") !== -1);
+check("thẻ tắt có class ta-card-off", html.indexOf("ta-card-off") !== -1);
 check("htmlFrom không lộ khóa đầy đủ", html.indexOf("sk-") === -1);
 check("không em dash", html.indexOf("\u2014") === -1);
+const snip = TA.copySnippet({
+  env: "TAVILY_API_KEY", where: "https://www.tavily.com", kind: "secret",
+  label: "Tavily", dung_de: "Tìm web", dung_de_en: "Web search", id: "tavily",
+});
+check("copySnippet có ENV=YOUR_KEY_HERE", /TAVILY_API_KEY=YOUR_KEY_HERE/.test(snip));
+check("copySnippet có link lấy khóa", snip.indexOf("https://www.tavily.com") !== -1);
+check("copySnippet không lộ secret", snip.indexOf("sk-") === -1);
 
 const indexHtml = fs.readFileSync(path.join(root, "dashboard/index.html"), "utf8");
 const consoleJs = fs.readFileSync(path.join(root, "dashboard/console.js"), "utf8");
@@ -63,6 +73,8 @@ check("tool-apis.js lazy trong PAGE_LAZY",
   /file:\s*"tool-apis\.js"/.test(consoleJs) && /PAGE_LAZY/.test(consoleJs));
 check("index không nạp tool-apis.js eager", !/\/static\/tool-apis\.js/.test(indexHtml));
 check("console rail có tool_apis", /"tool_apis"/.test(consoleJs) && /tool_apis:\s*"key"/.test(consoleJs));
+check("Cài đặt nhúng setToolApis", /id="setToolApis"/.test(consoleJs) && /settings\.grp_tool_apis/.test(consoleJs));
+check("Cài đặt mount JavisToolApis", /JavisToolApis/.test(consoleJs) && /ensurePageScript\("tool_apis"\)/.test(consoleJs));
 check("trang Tạo video trỏ Khóa API", /vidGotoKeys/.test(videoJs) && /tool_apis/.test(videoJs));
 
 if (fails) {

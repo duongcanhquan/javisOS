@@ -6719,6 +6719,14 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
       </details>
 
       <details class="settings-group" open>
+        <summary><span><b>${esc(t("settings.grp_tool_apis"))}</b><small>${esc(t("settings.grp_tool_apis_sub"))}</small></span><span class="settings-caret">${ic("chevron-down")}</span></summary>
+        <div class="settings-group-body">
+          <p class="ta-note">${esc(t("settings.tool_apis_embed_note"))}</p>
+          <div id="setToolApis" class="settings-tool-apis"></div>
+        </div>
+      </details>
+
+      <details class="settings-group" open>
         <summary><span><b>${esc(t("settings.grp_ui"))}</b><small>${esc(t("settings.grp_ui_sub"))}</small></span><span class="settings-caret">${ic("chevron-down")}</span></summary>
         <div class="settings-group-body settings-two-col">
           <div class="settings-card settings-span">
@@ -6863,6 +6871,21 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
     el.querySelectorAll("[data-settings-go]").forEach(btn => {
       btn.onclick = () => navigateTo(btn.dataset.settingsGo);
     });
+    // Panel Khóa API nhúng trong Cài đặt (bật/tắt + copy). Cùng module với trang rail.
+    const toolHost = document.getElementById("setToolApis");
+    if (toolHost) {
+      try {
+        await ensurePageScript("tool_apis");
+        if (window.JavisToolApis && (window.JavisToolApis.mount || window.JavisToolApis.render)) {
+          const fn = window.JavisToolApis.mount || window.JavisToolApis.render;
+          await fn(toolHost);
+        } else {
+          toolHost.innerHTML = `<div class="dim">${esc(t("tool_apis.fail"))}</div>`;
+        }
+      } catch (e) {
+        toolHost.innerHTML = `<div class="dim">${esc(String((e && e.message) || e))}</div>`;
+      }
+    }
     const refreshSettings = () => { _settings = null; renderSettings(el); };
     const graphToggle = document.getElementById("setGraphToggle");
     if (graphToggle) graphToggle.onclick = async () => {

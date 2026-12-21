@@ -193,7 +193,7 @@ _DEFAULT = {
     "packs": {"store_url": "", "tokens": {}},
     # Khóa dịch vụ ngoài (Atlas, Kling, Tavily, ElevenLabs, khóa tự thêm). Mã hoá qua _SECRET_PATHS.
     # Bơm vào env lúc khởi động / lúc lưu trang Khóa API. Xem server/tool_apis.py.
-    "tool_apis": {"keys": {}},
+    "tool_apis": {"keys": {}, "disabled": []},
     "media": {"enabled": True, "max_age_days": 30, "max_mb": 300, "staging_days": 3},
     "telegram": {"enabled": False, "token": "", "chat_id": ""},
     # Kênh Zalo Bot của CHỦ (API chính thức bot.zaloplatforms.com). Cùng hình dạng với telegram

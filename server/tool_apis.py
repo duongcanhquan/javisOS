@@ -277,16 +277,64 @@ def catalog_item(cid: str):
     return _BY_ID.get(str(cid or "").strip())
 
 
-def _keys(cfg: dict) -> dict:
+def _block(cfg: dict) -> dict:
     block = cfg.get("tool_apis")
     if not isinstance(block, dict):
         block = {}
         cfg["tool_apis"] = block
+    return block
+
+
+def _keys(cfg: dict) -> dict:
+    block = _block(cfg)
     keys = block.get("keys")
     if not isinstance(keys, dict):
         keys = {}
         block["keys"] = keys
     return keys
+
+
+def _disabled(cfg: dict) -> list:
+    """Danh sách id catalog / tên env custom đang TẮT mềm (khóa vẫn giữ)."""
+    block = _block(cfg)
+    raw = block.get("disabled")
+    if not isinstance(raw, list):
+        raw = []
+        block["disabled"] = raw
+    return raw
+
+
+def _disabled_set(cfg: dict) -> set[str]:
+    out: set[str] = set()
+    for x in _disabled(cfg):
+        s = str(x or "").strip()
+        if not s:
+            continue
+        it = catalog_item(s)
+        if it:
+            out.add(it["id"])
+        else:
+            ten = env_hop_le(s)
+            if ten:
+                out.add(ten)
+            else:
+                out.add(s.lower())
+    return out
+
+
+def _disable_key(cfg: dict, token: str) -> None:
+    """Thêm token vào disabled (không trùng)."""
+    lst = _disabled(cfg)
+    if token not in lst:
+        lst.append(token)
+
+
+def _enable_key(cfg: dict, token: str) -> None:
+    """Gỡ token khỏi disabled (so khớp không phân biệt hoa thường)."""
+    lst = _disabled(cfg)
+    want = str(token or "").strip().lower()
+    block = _block(cfg)
+    block["disabled"] = [x for x in lst if str(x or "").strip().lower() != want]
 
 
 def _gia_tri(v) -> str:
@@ -313,6 +361,17 @@ def _alias_env(it: dict) -> tuple[str, ...]:
     return tuple(str(e) for e in extra if e)
 
 
+def _token_bat_tat(id: str = "", env: str = "") -> tuple[str, bool]:
+    """Trả (token lưu trong disabled, is_custom)."""
+    it = catalog_item(id)
+    if it:
+        return it["id"], False
+    ten = env_hop_le(env) or env_hop_le(id)
+    if ten:
+        return ten, True
+    raise ToolApiError("Thiếu id hoặc tên biến để bật/tắt.")
+
+
 def mutate(cfg: dict, op: str, id: str = "", env: str = "", key: str = "") -> dict:
     """Sửa cfg tại chỗ. Trả cfg. Lỗi -> ToolApiError (chữ tiếng Việt, để UI hiện)."""
     op = str(op or "").strip().lower()
@@ -325,12 +384,15 @@ def mutate(cfg: dict, op: str, id: str = "", env: str = "", key: str = "") -> di
         if not val:
             raise ToolApiError("Dán khóa mới, không gửi lại ô trống hay bản che.")
         keys[it["id"]] = val
+        # Lưu mới thì mặc định bật lại
+        _enable_key(cfg, it["id"])
         return cfg
     if op == "clear":
         it = catalog_item(id)
         if not it:
             raise ToolApiError("Không có ô khóa này trong danh sách sẵn.")
         keys.pop(it["id"], None)
+        _enable_key(cfg, it["id"])
         return cfg
     if op == "set_custom":
         ten = env_hop_le(env)
@@ -344,6 +406,7 @@ def mutate(cfg: dict, op: str, id: str = "", env: str = "", key: str = "") -> di
         if not val:
             raise ToolApiError("Dán khóa mới, không gửi lại ô trống hay bản che.")
         keys[ten] = val
+        _enable_key(cfg, ten)
         return cfg
     if op == "clear_custom":
         ten = env_hop_le(env)
@@ -355,6 +418,14 @@ def mutate(cfg: dict, op: str, id: str = "", env: str = "", key: str = "") -> di
         for k in list(keys):
             if str(k).upper() == ten:
                 keys.pop(k, None)
+        _enable_key(cfg, ten)
+        return cfg
+    if op in ("disable", "enable", "set_enabled"):
+        token, _custom = _token_bat_tat(id=id, env=env)
+        if op == "disable" or (op == "set_enabled" and str(key).strip().lower() in ("0", "false", "off", "no")):
+            _disable_key(cfg, token)
+            return cfg
+        _enable_key(cfg, token)
         return cfg
     raise ToolApiError("Lệnh không hợp lệ.")
 
@@ -371,6 +442,7 @@ def _env_dang_co(it: dict) -> bool:
 def view(cfg: dict) -> dict:
     """Dữ liệu cho dashboard. KHÔNG trả khóa đầy đủ."""
     keys = _keys(cfg)
+    tat = _disabled_set(cfg)
     items = []
     used_env = set(_CATALOG_ENV)
     for it in CATALOG:
@@ -389,6 +461,7 @@ def view(cfg: dict) -> dict:
             "set": bool(val),
             "from_env": _env_dang_co(it),
             "suffix": _suffix(val),
+            "enabled": it["id"] not in tat,
         })
     custom = []
     for kid, raw in list(keys.items()):
@@ -404,6 +477,7 @@ def view(cfg: dict) -> dict:
             "set": bool(val),
             "from_env": env_now,
             "suffix": _suffix(val),
+            "enabled": env not in tat,
         })
     custom.sort(key=lambda x: x["env"])
     return {"groups": [dict(g) for g in GROUPS], "items": items, "custom": custom}
@@ -424,10 +498,11 @@ def inject(cfg: dict, duoc_ghi_de: set | None = None) -> set:
     """Bơm khóa đã lưu vào os.environ. Không ghi đè khóa .env / Docker / Cài đặt đã có.
 
     Trả tập tên biến vừa đặt (để apply_tool_env gỡ khi xoá). `duoc_ghi_de` = biến kho
-    này đã owned, được phép cập nhật.
+    này đã owned, được phép cập nhật. Mục trong `disabled` bị bỏ qua (không bơm).
     """
     dat = set()
     cho_phep = set(duoc_ghi_de or ())
+    tat = _disabled_set(cfg)
     keys = _keys(cfg)
     for kid, raw in list(keys.items()):
         val = _gia_tri(raw)
@@ -435,10 +510,14 @@ def inject(cfg: dict, duoc_ghi_de: set | None = None) -> set:
             continue
         it = catalog_item(kid)
         if it:
+            if it["id"] in tat:
+                continue
             env = it["env"]
         else:
             env = env_hop_le(kid)
             if env != str(kid).strip().upper():
+                continue
+            if env in tat:
                 continue
         if not env:
             continue

@@ -154,6 +154,40 @@ finally:
         os.environ["TAVILY_API_KEY"] = old2
     cfgmod._TOOL_ENV_OWNED = set()
 
+# ---- bật/tắt mềm: giữ khóa, bỏ inject ----
+old4 = os.environ.get("ATLASCLOUD_API_KEY")
+try:
+    os.environ.pop("ATLASCLOUD_API_KEY", None)
+    cfgmod._TOOL_ENV_OWNED = set()
+    cfg_off = {"tool_apis": {"keys": {"atlascloud": "sk-keep-9999"}, "disabled": []}}
+    ta.mutate(cfg_off, "disable", id="atlascloud")
+    check("disable không xoá khóa", cfg_off["tool_apis"]["keys"].get("atlascloud") == "sk-keep-9999")
+    check("disable ghi vào danh sách", "atlascloud" in cfg_off["tool_apis"]["disabled"])
+    v_off = ta.view(cfg_off)
+    atlas_off = next(x for x in v_off["items"] if x["id"] == "atlascloud")
+    check("view enabled=False khi tắt", atlas_off["enabled"] is False and atlas_off["set"] is True)
+    owned_off = ta.inject(cfg_off)
+    check("inject bỏ qua khi disabled", os.environ.get("ATLASCLOUD_API_KEY") in (None, ""))
+    check("disabled không owned", "ATLASCLOUD_API_KEY" not in owned_off)
+    cfgmod.apply_tool_env({"voice": {}, "tool_apis": cfg_off["tool_apis"]})
+    check("apply_tool_env cũng bỏ qua disabled", os.environ.get("ATLASCLOUD_API_KEY") in (None, ""))
+    ta.mutate(cfg_off, "enable", id="atlascloud")
+    check("enable gỡ khỏi disabled", "atlascloud" not in cfg_off["tool_apis"]["disabled"])
+    cfgmod.apply_tool_env({"voice": {}, "tool_apis": cfg_off["tool_apis"]})
+    check("enable lại thì bơm env", os.environ.get("ATLASCLOUD_API_KEY") == "sk-keep-9999")
+    ta.mutate(cfg_off, "set_custom", env="MY_TOGGLE_KEY", key="secret-toggle")
+    ta.mutate(cfg_off, "disable", env="MY_TOGGLE_KEY")
+    v_c = ta.view(cfg_off)
+    cust = next(c for c in v_c["custom"] if c["env"] == "MY_TOGGLE_KEY")
+    check("custom disable: giữ khóa + enabled=False",
+          cfg_off["tool_apis"]["keys"].get("MY_TOGGLE_KEY") == "secret-toggle" and cust["enabled"] is False)
+finally:
+    if old4 is None:
+        os.environ.pop("ATLASCLOUD_API_KEY", None)
+    else:
+        os.environ["ATLASCLOUD_API_KEY"] = old4
+    cfgmod._TOOL_ENV_OWNED = set()
+
 # ---- canary dây nguồn ----
 check("mã hoá tool_apis.keys.*", "tool_apis.keys.*" in cfgmod._SECRET_PATHS)
 src_main = (SERVER / "main.py").read_text(encoding="utf-8")

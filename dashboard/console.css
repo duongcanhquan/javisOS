@@ -167,7 +167,14 @@ body.in-console .hud-actions { display: none; }
 .ta-pill { font-size: 12px; }
 .ta-pill.on { color: var(--green, #3ec8a0); }
 .ta-pill.env { color: var(--text2); }
+.ta-pill.off { color: var(--amber, #c9a227); }
+.ta-pill.empty { color: var(--text2); opacity: 0.85; }
+.ta-card-off { opacity: 0.72; }
+.ta-card-off .prov-shield { filter: grayscale(0.4); }
 .ta-msg.ta-err { color: var(--red, #e66); }
+.settings-tool-apis { margin-top: 4px; }
+.settings-tool-apis .ta-page { width: 100%; max-width: none; }
+.settings-tool-apis .jx-page-lead { display: none; }
 .jw-link {
   background: none; border: 0; padding: 0; color: var(--accent);
   cursor: pointer; text-decoration: underline; font: inherit;

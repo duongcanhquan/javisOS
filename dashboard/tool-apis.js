@@ -1,5 +1,6 @@
 /* Trang Khóa API: dán khóa dịch vụ (Atlas, Kling, Tavily, ElevenLabs...) và khóa tự thêm.
  * VMOS nhớ trong settings (mã hoá) rồi bơm vào env cho skill. Không phải trang Models.
+ * Bật/tắt mềm (giữ khóa) + copy hướng dẫn /.env mẫu (không lộ secret).
  *
  * File riêng: console.js đã dày. Test: node tests/js/test_tool_apis.js
  * Ghi chu: KHONG dung ky tu em dash. */
@@ -43,7 +44,55 @@
     }
   }
 
+  function copyText(text) {
+    text = String(text || "");
+    if (!text) return Promise.resolve(false);
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text).then(function () { return true; })
+        .catch(function () { return copyFallback(text); });
+    }
+    return Promise.resolve(copyFallback(text));
+  }
+  function copyFallback(text) {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.left = "-9999px";
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand("copy");
+      document.body.removeChild(ta);
+      return !!ok;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function copySnippet(it) {
+    const env = it.env || "";
+    const kindUrl = it.kind === "url";
+    const ph = kindUrl ? "http://127.0.0.1:8000" : "YOUR_KEY_HERE";
+    const mo = nn(it.dung_de, it.dung_de_en) || t("tool_apis.custom_one");
+    const lines = [
+      "# " + (customLabel(it) || env),
+      "# " + mo,
+    ];
+    if (it.where) lines.push("# " + t("tool_apis.get_key") + ": " + it.where);
+    lines.push(env + "=" + ph);
+    return lines.join("\n");
+  }
+  function customLabel(it) {
+    if (it.id) return nn(it.label, it.label_en);
+    return it.env || "";
+  }
+
   function statusHtml(it) {
+    const on = it.enabled !== false;
+    if (!on && (it.set || it.from_env)) {
+      return '<span class="ta-pill off">' + esc(t("tool_apis.disabled")) + "</span>";
+    }
     if (it.set) {
       const duoi = it.suffix ? ("••••" + esc(it.suffix)) : t("tool_apis.set");
       return '<span class="ta-pill on">' + ic("check", { cls: "ic-ok" }) + " " +
@@ -52,7 +101,7 @@
     if (it.from_env) {
       return '<span class="ta-pill env">' + esc(t("tool_apis.from_env")) + "</span>";
     }
-    return '<span class="ta-pill off">' + esc(t("tool_apis.empty")) + "</span>";
+    return '<span class="ta-pill empty">' + esc(t("tool_apis.empty")) + "</span>";
   }
 
   function card(it, custom) {
@@ -66,8 +115,22 @@
     const tieu = custom ? esc(it.env) : esc(nn(it.label, it.label_en));
     const mo = custom ? esc(t("tool_apis.custom_one")) : esc(nn(it.dung_de, it.dung_de_en));
     const envLine = '<div class="ta-env"><code>' + esc(it.env) + "</code></div>";
-    return '<div class="prov-card ta-card" data-id="' + esc(it.id || "") + '" data-env="' + esc(it.env || "") + '"' +
-      (custom ? ' data-custom="1"' : "") + ">" +
+    const enabled = it.enabled !== false;
+    const canToggle = !!(it.set || it.from_env || !enabled);
+    const toggleLabel = enabled ? t("tool_apis.turn_off") : t("tool_apis.turn_on");
+    const toggleBtn = canToggle
+      ? '<button type="button" class="gcard-btn ghost ta-toggle" data-enabled="' +
+        (enabled ? "1" : "0") + '">' + esc(toggleLabel) + "</button>"
+      : "";
+    const copyBtn = '<button type="button" class="gcard-btn ghost ta-copy">' +
+      esc(t("tool_apis.copy")) + "</button>";
+    return '<div class="prov-card ta-card' + (enabled ? "" : " ta-card-off") +
+      '" data-id="' + esc(it.id || "") + '" data-env="' + esc(it.env || "") + '"' +
+      (custom ? ' data-custom="1"' : "") +
+      ' data-where="' + esc(it.where || "") + '"' +
+      ' data-kind="' + esc(it.kind || "secret") + '"' +
+      ' data-label="' + esc(custom ? (it.env || "") : nn(it.label, it.label_en)) + '"' +
+      ' data-desc="' + esc(custom ? t("tool_apis.custom_one") : nn(it.dung_de, it.dung_de_en)) + '">' +
       '<div class="prov-head"><span class="prov-shield ' + (it.set || it.from_env ? "on" : "") + '">' +
       ic("key") + "</span>" +
       '<div class="prov-info"><div class="prov-name">' + tieu + "</div>" +
@@ -79,6 +142,7 @@
       (it.set || custom
         ? '<button type="button" class="gcard-btn ghost ta-clear">' + esc(t("tool_apis.clear")) + "</button>"
         : "") +
+      toggleBtn + copyBtn +
       "</div>" +
       '<div class="gcard-meta ta-msg" hidden></div>' +
       "</div>";
@@ -94,6 +158,8 @@
     el.querySelectorAll(".ta-card").forEach(function (cardEl) {
       const save = cardEl.querySelector(".ta-save");
       const clr = cardEl.querySelector(".ta-clear");
+      const tog = cardEl.querySelector(".ta-toggle");
+      const cpy = cardEl.querySelector(".ta-copy");
       const inp = cardEl.querySelector(".ta-key");
       const msg = cardEl.querySelector(".ta-msg");
       function bao(ok, chu) {
@@ -126,6 +192,34 @@
           clr.disabled = false;
           if (!d || !d.ok) { bao(false, (d && d.error) || t("tool_apis.fail")); return; }
           renderInto(el, d);
+        };
+      }
+      if (tog) {
+        tog.onclick = async function () {
+          const on = tog.getAttribute("data-enabled") === "1";
+          const custom = cardEl.getAttribute("data-custom") === "1";
+          tog.disabled = true;
+          const d = custom
+            ? await defPost(on ? "disable" : "enable", { env: cardEl.getAttribute("data-env") })
+            : await defPost(on ? "disable" : "enable", { id: cardEl.getAttribute("data-id") });
+          tog.disabled = false;
+          if (!d || !d.ok) { bao(false, (d && d.error) || t("tool_apis.fail")); return; }
+          renderInto(el, d);
+        };
+      }
+      if (cpy) {
+        cpy.onclick = async function () {
+          const it = {
+            env: cardEl.getAttribute("data-env") || "",
+            where: cardEl.getAttribute("data-where") || "",
+            kind: cardEl.getAttribute("data-kind") || "secret",
+            label: cardEl.getAttribute("data-label") || "",
+            dung_de: cardEl.getAttribute("data-desc") || "",
+            dung_de_en: cardEl.getAttribute("data-desc") || "",
+            id: cardEl.getAttribute("data-id") || "",
+          };
+          const ok = await copyText(copySnippet(it));
+          bao(ok, ok ? t("tool_apis.copied") : t("tool_apis.copy_fail"));
         };
       }
     });
@@ -215,7 +309,7 @@
     renderInto(el, data);
   }
 
-  const API = { render: render, htmlFrom: htmlFrom };
+  const API = { render: render, mount: render, htmlFrom: htmlFrom, copySnippet: copySnippet };
   if (typeof window !== "undefined") window.JavisToolApis = API;
   if (typeof module !== "undefined" && module.exports) module.exports = API;
 })();
