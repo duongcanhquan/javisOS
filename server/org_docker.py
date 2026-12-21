@@ -1014,8 +1014,10 @@ def apply_public_hosts(slug: str) -> None:
         "Env": env,
         "Labels": labels,
         "HostConfig": {
-            "Memory": _MEM,
-            "MemorySwap": _MEM,
+            # Giữ trần RAM/CPU đã nâng tay cho tenant nặng (docker update) qua mỗi lần recreate,
+            # trước đây RAM bị đặt lại 1GiB mỗi lần deploy nên tenant nâng 2GiB lại bị hạ xuống.
+            "Memory": hc.get("Memory") or _MEM,
+            "MemorySwap": hc.get("MemorySwap") or hc.get("Memory") or _MEM,
             "NanoCpus": hc.get("NanoCpus") or _NANO_CPUS,
             "PidsLimit": hc.get("PidsLimit") or _PIDS,
             "RestartPolicy": hc.get("RestartPolicy") or {"Name": "unless-stopped"},

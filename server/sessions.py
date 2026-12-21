@@ -846,7 +846,10 @@ class SessionStore:
     def list_projects(self, brain: Optional[str] = None) -> List[Dict[str, Any]]:
         """Project kèm số hội thoại đang nằm trong đó (đếm cả cuộc đã cất vào kho lưu:
         con số này để người dùng biết xoá project sẽ gỡ nhãn bao nhiêu cuộc)."""
-        where_sql, params = ("WHERE p.brain = ?", (brain,)) if brain else ("", ())
+        # `brain` có thể là 1 chuỗi hoặc DANH SÁCH bí danh (main.py::_brain_keys) - bind thẳng list
+        # vào `= ?` làm sqlite ném ProgrammingError → /projects trả 500 mỗi lần mở trang.
+        cond, bparams = loc_brain(brain, "p.brain")
+        where_sql, params = (f"WHERE {cond}", tuple(bparams)) if cond else ("", ())
         rows = self._read(
             f"""
             SELECT p.id, p.name, p.icon, p.brain, p.pinned, p.created_at, p.updated_at,
