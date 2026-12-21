@@ -1,4 +1,4 @@
-# One-shot: chẩn đoán tenant long chậm (read-only, đo trạng thái ổn định)
+# One-shot: chẩn đoán tenant long chậm (read-only, so sánh với tenant khác)
 name: Probe tenant long slow once
 on:
   workflow_dispatch:
@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - name: Diagnose tenant long (steady state)
+      - name: Diagnose tenant long (compare)
         uses: appleboy/ssh-action@v1.2.0
         with:
           host: ${{ secrets.VPS_HOST }}
@@ -20,53 +20,70 @@ jobs:
           script: |
             set +e
             C=javis-long
-            echo "=== UPTIME container ==="
-            docker inspect $C --format 'started={{.State.StartedAt}} created={{.Created}} restarts={{.RestartCount}} oom={{.State.OOMKilled}} health={{.State.Health.Status}} mem={{.HostConfig.Memory}} cpus={{.HostConfig.NanoCpus}}'
             date -u
+            echo "=== created/started for all javis-* (recreate check) ==="
+            for n in $(docker ps --format '{{.Names}}' | sort); do docker inspect $n --format '{{.Name}} created={{.Created}} started={{.State.StartedAt}} restarts={{.RestartCount}}'; done
             echo "=== HOST ==="
             uptime; free -m | head -2
             echo "=== SAMPLES long (6x/5s) ==="
-            for i in 1 2 3 4 5 6; do docker stats --no-stream --format '{{.Name}} cpu={{.CPUPerc}} mem={{.MemUsage}} pids={{.PIDs}}' $C; sleep 5; done
-            echo "=== THROTTLING (cgroup cpu.stat) ==="
             CID=$(docker inspect -f '{{.Id}}' $C)
-            cat /sys/fs/cgroup/system.slice/docker-$CID.scope/cpu.stat 2>/dev/null | grep -E 'nr_periods|nr_throttled|throttled_usec|usage_usec'
-            cat /sys/fs/cgroup/system.slice/docker-$CID.scope/memory.events 2>/dev/null
-            echo "=== PROCESSES in long ==="
-            docker top $C -eo pid,ppid,pcpu,pmem,etime,args 2>/dev/null | head -30
-            echo "=== Health URL ==="
-            docker exec $C sh -c 'for p in /api/health /health /; do curl -s -o /dev/null -w "$p %{time_total}s code=%{http_code}\n" http://127.0.0.1:7777$p; done' 2>/dev/null
-            echo "=== LOG: non system-sync, last 60 ==="
-            docker logs --tail 3000 $C 2>&1 | grep -v 'system sync' | tail -60
-            echo "=== LOG count by type (24h) ==="
-            docker logs --since 24h $C 2>&1 | grep -v 'system sync' | grep -ciE 'error|timeout|429|overload|traceback|rate.?limit'
-            docker logs --since 24h $C 2>&1 | grep -v 'system sync' | grep -iE 'error|timeout|429|overload|traceback|rate.?limit' | tail -25
-            echo "=== DATA in long ==="
-            docker exec $C sh -c 'du -sh /data/* /data/home/* 2>/dev/null | sort -h | tail -15; echo ---; du -sh /data/home/.claude /data/home/.gemini /data/home/.cache /data/home/.codex /data/home/.npm 2>/dev/null'
-            echo "=== brains in long ==="
-            docker exec $C sh -c 'for d in /data/brains/*/; do echo "$d files=$(find "$d" -type f 2>/dev/null | wc -l) size=$(du -sh "$d" 2>/dev/null | cut -f1)"; done' 2>/dev/null
-            echo "=== recent session/chat files (biggest) ==="
-            docker exec $C sh -c 'find /data -xdev -type f \( -name "*.jsonl" -o -name "*.sqlite*" -o -name "*.db" \) -size +5M -exec ls -lh {} \; 2>/dev/null | head -15'
-            echo "=== env (non-secret) ==="
-            docker exec $C sh -c 'env | grep -E "^JAVIS_" | grep -viE "key|token|secret|pass"' 2>/dev/null | sort
-            echo "=== settings model/engine (no secrets) ==="
+            T0=$(grep nr_throttled /sys/fs/cgroup/system.slice/docker-$CID.scope/cpu.stat | awk '{print $2}')
+            P0=$(grep nr_periods /sys/fs/cgroup/system.slice/docker-$CID.scope/cpu.stat | awk '{print $2}')
+            for i in 1 2 3 4 5 6; do docker stats --no-stream --format '{{.Name}} cpu={{.CPUPerc}} mem={{.MemUsage}} pids={{.PIDs}}' $C; sleep 5; done
+            T1=$(grep nr_throttled /sys/fs/cgroup/system.slice/docker-$CID.scope/cpu.stat | awk '{print $2}')
+            P1=$(grep nr_periods /sys/fs/cgroup/system.slice/docker-$CID.scope/cpu.stat | awk '{print $2}')
+            echo "throttled periods during sample: $((T1-T0)) / $((P1-P0))"
+            echo "=== PROCESSES in long (top by cpu) ==="
+            docker top $C -eo pid,ppid,pcpu,pmem,rss,etime,args 2>/dev/null | cut -c1-200 | head -40
+            echo "=== PROVIDER per tenant ==="
+            for n in $(docker ps --format '{{.Names}}' | grep '^javis-' | grep -vE 'proxy|manager'); do
+              echo -n "$n "
+              docker exec -i $n python - <<'PY' 2>/dev/null
+            import json
+            try:
+                d = json.load(open("/data/state/settings.json"))
+                m = d.get("model", {})
+                print("main=", (m.get("main") or {}).get("provider"), (m.get("main") or {}).get("model"), "| aux=", (m.get("auxiliary") or {}).get("provider"), "| reasoning=", m.get("reasoning"))
+            except Exception as e:
+                print("ERR", e)
+            PY
+            done
+            echo "=== MCP servers configured in long (names only) ==="
             docker exec -i $C python - <<'PY'
-            import json, glob, os
-            for p in glob.glob("/data/*.json")[:20] + glob.glob("/data/**/settings.json", recursive=True)[:3]:
+            import json, glob
+            for p in glob.glob("/data/state/*mcp*.json") + glob.glob("/data/state/**/mcp*.json", recursive=True):
                 try:
                     d = json.load(open(p))
-                except Exception:
-                    continue
-                if not isinstance(d, dict): continue
-                hit = {k: d[k] for k in d if any(s in k.lower() for s in ("model","engine","provider","effort","think","runtime","cli")) and not any(s in k.lower() for s in ("key","token","secret"))}
-                if hit: print(p, json.dumps(hit, ensure_ascii=False)[:600])
+                except Exception as e:
+                    print(p, "ERR", e); continue
+                print("FILE", p)
+                def walk(x, depth=0):
+                    if isinstance(x, dict):
+                        for k, v in x.items():
+                            if isinstance(v, dict) and ("command" in v or "url" in v or "enabled" in v or "transport" in v):
+                                print("  ", k, "enabled=", v.get("enabled"), "cmd=", str(v.get("command") or v.get("url"))[:60], str(v.get("args"))[:80])
+                            elif depth < 2:
+                                walk(v, depth + 1)
+                walk(d)
             PY
-            echo "=== LATENCY from long ==="
-            docker exec $C sh -c 'for u in https://api.anthropic.com/ https://api.openai.com/ https://generativelanguage.googleapis.com/; do curl -s -o /dev/null -w "$u dns=%{time_namelookup}s conn=%{time_connect}s total=%{time_total}s\n" -m 10 $u; done' 2>/dev/null
-            echo "=== IPv6 issue check ==="
-            docker exec $C sh -c 'getent ahosts api.anthropic.com | head -4; curl -4 -s -o /dev/null -w "ipv4 %{time_total}s\n" -m 10 https://api.anthropic.com/; curl -6 -s -o /dev/null -w "ipv6 %{time_total}s code=%{http_code}\n" -m 10 https://api.anthropic.com/' 2>/dev/null
-            echo "=== ALL tenants: cpu/mem snapshot ==="
-            docker stats --no-stream --format '{{.Name}} cpu={{.CPUPerc}} mem={{.MemPerc}}' | sort -t= -k2 -nr | head -20
-            echo "=== dockerd / host top ==="
-            top -b -n1 -o %CPU | head -14
-            echo "=== disk IO wait ==="
-            vmstat 1 4 | tail -4
+            echo "=== state dir files ==="
+            docker exec $C sh -c 'ls -la /data/state | head -40'
+            echo "=== agy / antigravity logs (24h) ==="
+            docker logs --since 24h $C 2>&1 | grep -v 'system sync' | grep -iE 'agy|antigravity|helium|gemini' | tail -25
+            echo "=== chat/run related logs (24h) ==="
+            docker logs --since 24h $C 2>&1 | grep -v 'system sync' | grep -iE 'runner|run_agent|stream|spawn|session|pool|queue|busy|slow|took|elapsed|duration' | tail -25
+            echo "=== docker logs size (all) ==="
+            du -sh /var/lib/docker/containers/*/*-json.log 2>/dev/null | sort -h | tail -8
+            echo "=== dockerd journal rate ==="
+            journalctl -u docker --since "5 min ago" --no-pager 2>/dev/null | wc -l
+            journalctl -u docker --since "5 min ago" --no-pager 2>/dev/null | sed -E 's/^[A-Za-z]+ +[0-9]+ [0-9:]+ [^ ]+ //' | cut -c1-110 | sort | uniq -c | sort -rn | head -10
+            echo "=== healthcheck config long vs quan ==="
+            docker inspect $C --format '{{json .Config.Healthcheck}}'
+            echo "=== docker events rate (10s) ==="
+            timeout 10 docker events 2>/dev/null | awk '{print $3,$4}' | sort | uniq -c | sort -rn | head -8
+            echo "=== who calls docker (stats/exec) : manager procs ==="
+            docker top javis-manager -eo pid,pcpu,etime,args 2>/dev/null | cut -c1-160 | head -12
+            echo "=== dockerd cpu over 10s ==="
+            top -b -n2 -d5 -p $(pidof dockerd) | grep -E 'dockerd' | tail -2
+            echo "=== npm _npx dirs in long (ENOTEMPTY issue) ==="
+            docker exec $C sh -c 'ls -la /data/home/.npm/_npx 2>/dev/null | head; du -sh /data/home/.npm/_npx 2>/dev/null'
