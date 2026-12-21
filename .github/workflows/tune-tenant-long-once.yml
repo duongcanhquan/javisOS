@@ -1,0 +1,59 @@
+# One-shot: giảm tải tenant long (tắt kết nối MCP trùng, dọn cache npx hỏng, nâng CPU/RAM)
+name: Tune tenant long once
+on:
+  workflow_dispatch:
+concurrency:
+  group: vps-ssh
+  cancel-in-progress: false
+jobs:
+  tune:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Tune long
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          command_timeout: 8m
+          script: |
+            set +e
+            C=javis-long
+            echo "=== 1. backup mcp_servers.json ==="
+            docker exec $C sh -c 'cp -n /data/state/mcp_servers.json /data/state/mcp_servers.pre-tune-20261221.json && ls -la /data/state/mcp_servers*.json'
+            echo "=== 2. tắt kết nối trùng (KHÔNG xóa, không đụng token) ==="
+            docker exec -i $C sh -c 'cd /app/server && python -' <<'PY'
+            import mcp_store
+            conns = mcp_store.list_connections()
+            seen = {}
+            for c in conns:
+                if not c.get("enabled") or c.get("transport") != "stdio":
+                    continue
+                key = c.get("connector_id")
+                if key not in seen:
+                    seen[key] = c
+                    continue
+                keep = seen[key]
+                same = mcp_store.connection_secrets(keep["id"]) == mcp_store.connection_secrets(c["id"])
+                print("DUP", key, "keep", keep["id"], "dup", c["id"], "same_secrets=", same)
+                if same:
+                    st = mcp_store.toggle_connection(c["id"])
+                    print("  -> dup toggled, enabled =", st)
+                else:
+                    print("  -> khác secret, GIỮ NGUYÊN (cần người dùng quyết định)")
+            print("--- sau khi chỉnh ---")
+            for c in mcp_store.list_connections():
+                print(c.get("id"), c.get("connector_id"), c.get("transport"), "enabled=", c.get("enabled"))
+            PY
+            echo "=== 3. dọn cache npx hỏng (ENOTEMPTY) ==="
+            docker exec $C sh -c 'rm -rf /data/home/.npm/_npx; ls /data/home/.npm | head'
+            echo "=== 4. nâng giới hạn long: 1.5 CPU / 2GiB (swap = mem) ==="
+            docker update --cpus 1.5 --memory 2g --memory-swap 2g $C
+            docker inspect $C --format 'cpus={{.HostConfig.NanoCpus}} mem={{.HostConfig.Memory}} swap={{.HostConfig.MemorySwap}} status={{.State.Status}} restarts={{.RestartCount}}'
+            echo "=== 5. host còn dư RAM? ==="
+            free -m | head -2
+            echo "=== 6. đo sau chỉnh (6x5s) ==="
+            for i in 1 2 3 4 5 6; do docker stats --no-stream --format '{{.Name}} cpu={{.CPUPerc}} mem={{.MemUsage}} pids={{.PIDs}}' $C; sleep 5; done
+            CID=$(docker inspect -f '{{.Id}}' $C)
+            grep -E 'nr_periods|nr_throttled' /sys/fs/cgroup/system.slice/docker-$CID.scope/cpu.stat
