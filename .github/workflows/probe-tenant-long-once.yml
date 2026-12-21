@@ -1,0 +1,69 @@
+# One-shot: chẩn đoán tenant long chậm (read-only)
+name: Probe tenant long slow once
+on:
+  workflow_dispatch:
+concurrency:
+  group: vps-ssh
+  cancel-in-progress: false
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Diagnose tenant long
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          command_timeout: 10m
+          script: |
+            set +e
+            C=javis-long
+            echo "=== HOST ==="
+            uptime; nproc; free -m; swapon --show; df -h / | tail -1
+            echo "=== HOST TOP (cpu) ==="
+            top -b -n1 -o %CPU | head -20
+            echo "=== DOCKER STATS (all, no-stream) ==="
+            docker stats --no-stream --format 'table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.MemPerc}}\t{{.NetIO}}\t{{.BlockIO}}\t{{.PIDs}}' | sort -k2 -r | head -30
+            echo "=== CONTAINER long inspect ==="
+            docker inspect $C --format 'status={{.State.Status}} started={{.State.StartedAt}} restarts={{.RestartCount}} oom={{.State.OOMKilled}} mem_limit={{.HostConfig.Memory}} cpus={{.HostConfig.NanoCpus}} cpushares={{.HostConfig.CpuShares}} image={{.Config.Image}}'
+            docker ps -a --format '{{.Names}} {{.Status}}' | grep -i long
+            echo "=== PROCESSES in long ==="
+            docker top $C -eo pid,ppid,pcpu,pmem,etime,args 2>/dev/null | sort -k3 -nr | head -25
+            echo "=== PROCESS COUNT / zombies ==="
+            docker exec $C sh -c 'ps -eo stat | sort | uniq -c' 2>/dev/null
+            echo "=== LOGS (last 80, errors) ==="
+            docker logs --tail 80 $C 2>&1 | tail -80
+            echo "=== ERR/timeouts counts last 2000 lines ==="
+            docker logs --tail 2000 $C 2>&1 | grep -ciE 'error|timeout|429|rate|overload|traceback|retry'
+            docker logs --tail 2000 $C 2>&1 | grep -iE 'error|timeout|429|rate.?limit|overload|traceback' | tail -25
+            echo "=== DATA SIZES inside long ==="
+            docker exec $C sh -c 'du -sh /data /data/* 2>/dev/null | sort -h | tail -25; echo ---; du -sh /root/.claude /root/.gemini /root/.cache /root/.npm /tmp 2>/dev/null' 2>/dev/null
+            echo "=== BIG FILES in long (>50M) ==="
+            docker exec $C sh -c 'find /data /root -xdev -type f -size +50M -exec ls -lh {} \; 2>/dev/null | head -20'
+            echo "=== NUM files (inode pressure) ==="
+            docker exec $C sh -c 'find /data -xdev -type f 2>/dev/null | wc -l'
+            echo "=== VOLUME sizes for long ==="
+            du -sh /var/lib/docker/volumes/javis-long_* 2>/dev/null
+            echo "=== COMPARE: quan, thai (cpu/mem) ==="
+            docker stats --no-stream --format '{{.Name}} cpu={{.CPUPerc}} mem={{.MemUsage}}' javis-quan javis-thai javis-manager 2>/dev/null
+            echo "=== Health / latency inside long ==="
+            docker exec $C sh -c 'for i in 1 2 3; do curl -s -o /dev/null -w "local_api %{time_total}s code=%{http_code}\n" http://127.0.0.1:8000/api/health || true; done' 2>/dev/null
+            docker exec $C sh -c 'curl -s -o /dev/null -w "anthropic %{time_connect}s connect %{time_total}s total code=%{http_code}\n" https://api.anthropic.com/ ; curl -s -o /dev/null -w "google %{time_total}s\n" https://generativelanguage.googleapis.com/ ; getent hosts api.anthropic.com' 2>/dev/null
+            echo "=== Host latency to API ==="
+            curl -s -o /dev/null -w "host->anthropic %{time_total}s\n" https://api.anthropic.com/
+            echo "=== dmesg OOM ==="
+            dmesg 2>/dev/null | grep -iE 'oom|killed process' | tail -10
+            echo "=== Tenant settings (no secrets): model/engine ==="
+            docker exec $C python - <<'PY'
+            import json, os, glob
+            for p in glob.glob("/data/**/settings*.json", recursive=True)[:5]:
+                try:
+                    d = json.load(open(p))
+                except Exception as e:
+                    print(p, "ERR", e); continue
+                print(p, os.path.getsize(p))
+                for k in ("engine", "model", "provider", "default_model", "agent", "thinking", "effort"):
+                    if k in d: print(" ", k, "=", d[k])
+            PY
