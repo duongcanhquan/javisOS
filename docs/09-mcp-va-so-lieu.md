@@ -7,7 +7,7 @@ Trang **Kết nối** là nơi bạn "đấu" Javis vào các công cụ bạn �
 > **Từ bản 0.55.36: phần lớn dịch vụ nằm trong VMOS Store, không đi kèm app nữa.**
 >
 > App chỉ còn cài sẵn **Composio**, **bộ Google** (Lịch, Gmail, Drive/Docs, Sheets, Tasks, Keep,
-> Ads, Search Console, NotebookLM), **Zalo**, **Botcake**, **Substack**, và ô **Tự thêm (nâng cao)**.
+> Ads, Search Console, NotebookLM), **Zalo**, **Omicall**, **Botcake**, **Substack**, và ô **Tự thêm (nâng cao)**.
 >
 > Mọi dịch vụ khác trong tài liệu này - Pancake POS, Shopify, Meta Ads, Facebook Trang, TikTok
 > Ads, Slack, Lark, n8n, Hostinger, Webcake... - vẫn dùng y hệt, chỉ thêm MỘT bước đầu: mở tab
@@ -92,6 +92,19 @@ Zalo mặc định ở mức Toàn quyền để dùng được tool gửi tin. 
 Chỉ đọc trên chip tài khoản. Tích hợp mới dùng trực tiếp bảy tool của `zalo-agent-cli`,
 không còn listener/webhook riêng hay chuyển tiếp tin sang Telegram. Xem
 [hướng dẫn Zalo Agent MCP](12-zalo.md).
+
+### 2b. Kết nối Omicall (email hoặc API key)
+
+Cần Node.js 18+ trên máy chạy Javis.
+
+1. Ở Kho kết nối, tìm thẻ **Omicall**, bấm **Kết nối**.
+2. Điền tên miền công ty (domain lúc đăng nhập).
+3. Điền email + mật khẩu, hoặc dán API key nếu không dùng mật khẩu.
+4. Bấm **Kết nối**. Javis gọi thử để lấy tên công ty.
+
+Omicall mặc định ở mức **Chỉ đọc**: Javis xem cuộc gọi, ticket, khách hàng và hội thoại Zalo/Facebook/Telegram trên tổng đài, nhưng không gọi ra, không gửi tin, không xoá dữ liệu. Muốn thao tác thật thì nâng quyền trên chip tài khoản.
+
+Pancake hội thoại (pages.fm) không nằm sẵn trong app: mở tab **VMOS Store**, cài **Pancake hội thoại**, rồi dán Page ID và Page Access Token. Các POS khác (KiotViet, Sapo, Haravan, Nhanh) cũng cài từ Store nếu shop không dùng Pancake POS.
 
 ### 3b. Kết nối Slack / Systeme.io
 
@@ -237,7 +250,7 @@ Tick ô này ở khu Đã kết nối nếu muốn Javis CHỈ dùng các kết 
 
 ## Đọc số liệu
 
-Không đổi so với trước: hỏi trực tiếp trong chat ("hôm nay bán được bao nhiêu, so hôm qua thế nào?"), Javis gọi đúng nguồn, trả lời theo công thức số liệu + so kỳ trước + nguyên nhân + đề xuất, và tự đẩy 3-6 chỉ số lên bảng số liệu cột trái trang Javis. Kỳ đã đóng lưu cache trong `05 - Data Cache/` của brain. Có nhiều shop thì nói rõ tên shop, không nói thì Javis dùng tài khoản mặc định.
+Hỏi trực tiếp trong chat ("hôm nay bán được bao nhiêu, so hôm qua thế nào?", "còn hội thoại Pancake nào chưa trả lời?", "Omicall hôm nay có cuộc gọi nhỡ không?"). Javis xem nguồn đang đấu bằng danh sách kết nối, gọi đúng POS / Pancake / Zalo / Omicall, trả lời theo công thức số liệu + so kỳ trước + nguyên nhân + đề xuất, và tự đẩy 3-6 chỉ số lên bảng số liệu cột trái trang Javis. Nguồn chưa đấu thì nói thiếu, không bịa số. Kỳ đã đóng lưu cache trong `05 - Data Cache/` của brain. Có nhiều shop thì nói rõ tên shop, không nói thì Javis dùng tài khoản mặc định.
 
 ## Mẹo
 

@@ -1,5 +1,11 @@
 # Nhật ký cập nhật
 
+## [0.56.111] - 2026-12-21
+### Mới
+- **Chọn skill theo nhóm:** hỏi video, thiết kế, nghiên cứu, pháp chế… thì Javis vào cửa nhóm trước, chọn 1 skill chính và tối đa 2 skill phụ, không nhảy lung tung giữa hàng chục skill giống nhau.
+- **Omicall:** thêm kết nối tổng đài. Mặc định chỉ đọc cuộc gọi, ticket, khách và hội thoại. Gọi ra hoặc gửi tin phải nâng quyền.
+- **Đọc trạng thái thật:** hỏi tình hình shop hoặc tổng kết sáng thì Javis lấy số từ POS, Pancake, Zalo, Omicall nếu đã kết nối. Nguồn chưa đấu thì nói thiếu, không bịa.
+
 ## [0.56.110] - 2026-12-17
 ### Mới (port chọn lọc từ Minh Quý, giữ UI/org fork)
 - **Trình duyệt** trên máy chạy Javis (menu Code).

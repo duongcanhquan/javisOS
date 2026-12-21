@@ -13,6 +13,23 @@ Người dùng hỏi luật, nghị định, thông tư; cần rà compliance kh
 hợp đồng với quy định; hoặc bảo "đóng vai pháp chế" / "pháp chế cá nhân". Cũng dùng khi
 cần tham chiếu văn bản pháp lý đã ingest trong wiki hoặc `sources/phap-che/`.
 
+Đây là cửa vào nhóm Pháp chế. Chọn skill chuyên môn theo bảng dưới, không nhảy thẳng
+vào soạn hợp đồng khi user chỉ hỏi một điều luật.
+
+## Menu chọn (1 skill chính)
+
+| User cần | Skill chính |
+|---|---|
+| Hỏi luật / compliance / đóng vai pháp chế | `phap-che` (skill này) |
+| Soạn hoặc rà hợp đồng | `soan-va-tham-dinh-hop-dong` |
+| So sánh hai văn bản theo Điều | `so-sanh-van-ban-phap-ly` |
+| Lưu văn bản công khai từ web vào kho | `snapshot-van-ban-web` |
+| Nạp file luật mới vào wiki | `ingest-source` |
+| Đánh giá đối tác có góc pháp lý | `danh-gia-hop-tac-phap-ly` |
+
+Kết hợp tối đa 2 skill phụ: đọc kho bằng skill này trước, rồi mới soạn/rà hợp đồng.
+Thiếu văn bản trong kho thì nói chưa có, đề xuất ingest; không bịa điều khoản.
+
 ## Kho dữ liệu (không nhồi MEMORY.md)
 
 | Lớp | Nơi | Vai trò |
@@ -38,7 +55,7 @@ Quy ước Drive + vault: xem `docs/28-phap-che-ca-nhan.md`.
 
 ## Luồng khi chạy dự án
 
-1. Đọc brief / project pins (chỉ `.md` — PDF phải extract trước).
+1. Đọc brief / project pins (chỉ `.md` - PDF phải extract trước).
 2. Liệt kê rủi ro pháp lý liên quan lĩnh vực dự án.
 3. `phap_che_search` + query-wiki cho từng rủi ro.
 4. Bảng: rủi ro | căn cứ (số hiệu+điều) | mức chắc | việc cần làm / hỏi thêm.
@@ -57,9 +74,9 @@ Dùng skill **so-sanh-van-ban-phap-ly** (bảng Điều A vs Điều B, cite hai
 
 ## Liên kết
 
-- `ingest-source` — nạp văn bản mới vào wiki.
-- `query-wiki` — tra khái niệm đã chắt.
-- `deep-research` — chỉ khi cần văn bản **công khai mới trên web**; sau đó dùng
+- `ingest-source` - nạp văn bản mới vào wiki.
+- `query-wiki` - tra khái niệm đã chắt.
+- `deep-research` - chỉ khi cần văn bản **công khai mới trên web**; sau đó dùng
   **snapshot-van-ban-web** để lưu vào `sources/phap-che` (không phụ thuộc URL sống).
 - Tool `phap_che_search` / `phap_che_status` (plugin bundled).
-- `so-sanh-van-ban-phap-ly` — đối chiếu Điều A vs B.
+- `so-sanh-van-ban-phap-ly` - đối chiếu Điều A vs B.

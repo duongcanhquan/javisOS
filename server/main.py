@@ -12047,7 +12047,9 @@ def _skill_router_block(brain: str, root: str, skills=None, hint: str = "") -> s
         "CÁCH DÙNG: khi yêu cầu của user KHỚP mô tả 1 skill ở trên, hãy NẠP skill đó rồi LÀM THEO - "
         "gọi tool `javis_use_skill(name=<slug>)` nếu engine có tool này; nếu không, mở file "
         f"`{sk_dir}/<slug>/SKILL.md` bằng công cụ đọc file rồi tuân theo hướng dẫn trong đó. "
-        "Chỉ nạp khi thực sự khớp, không nạp tràn lan."
+        "Việc thuộc nhóm đông skill: nạp CỬA VÀO của nhóm trước (xem khối CHỌN LỌC bên dưới), "
+        "rồi mới nạp skill chuyên môn mà cửa vào chọn. "
+        "Kết hợp tối đa 1 skill chính + 2 skill phụ. Chỉ nạp khi thực sự khớp, không nạp tràn lan."
     )
     lines.append(skill_router.intent_router_footer())
     return "\n".join(lines)

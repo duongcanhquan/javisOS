@@ -13,6 +13,9 @@ This skill is shown by `npx ui-skills start` and is also available in the regist
 
 Use it when an agent in Codex, Cursor, or Claude Code has a clear UI goal.
 
+Việc thiết kế rộng hơn UI (landing, sơ đồ, slide, infographic, "làm file thiết kế"):
+nạp cửa vào `thiet-ke` trước, rồi mới quay lại skill này nếu đúng là UI.
+
 If the goal is unclear, ask one short question.
 
 If the goal is clear, choose the right category, load the smallest useful skill context, then implement.

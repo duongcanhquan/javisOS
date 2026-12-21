@@ -13,6 +13,9 @@ User muốn làm video / short / explainer / quảng cáo / Remotion / collage V
 postcard / shotcraft / OpenMontage / OmmiStudio / html-video / motion graphics. Dùng skill này
 TRƯỚC khi nhảy vào một pipeline cụ thể, trừ khi user đã nói Remotion (mục dưới).
 
+Đây là cửa vào nhóm Video. Chọn ĐÚNG MỘT pipeline chính. Kết hợp tối đa 2 skill phụ
+(`deep-research`, `tom-tat-video`, `lang-nghe-mxh`). Không nạp cả nhóm pipeline cùng lúc.
+
 ## Chuẩn bị
 
 User đã nói Remotion thì bỏ mục này, nhảy tới bước 0.

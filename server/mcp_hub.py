@@ -574,6 +574,12 @@ def _builtin_tools(mode, vault_root, include_ambient=False, hidden=None, lang=""
     add("javis_use_skill",
         "Nạp nội dung 1 skill (hướng dẫn chuyên sâu) rồi LÀM THEO. Truyền name=<slug>. "
         "Skill khả dụng (slug: mô tả): " + (listing or "(chưa có)") + ". "
+        "Nhóm đông skill: nạp cửa vào trước rồi mới nạp skill chuyên môn cửa vào chọn. "
+        "Video → lam-video. Marketing → marketing-hub. Thiết kế → thiet-ke. "
+        "Nghiên cứu → nghien-cuu. Pháp chế → phap-che. Tài chính → tai-chinh. "
+        "Bài giảng → tao-bai-giang. Vận hành → van-hanh. Năng suất → nang-suat. "
+        "Tình hình shop / POS / Zalo / Pancake / Omicall → doc-trang-thai. "
+        "Kết hợp: 1 skill chính + tối đa 2 phụ. "
         "Slide/pitch/trình chiếu/PDF chiếu/deck HTML → name=slide-wright. "
         "Proposal chiến lược → name=proposal-chien-luoc (+ slide-wright nếu cần chiếu).",
         {"name": {"type": "string"}}, ["name"], _skill)

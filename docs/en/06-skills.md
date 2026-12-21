@@ -69,11 +69,13 @@ The consequence: if your brain enables more than 20 skills, skills 21 and beyond
 
 The fix: turn off skills you do not use so the 20 router slots go to the ones you actually want Javis to catch on its own.
 
+From the skill-selection build: when there is no specific question yet, the router **pins group hubs** (`lam-video`, `thiet-ke`, `nghien-cuu`, `phap-che`, `tai-chinh`, `marketing-hub`, `nang-suat`, …) first. For work in a crowded group, Javis loads the hub, picks 1 primary skill and at most 2 supporting skills, then does the work. Questions about shop status, POS, Zalo, Pancake or Omicall load `doc-trang-thai`. Specialist skills can still be called by hand with `/slug`.
+
 ## System skills versus your skills
 
 Javis has 2 kinds of skill:
 
-- **System skills** (cards labelled "system"): default Javis OS features, currently 6:
+- **System skills** (cards labelled "system"): default Javis OS features that ship with the app and appear in every brain. A few core ones:
 
   | Slug | What it does |
   |---|---|
@@ -83,6 +85,8 @@ Javis has 2 kinds of skill:
   | `lint-wiki` | Audit wiki health and return a list of issues |
   | `notes` | Save the current message verbatim into `sources/` (images included), distilling it into the wiki when it deserves it |
   | `html-to-webcake` | Turn an HTML page into a `.pke` file that opens in the Webcake page builder |
+  | `lam-video`, `thiet-ke`, `nghien-cuu`, … | Group hubs: pick 1 primary skill before doing the work |
+  | `doc-trang-thai` | Read live status from connected POS, Pancake, Zalo, Omicall |
 
   The originals live in the app installation folder, not in the brain, so they are **present in every brain** and **update themselves when you update Javis OS**. They cannot be deleted from the dashboard (deleting the files by hand only makes them reinstall on the next start); to stop using one, **disable** it like any skill, and that disabled state survives every update.
 - **Your skills**: created with + Skill, through chat, imported from a `.zip`, or proposed by the Self-learning page. These are brain data: switching brains switches the skill set, and app updates never touch them.

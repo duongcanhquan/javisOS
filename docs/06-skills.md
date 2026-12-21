@@ -69,11 +69,13 @@ Hệ quả cần biết: nếu brain của bạn bật nhiều hơn 20 skill, nh
 
 Cách xử lý: tắt bớt skill không dùng tới để 20 chỗ trong router dành cho những skill bạn thật sự muốn Javis tự bắt.
 
+Từ bản chọn lọc skill: khi chưa có câu hỏi cụ thể, router **ghim cửa vào nhóm** (`lam-video`, `thiet-ke`, `nghien-cuu`, `phap-che`, `tai-chinh`, `marketing-hub`, `nang-suat`, …) lên trước. Việc thuộc nhóm đông skill thì Javis nạp cửa vào, chọn 1 skill chính và tối đa 2 skill phụ, rồi mới làm. Hỏi tình hình shop, POS, Zalo, Pancake, Omicall thì nạp `doc-trang-thai`. Skill chuyên môn vẫn gọi tay bằng `/slug`.
+
 ## Skill hệ thống và skill của bạn
 
 Javis chia skill làm 2 loại:
 
-- **Skill hệ thống** (thẻ có nhãn "hệ thống"): chức năng mặc định của Javis OS, hiện gồm 6 cái:
+- **Skill hệ thống** (thẻ có nhãn "hệ thống"): chức năng mặc định của Javis OS, đi kèm app và có trên mọi brain. Vài cái lõi:
 
   | Slug | Làm gì |
   |---|---|
@@ -83,6 +85,8 @@ Javis chia skill làm 2 loại:
   | `lint-wiki` | Rà soát sức khoẻ wiki, trả về danh sách vấn đề |
   | `notes` | Lưu tin nhắn hiện tại nguyên văn vào `sources/` (kèm ảnh), tự chưng cất lên wiki nếu note đáng |
   | `html-to-webcake` | Chuyển một trang HTML thành file `.pke` mở được trong trình dựng trang Webcake |
+  | `lam-video`, `thiet-ke`, `nghien-cuu`, … | Cửa vào nhóm: chọn 1 skill chính trước khi làm |
+  | `doc-trang-thai` | Đọc trạng thái thật từ POS, Pancake, Zalo, Omicall đã kết nối |
 
   Bản gốc nằm trong thư mục cài đặt của app (không nằm trong brain), nên chúng **có mặt ở mọi brain** và **tự cập nhật khi bạn cập nhật Javis OS** lên phiên bản mới. Loại này không xoá được từ dashboard (lỡ xoá file thủ công thì lần khởi động sau tự cài lại); muốn ngừng dùng thì **tắt** như skill thường - trạng thái tắt được giữ nguyên qua mọi lần cập nhật.
 - **Skill của bạn**: tạo qua nút + Skill, qua chat, nhập từ gói `.zip`, hoặc do trang Tự học đề xuất. Đây là dữ liệu của brain - đổi brain thì bộ skill đổi theo, cập nhật app không đụng tới.

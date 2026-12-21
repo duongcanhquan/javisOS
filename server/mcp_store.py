@@ -450,6 +450,12 @@ def resolved(enabled_only=True):
             # → mỗi connection 1 home riêng để nhiều tài khoản chạy song song không giẫm nhau.
             home = (c.get("config") or {}).get("home_dir") or str(
                 STATE_DIR / "connector-home" / f"{c['connector_id']}-{c.get('slug')}")
+            # Zalo tạo HOME lúc quét QR. Connector isolate khác (Omicall, NotebookLM)
+            # không có bước đó: thiếu thư mục thì tiến trình stdio chết lúc ghi phiên.
+            try:
+                Path(home).mkdir(parents=True, exist_ok=True)
+            except OSError as e:
+                print(f"[mcp_store] isolate home {home}: {e}", file=sys.stderr)
             env.setdefault("HOME", home)
             env.setdefault("USERPROFILE", home)
         # Field dạng FILE (vd service account JSON của Google): nội dung dán khi kết nối

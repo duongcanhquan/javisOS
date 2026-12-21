@@ -11,6 +11,10 @@ group: Marketing
 
 Trang **Công việc → Marketing**, hoặc chat/Telegram/Zalo: kiểm SEO, viết SEO, CRO, copy, email, ads, launch, nghiên cứu, Page FB, báo cáo Ads.
 
+Đây là cửa vào nhóm Marketing. Chọn 1 mục trong menu, nạp skill/workflow tương ứng.
+Kết hợp tối đa 2 skill phụ (vd SEO luôn kèm `seo-gpt`; landing xong mới `kiem-tra-seo`).
+Không nạp cả bộ skill Marketing trong một lượt.
+
 ## Menu chọn
 
 | Chọn | Khi nào | Ví dụ | Workflow / skill |

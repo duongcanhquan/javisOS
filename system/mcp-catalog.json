@@ -211,6 +211,121 @@
       "ngoai_le_ban_chinh_thuc": "Zalo không đi theo bản gốc (chốt 2026-10-05): Javis chuyển sang CLI riêng, chỉ giữ thư viện zca-js theo bản chính thức. Trong lúc chờ, chạy nguyên bản zalo-agent-cli 1.6.2 vì đăng nhập QR và các tool đọc đúng định dạng của bản đó."
     },
     {
+      "id": "omicall",
+      "name": "Omicall",
+      "icon": "headset",
+      "category": "Nhắn tin",
+      "description": "Tổng đài Omicall/OmiCRM: cuộc gọi, ticket, khách hàng, hội thoại Zalo/Facebook/Telegram. Đăng nhập email hoặc API key. Cần Node.js 18+.",
+      "status": "ready",
+      "transport": "stdio",
+      "command": "npx",
+      "args": [
+        "-y",
+        "omicall-mcp@1.6.0"
+      ],
+      "requires": {
+        "node": ">=18"
+      },
+      "isolate_home": true,
+      "env": {
+        "OMICALL_TOOLSETS": "callcenter,ticket,contact,multichannel,agent"
+      },
+      "auth": {
+        "type": "apikey",
+        "fields": [
+          {
+            "key": "domain",
+            "label": "Tên miền công ty (domain lúc đăng nhập Omicall)",
+            "placeholder": "Ví dụ: ten-cong-ty",
+            "env": "OMICALL_DOMAIN"
+          },
+          {
+            "key": "username",
+            "label": "Email đăng nhập (bỏ trống nếu dùng API key)",
+            "placeholder": "Ví dụ: admin@congty.vn",
+            "env": "OMICALL_USERNAME",
+            "optional": true
+          },
+          {
+            "key": "password",
+            "label": "Mật khẩu (bỏ trống nếu dùng API key)",
+            "placeholder": "Mật khẩu Omicall",
+            "env": "OMICALL_PASSWORD",
+            "optional": true
+          },
+          {
+            "key": "api_key",
+            "label": "Hoặc API key Omicall (bỏ trống nếu dùng email + mật khẩu)",
+            "placeholder": "Dán API key...",
+            "env": "OMICALL_API_KEY",
+            "optional": true
+          },
+          {
+            "key": "tenant_id",
+            "label": "Tenant ID nếu tài khoản thuộc nhiều công ty (không bắt buộc)",
+            "placeholder": "Để trống nếu chỉ có một tenant",
+            "env": "OMICALL_TENANT_ID",
+            "optional": true
+          }
+        ],
+        "guide": "Cần Node.js 18+ trên máy chạy Javis.\n\nLàm 1 lần:\n1. Đăng nhập Omicall, lấy tên miền công ty (phần domain lúc đăng nhập).\n2. Điền email + mật khẩu + domain, hoặc dán API key + domain.\n3. Bấm Kết nối. Javis gọi thử để lấy tên công ty.\n\nMặc định Chỉ đọc: xem cuộc gọi, ticket, khách, hội thoại.\nGọi ra, gửi tin, xoá dữ liệu cần nâng Toàn quyền.",
+        "guide_url": "https://github.com/VIHATTeam/OMICALL-MCP"
+      },
+      "validate": {
+        "tool": "get_current_account",
+        "args": {},
+        "label_paths": [
+          "company",
+          "domain",
+          "name",
+          "tenant",
+          "data.company",
+          "data.domain",
+          "data.name",
+          "data.tenant"
+        ]
+      },
+      "tool_meta": {
+        "read": [
+          "search_*",
+          "get_*",
+          "list_*",
+          "count_*",
+          "*statistics",
+          "*_report",
+          "*_history",
+          "validate_flow"
+        ],
+        "write": [
+          "login_*",
+          "switch_*",
+          "select_*",
+          "logout",
+          "create_*",
+          "update_*",
+          "mark_*",
+          "set_*",
+          "pause_*",
+          "evaluate_*",
+          "text_to_speech"
+        ],
+        "danger": [
+          "click_to_call",
+          "send_*",
+          "delete_*",
+          "invite_*",
+          "resume_flow",
+          "update_extension",
+          "update_hotline"
+        ]
+      },
+      "default_perm": "readonly",
+      "risk": "Mức Chỉ đọc (mặc định) chỉ xem cuộc gọi, ticket, khách hàng, hội thoại và thông báo.\n\nMức Ghi nháp cho phép tạo hoặc sửa ticket, ghi chú cuộc gọi, đánh dấu đã đọc.\n\nMức Toàn quyền thêm quyền GỌI RA cho khách, GỬI TIN Zalo/Facebook/Telegram, xoá ticket hoặc khách, mời nhân viên, và chạy lại flow.\nĐây là tổng đài thật. Nhiều thao tác không hoàn tác được. Chỉ nâng quyền khi thật sự cần.",
+      "rate_limit": {
+        "calls_per_min": 30
+      }
+    },
+    {
       "id": "botcake",
       "name": "Botcake",
       "icon": "/static/logos/botcake.png",

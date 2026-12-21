@@ -7,7 +7,7 @@ The **Connections** page is where you wire Javis into the tools you already use:
 > **Since version 0.55.36: most services live in the Javis Store rather than shipping with the app.**
 >
 > The app now bundles only **Composio**, the **Google set** (Calendar, Gmail, Drive/Docs, Sheets, Tasks, Keep,
-> Ads, Search Console, NotebookLM), **Zalo**, **Botcake**, **Substack**, and the **Add your own (advanced)** card.
+> Ads, Search Console, NotebookLM), **Zalo**, **Omicall**, **Botcake**, **Substack**, and the **Add your own (advanced)** card.
 >
 > Every other service in this document (Pancake POS, Shopify, Meta Ads, Facebook Pages, TikTok
 > Ads, Slack, Lark, n8n, Hostinger, Webcake...) works exactly the same, with ONE extra first step: open the
@@ -92,6 +92,19 @@ Zalo defaults to Full power so the send-message tool is usable. You can lower it
 Read only on the account chip. The current integration uses the seven `zalo-agent-cli` tools directly,
 with no separate listener, webhook or Telegram forwarding. See
 [the Zalo Agent MCP guide](12-zalo-agent-mcp.md).
+
+### 2b. Connecting Omicall (email or API key)
+
+Requires Node.js 18+ on the machine running Javis.
+
+1. In the connection store, find the **Omicall** card and click **Connect**.
+2. Enter the company domain used to sign in.
+3. Enter email and password, or paste an API key if you are not using a password.
+4. Click **Connect**. Javis runs a check and takes the company name.
+
+Omicall defaults to **Read only**: Javis can see calls, tickets, contacts and Zalo/Facebook/Telegram conversations on the switchboard, but cannot place calls, send messages or delete records. Raise the permission on the account chip only when you need real actions.
+
+Pancake chat (pages.fm) is not bundled: open the **Javis Store** tab, install **Pancake chat**, then paste the Page ID and Page Access Token. Other POS systems (KiotViet, Sapo, Haravan, Nhanh) also install from the Store if the shop does not use Pancake POS.
 
 ### 3b. Connecting Slack / Systeme.io
 
@@ -237,7 +250,7 @@ Tick this box under Connected if you want Javis to use ONLY the connections decl
 
 ## Reading the numbers
 
-Unchanged from before: ask directly in chat ("how much did we sell today, compared with yesterday?"), Javis calls the right source and answers with the formula of numbers + comparison with the previous period + cause + recommendation, and pushes 3 to 6 metrics into the metrics panel in the left column of the Javis screen. Closed periods are cached in the brain's `05 - Data Cache/`. With several shops, name the shop; without a name Javis uses the default account.
+Ask directly in chat ("how much did we sell today, compared with yesterday?", "which Pancake chats are still unanswered?", "did Omicall miss any calls today?"). Javis checks which sources are connected, calls the right POS / Pancake / Zalo / Omicall tools, and answers with numbers + comparison with the previous period + cause + recommendation, then pushes 3 to 6 metrics into the metrics panel in the left column of the Javis screen. A missing source is named; numbers are never invented. Closed periods are cached in the brain's `05 - Data Cache/`. With several shops, name the shop; without a name Javis uses the default account.
 
 ## Tips
 

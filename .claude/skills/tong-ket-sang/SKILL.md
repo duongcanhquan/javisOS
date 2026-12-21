@@ -1,7 +1,7 @@
 ---
 name: tong-ket-sang
-description: "Tổng kết sáng: email hôm qua, việc cần làm/đã xong, lịch hôm nay và nhắc lịch ngày mai."
-description_en: "Morning brief: yesterday's email, open/done tasks, today's calendar, and tomorrow's advance reminder."
+description: "Tổng kết sáng: mail, lịch, POS, Zalo, Pancake, Omicall nếu đã kết nối. Thiếu nguồn thì nói thiếu."
+description_en: "Morning brief: mail, calendar, plus POS, Zalo, Pancake, Omicall when connected. Missing sources are named."
 group: Năng suất
 ---
 
@@ -16,9 +16,9 @@ Báo cáo nhắc hệ thống mặc định (`chat_id=zalo`) chỉ gửi **Zalo*
 
 ## Chuẩn bị
 
-1. Kiểm tra đã đấu **Gmail** (hoặc Google Workspace) và **Google Calendar** (hoặc Lịch trong Workspace). Thiếu thì nói thẳng thiếu gì, không bịa.
+1. Gọi `javis_connections`. Kiểm tra **Gmail** (hoặc Google Workspace) và **Google Calendar** (hoặc Lịch trong Workspace). Có thêm POS, Pancake hội thoại, Zalo, Omicall, Botcake thì đọc luôn. Thiếu thì nói thẳng thiếu gì, không bịa.
 2. Lấy ngày theo giờ Việt Nam (UTC+7): **hôm qua**, **hôm nay**, **ngày mai**.
-3. Chỉ **đọc**. Không gửi mail, không sửa/xoá sự kiện, không tạo đơn.
+3. Chỉ **đọc**. Không gửi mail, không sửa/xoá sự kiện, không tạo đơn, không gửi tin Zalo/Pancake/Omicall.
 
 ## Cách chạy
 
@@ -26,8 +26,9 @@ Báo cáo nhắc hệ thống mặc định (`chat_id=zalo`) chỉ gửi **Zalo*
 2. **Việc:** từ email + lịch + Tasks/Kanban nếu có - tách **cần làm** và **đã xử lý** (đã trả lời, đã xong, đã huỷ).
 3. **Lịch hôm nay:** sự kiện trong ngày, giờ bắt đầu-kết thúc, địa điểm/link nếu có.
 4. **Lịch ngày mai (remind trước):** sự kiện quan trọng cần chuẩn bị từ hôm nay.
+5. **Vận hành nếu đã kết nối:** làm theo skill `doc-trang-thai` cho POS (doanh thu/đơn hôm qua), Pancake/Zalo (hội thoại chờ), Omicall (cuộc gọi nhỡ, ticket mở).
 
-Thiếu nguồn nào thì ghi rõ "(chưa đấu Gmail/Lịch)" ở đúng mục đó, vẫn trả các mục còn lại.
+Thiếu nguồn nào thì ghi rõ "(chưa đấu …)" ở đúng mục đó, vẫn trả các mục còn lại.
 
 ## Định dạng đầu ra
 
@@ -50,6 +51,11 @@ Viết như tin nhắn ngắn (Telegram/Zalo), tiếng Việt, không bảng, kh
 
 **Nhắc trước · ngày mai**
 - HH:MM - tên sự kiện (hoặc "Ngày mai trống lịch")
+
+**Bán hàng / hội thoại / tổng đài** (chỉ khi đã kết nối)
+- POS: doanh thu và số đơn hôm qua
+- Pancake / Zalo: hội thoại chưa trả lời
+- Omicall: cuộc gọi nhỡ, ticket mở
 
 **Gợi ý 1-3 việc ưu tiên hôm nay**
 - ...

@@ -48,6 +48,25 @@ SKILL_DESC_MAX = 150
 # Số skill tối đa liệt kê trong router. Nhiều hơn → trỏ sang Javis/index.md.
 SKILL_LIST_MAX = 20
 
+# Cửa vào nhóm: luôn được ghim vào router khi không có hint, để việc chung
+# ("làm video", "thiết kế", "nghiên cứu đề án") không rơi vào skill chuyên môn đoán mò.
+# Mỗi slug phải là skill điều phối CÓ luật chọn thật, không phải file chỉ trỏ tên.
+HUB_SKILLS: tuple[str, ...] = (
+    "lam-video",
+    "marketing-hub",
+    "thiet-ke",
+    "nghien-cuu",
+    "phap-che",
+    "tai-chinh",
+    "tao-bai-giang",
+    "noi-dung",
+    "van-hanh",
+    "van-phong",
+    "nang-suat",
+    "javis-builder",
+    "query-wiki",
+)
+
 # Cụm mở đầu sáo rỗng: mọi skill đều mở y hệt nhau nên nó đốt ngân sách ký tự mà không
 # phân biệt được skill nào với skill nào. Cấm ở chỗ ghi.
 _DESC_BOILERPLATE_RE = re.compile(
@@ -307,15 +326,130 @@ _INTENT_BOOSTS: tuple[tuple[tuple[str, ...], str], ...] = (
         ),
         "humanizer",
     ),
+    (
+        (
+            "làm video", "lam video", "tạo video", "tao video", "làm phim", "lam phim",
+            "video giải thích", "video giai thich", "render video", "mp4",
+            "paperdesign", "remotion", "motion graphic",
+        ),
+        "lam-video",
+    ),
+    (
+        (
+            "marketing", "chiến dịch", "chien dich", "quảng cáo", "quang cao",
+            "seo", "copy marketing", "email marketing", "facebook ads",
+        ),
+        "marketing-hub",
+    ),
+    (
+        (
+            "thiết kế", "thiet ke", "landing", "landing page", "giao diện", "giao dien",
+            "ui ", "ux ", "mockup", "infographic", "sơ đồ", "so do", "design file",
+            "file thiết kế", "file thiet ke",
+        ),
+        "thiet-ke",
+    ),
+    (
+        (
+            "nghiên cứu", "nghien cuu", "đề án", "de an", "research",
+            "khảo sát thị trường", "khao sat thi truong", "đào sâu chủ đề",
+        ),
+        "nghien-cuu",
+    ),
+    (
+        (
+            "pháp chế", "phap che", "pháp lý", "phap ly", "hợp đồng", "hop dong",
+            "nghị định", "nghi dinh", "thông tư", "thong tu", "điều khoản", "dieu khoan",
+        ),
+        "phap-che",
+    ),
+    (
+        (
+            "tài chính", "tai chinh", "kế toán", "ke toan", "hóa đơn", "hoa don",
+            "báo cáo tài chính", "bao cao tai chinh", "sổ sách", "so sach",
+            "dòng tiền", "dong tien",
+        ),
+        "tai-chinh",
+    ),
+    (
+        (
+            "bài giảng", "bai giang", "giáo án", "giao an", "bài dạy", "bai day",
+            "khóa học", "khoa hoc",
+        ),
+        "tao-bai-giang",
+    ),
+    (
+        (
+            "nội dung", "noi dung", "viết bài", "viet bai", "tóm tắt video",
+            "tom tat video", "bài phát biểu", "bai phat bieu",
+        ),
+        "noi-dung",
+    ),
+    (
+        (
+            "vận hành", "van hanh", "quy trình", "quy trinh", "sop",
+            "đề xuất hợp tác", "de xuat hop tac",
+        ),
+        "van-hanh",
+    ),
+    (
+        (
+            "file word", "file pdf", "file excel", "docx", "xlsx",
+            "xuất word", "xuat word", "xuất pdf", "xuất excel",
+            "powerpoint file", "file văn phòng", "file van phong",
+        ),
+        "van-phong",
+    ),
+    (
+        (
+            "tổng kết sáng", "tong ket sang", "năng suất", "nang suat",
+            "việc hôm nay", "viec hom nay", "weekly review", "tổng kết tuần",
+        ),
+        "nang-suat",
+    ),
+    (
+        (
+            "tình hình shop", "tinh hinh shop", "trạng thái cửa hàng", "trang thai cua hang",
+            "doanh thu hôm nay", "doanh thu hom nay", "đơn hàng hôm nay", "don hang hom nay",
+            "cuộc gọi nhỡ", "cuoc goi nho", "tin chưa trả lời", "tin chua tra loi",
+            "hội thoại pancake", "hoi thoai pancake", "omicall", "pancake chat",
+            "tồn kho", "ton kho", "ticket omicall",
+        ),
+        "doc-trang-thai",
+    ),
+    (
+        (
+            "tạo skill", "tao skill", "tạo agent", "tao agent", "tạo workflow",
+            "javis-builder", "thêm năng lực", "them nang luc",
+        ),
+        "javis-builder",
+    ),
+    (
+        (
+            "wiki có gì", "trong wiki", "second brain", "query wiki",
+            "tri thức trong", "tri thuc trong",
+        ),
+        "query-wiki",
+    ),
 )
 
 _WORD_RE = re.compile(r"[^\W_]{2,}", re.UNICODE)
 
 
-def pick_for_router(metas: list, hint: str = "", cap: int | None = None) -> list:
-    """Chọn tối đa `cap` skill BẬT để bơm router: ưu tiên khớp `hint`, rồi alphabet.
+def _hub_metas(enabled: list, by_slug: dict) -> list:
+    """Cửa vào đang BẬT, đúng thứ tự HUB_SKILLS."""
+    out = []
+    for slug in HUB_SKILLS:
+        s = by_slug.get(slug)
+        if s is not None:
+            out.append(s)
+    return out
 
-    Không có hint → giữ thứ tự đầu vào (thường alphabet từ list_skills) cắt `cap`.
+
+def pick_for_router(metas: list, hint: str = "", cap: int | None = None) -> list:
+    """Chọn tối đa `cap` skill BẬT để bơm router: ưu tiên khớp `hint`, rồi cửa vào, rồi alphabet.
+
+    Không có hint → ghim cửa vào nhóm trước, rồi mới điền skill còn lại.
     Có hint → cộng điểm từ khoá + INTENT_BOOSTS để skill muộn chữ cái vẫn vào top.
     """
     if cap is None:
@@ -323,11 +457,29 @@ def pick_for_router(metas: list, hint: str = "", cap: int | None = None) -> list
     enabled = [s for s in (metas or []) if s.get("enabled", True)]
     if not enabled:
         return []
+    by_slug = {str(s.get("slug") or ""): s for s in enabled}
     q = (hint or "").strip().lower()
     if not q:
-        return enabled[:cap]
+        out: list = []
+        seen: set[str] = set()
+        for s in _hub_metas(enabled, by_slug):
+            slug = str(s.get("slug") or "")
+            if slug in seen:
+                continue
+            out.append(s)
+            seen.add(slug)
+            if len(out) >= cap:
+                return out
+        for s in enabled:
+            slug = str(s.get("slug") or "")
+            if slug in seen:
+                continue
+            out.append(s)
+            seen.add(slug)
+            if len(out) >= cap:
+                break
+        return out
 
-    by_slug = {str(s.get("slug") or ""): s for s in enabled}
     terms = set(_WORD_RE.findall(q))
     scores: dict[str, int] = {}
 
@@ -363,7 +515,8 @@ def pick_for_router(metas: list, hint: str = "", cap: int | None = None) -> list
         seen.add(slug)
         if len(out) >= cap:
             return out
-    for s in enabled:
+    # Còn chỗ: ưu tiên cửa vào chưa vào danh sách, rồi mới skill alphabet.
+    for s in _hub_metas(enabled, by_slug) + enabled:
         slug = str(s.get("slug") or "")
         if slug in seen:
             continue
@@ -377,6 +530,29 @@ def pick_for_router(metas: list, hint: str = "", cap: int | None = None) -> list
 def intent_router_footer() -> str:
     """Dòng ưu tiên ý định luôn gắn sau danh sách skill (dù skill không nằm trong top N)."""
     return (
+        "CHỌN LỌC SKILL (luôn đúng, mọi lĩnh vực):\n"
+        "- Việc trả lời ngay được thì không nạp skill.\n"
+        "- Việc thuộc nhóm đông skill thì NẠP cửa vào của nhóm trước, làm theo luật chọn "
+        "trong skill đó, rồi mới nạp skill chuyên môn.\n"
+        "- Kết hợp: 1 skill chính làm ra sản phẩm + tối đa 2 skill phụ. Không nạp cả nhóm.\n"
+        "- Mơ hồ về đầu ra (video kiểu gì, landing hay UI, nghiên cứu nhanh hay đề án) thì "
+        "hỏi đúng 1 câu. Thiếu key/máy thì đổi đường còn chạy được, nói rõ thiếu gì.\n"
+        "- Soát sản phẩm với brief trước khi giao.\n"
+        "CỬA VÀO THEO NHÓM:\n"
+        "- video / làm phim / mp4 → `lam-video`.\n"
+        "- marketing / SEO / ads / copy / email MKT → `marketing-hub`.\n"
+        "- thiết kế / landing / UI / sơ đồ / file thiết kế → `thiet-ke`.\n"
+        "- nghiên cứu / đề án / research → `nghien-cuu`.\n"
+        "- pháp chế / hợp đồng / luật / nghị định → `phap-che`.\n"
+        "- tài chính / kế toán / hóa đơn / báo cáo tài chính → `tai-chinh`.\n"
+        "- bài giảng / giáo án → `tao-bai-giang`.\n"
+        "- viết nội dung / tóm tắt / phát biểu → `noi-dung`.\n"
+        "- vận hành / quy trình / SOP → `van-hanh`.\n"
+        "- file Word / PDF / Excel / PowerPoint → `van-phong`.\n"
+        "- tổng kết sáng / việc hôm nay / review tuần → `nang-suat`.\n"
+        "- tình hình shop / doanh thu / POS / Zalo / Pancake / Omicall → `doc-trang-thai`.\n"
+        "- tạo skill / agent / workflow → `javis-builder`.\n"
+        "- hỏi tri thức trong wiki / Second Brain → `query-wiki`.\n"
         "ƯU TIÊN THEO Ý ĐỊNH (luôn đúng, kể cả khi skill không nằm trong danh sách rút gọn trên):\n"
         "- slide / pitch deck / trình chiếu / PDF chiếu / deck HTML / PowerPoint đẹp → "
         "NẠP `slide-wright` rồi làm theo (HTML `exports/slides/<slug>/index.html`; "
@@ -385,7 +561,7 @@ def intent_router_footer() -> str:
         "(và `slide-wright` nếu user muốn chiếu / pitch).\n"
         "- xuất gói PDF/PPTX từ research 01-09 → `xuat-goi-nghien-cuu` "
         "(+ `slide-wright` khi cần deck đẹp).\n"
-        "- nghiên cứu thị trường sâu → `nghien-cuu-thi-truong` / `deep-research`.\n"
+        "- nghiên cứu thị trường sâu → `nghien-cuu` rồi `nghien-cuu-thi-truong` / `deep-research`.\n"
         "- check AI / dấu viết AI / humanize / bớt giọng ChatGPT → NẠP `humanizer` "
         "(detect điểm 0-100 hoặc rewrite; không gọi detector ngoài)."
     )
