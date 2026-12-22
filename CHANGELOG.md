@@ -1,5 +1,9 @@
 # Nhật ký cập nhật
 
+## [0.56.113] - 2026-12-22
+### Sửa
+- **VMOS Store:** danh mục về rồi vẫn mở được. Trước đó trang báo «không vẽ được» khi có gói đã cài bản mới.
+
 ## [0.56.112] - 2026-12-22
 ### Sửa
 - **VMOS Store:** danh mục lấy qua `git.javisos.com`. Trang Kết nối không còn đứng mãi ở «Đang tải danh mục» khi GitHub bị chặn.

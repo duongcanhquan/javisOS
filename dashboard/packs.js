@@ -16,6 +16,13 @@
   // giữa các máy.
   function ic(ten, opt) { return (window.ic ? window.ic(ten, opt) : ""); }
 
+  // Cùng khuôn với các trang dashboard khác: gọi window.t nếu i18n đã nạp, không thì trả khoá.
+  // Thiếu hàm này thì lưới Store ném ReferenceError ngay khi có gói đã cài bản mới, vì băng
+  // "Cập nhật tất cả" gọi tw() lúc vẽ.
+  function tw(k, v) {
+    try { return window.t ? window.t(k, v) : k; } catch (e) { return k; }
+  }
+
   const esc = (s) => (s || "").toString()
     .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
