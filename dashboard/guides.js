@@ -273,6 +273,12 @@
           <li>Một số dịch vụ cần quyền «đọc» trước, quyền «gửi/sửa» sau.</li>
           <li>Lỗi thường gặp: hết hạn đăng nhập → vào lại thẻ đó bấm Kết nối lại.</li>
         </ul>
+        <h4>Quảng cáo</h4>
+        <ul>
+          <li><b>Meta Ads</b>: mở <b>VMOS Store</b>, cài gói Meta Ads, tạo app Meta của bạn, dán App ID và App Secret. Trên VPS phải dán Redirect URI và tên miền từ nút Sao chép. Chỉ đọc số liệu.</li>
+          <li><b>TikTok Ads</b>: cài gói TikTok Ads trong Store, bấm Kết nối, đăng nhập Ads Manager rồi Authorize. Không tạo app, không dán token. Quyền sống khoảng 30 ngày.</li>
+          <li><b>Google Ads</b>: thẻ có sẵn. Tạo OAuth client loại ứng dụng web, bật Google Ads API, xin mức Explorer. Không cần developer token. App còn Testing thì đăng nhập hết hạn sau 7 ngày.</li>
+        </ul>
         <button type="button" class="jv-g-go" data-ggo="mcp" style="margin-top:10px">${ic("plug")} Mở trang Kết nối</button>
       </div>
 

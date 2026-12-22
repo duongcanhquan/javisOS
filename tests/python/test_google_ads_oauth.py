@@ -51,6 +51,8 @@ check("oauth_file trỏ đúng biến môi trường",
 fields = {f["key"]: f for f in (auth.get("fields") or [])}
 check("có ô Client ID + Client Secret", "client_id" in fields and "client_secret" in fields)
 check("giữ ô developer_token", "developer_token" in fields)
+check("developer token không còn bắt buộc", bool(fields.get("developer_token", {}).get("optional")))
+check("hướng dẫn nói không cần developer token", "không cần developer token" in (auth.get("guide") or "").lower())
 check("giữ đường lui dán tay file ADC", bool(fields.get("adc_json", {}).get("optional")))
 
 guide = auth.get("guide") or ""
@@ -74,6 +76,11 @@ cid, err = mcp_store.add_connection("google-ads", {
     "fields": {"client_id": "CID.apps.googleusercontent.com", "client_secret": "GOCSPX-bimat",
                "developer_token": "DEVTOK", "project_id": "du-an-cua-toi"}})
 check("tạo được connection oauth", bool(cid) and not err)
+
+cid_blank, err_blank = mcp_store.add_connection("google-ads", {
+    "label": "không token", "auth": "oauth",
+    "fields": {"client_id": "CID.apps.googleusercontent.com", "client_secret": "GOCSPX-bimat"}})
+check("tạo được connection khi bỏ trống developer token", bool(cid_blank) and not err_blank)
 
 # Giả lập đã đăng nhập xong: nhét refresh_token vào kho oauth y như handle_callback làm.
 _store = oauth_mcp._load()

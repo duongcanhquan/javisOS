@@ -715,8 +715,17 @@
   async function veKho(el, host, lamMoi, loaiDau, timDau) {
     host.innerHTML = '<div class="mp-empty">Đang tải danh mục…</div>';
     let d;
-    try { d = await (await fetch("/packs/store" + (lamMoi ? "?refresh=1" : ""))).json(); }
-    catch (e) { d = { ok: false, error: String(e) }; }
+    const hetGio = new AbortController();
+    const henGio = setTimeout(() => hetGio.abort(), 25000);
+    try {
+      const r = await fetch("/packs/store" + (lamMoi ? "?refresh=1" : ""), { signal: hetGio.signal });
+      d = await r.json();
+    } catch (e) {
+      const huy = e && (e.name === "AbortError" || /abort/i.test(String(e)));
+      d = { ok: false, error: huy
+        ? "Quá 25 giây không nhận được danh mục. Bấm làm mới, hoặc kiểm tra máy chủ có ra được git.javisos.com."
+        : String(e) };
+    } finally { clearTimeout(henGio); }
     if (!d || !d.ok) {
       // Kho không tới được thì KHÔNG phải là hỏng cả trang: cài từ tệp vẫn chạy như thường.
       host.innerHTML = '<div class="mp-empty">Chưa xem được danh mục ('
@@ -729,7 +738,12 @@
     _kho.tim = timDau || "";
     if (loaiDau && LOAI[loaiDau]) _kho.loai = loaiDau;
     _kho.nhom = "Tất cả";
-    veLuoi(el, host);
+    try { veLuoi(el, host); }
+    catch (e) {
+      host.innerHTML = '<div class="mp-empty">Danh mục đã về nhưng không vẽ được ('
+        + esc(String(e)) + ').</div>';
+      return;
+    }
 
     // Danh mục cache 6 giờ ở phía server (`packs_store.TTL`). Với việc TÌM một gói mới thì 6
     // giờ là hợp lý. Với việc BIẾT gói mình đã cài có bản mới chưa thì nó sai một cách im

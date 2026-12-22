@@ -9,10 +9,10 @@ Trang **Kết nối** là nơi bạn "đấu" Javis vào các công cụ bạn �
 > App chỉ còn cài sẵn **Composio**, **bộ Google** (Lịch, Gmail, Drive/Docs, Sheets, Tasks, Keep,
 > Ads, Search Console, NotebookLM), **Zalo**, **Omicall**, **Botcake**, **Substack**, và ô **Tự thêm (nâng cao)**.
 >
-> Mọi dịch vụ khác trong tài liệu này - Pancake POS, Shopify, Meta Ads, Facebook Trang, TikTok
+> Mọi dịch vụ khác trong tài liệu này - Pancake POS, Shopify, Meta Ads, TikTok
 > Ads, Slack, Lark, n8n, Hostinger, Webcake... - vẫn dùng y hệt, chỉ thêm MỘT bước đầu: mở tab
 > **VMOS Store** trên trang Kết nối, tìm dịch vụ, bấm **Cài đặt**. Sau đó nó hiện ở tab
-> **Kết nối sẵn có** và mọi hướng dẫn bên dưới đúng nguyên văn.
+> **Kết nối sẵn có** và mọi hướng dẫn bên dưới đúng nguyên văn. Thẻ Facebook Trang không còn trong Store; hộp thư Fanpage nối ở thẻ Facebook Messenger.
 >
 > Đổi lại: bản cập nhật của một dịch vụ tới thẳng qua kho, không phải chờ bản Javis mới. Nếu bạn
 > đã đấu tài khoản từ trước, trang Kết nối hiện sẵn nút cài lại đúng dịch vụ đó, và cài xong là
@@ -155,17 +155,17 @@ Tương tự với engine ChatGPT (Codex): MCP bạn đã đăng ký thẳng tro
 
 Cả 3 mặc định ở mức **Chỉ đọc** - Javis xem báo cáo, phân tích chi phí/hiệu quả nhưng không đụng được vào chiến dịch.
 
-- **Meta Ads (Facebook & Instagram)** có HAI kết nối trong kho, chọn 1:
-  - **Meta Ads (MCP chính chủ)**: MCP hosted của Meta. Hiện đang beta GIỚI HẠN: Meta chỉ cho vài ứng dụng được cấp phép sẵn (trợ lý ChatGPT/Claude/Perplexity) kết nối và đã tắt tự đăng ký, nên Javis - và cả công cụ khác - CHƯA nối tự phục vụ được. Không phải lỗi máy bạn; chờ Meta mở thêm theo tài khoản. Xem chi tiết bên dưới.
-  - **Meta Ads (tự tạo app - Graph API)**: cách CHẠY ĐƯỢC ngay hôm nay (giống Composio/byadsco dùng) - Javis gọi thẳng Marketing API của Meta bằng một Facebook App do BẠN tạo. CHỈ ĐỌC số liệu, không tiêu tiền. Hướng dẫn tạo app ở mục bên dưới.
-- **Google Ads**: MCP chính chủ của Google, thuần chỉ đọc (truy vấn số liệu GAQL: chiến dịch, chi phí, chuyển đổi, từ khoá). Cài đặt kỹ thuật nhất trong kho, cần bốn thứ: developer token (lấy trong Google Ads API Center của tài khoản quản lý MCC, mức Explorer là đủ để đọc), một project Google Cloud đã bật Google Ads API, một OAuth client ID loại **"Ứng dụng web"**, và trong client đó phải thêm URI chuyển hướng `http://localhost:7777/connect/oauth/callback` (chạy trên VPS thì thêm cả `https://<tên-miền>/connect/oauth/callback`). Điền xong bấm nút đăng nhập trên giao diện là trình duyệt mở cho bạn cấp quyền - **Javis tự dựng file đăng nhập, KHÔNG cần cài Google Cloud CLI và không phải chạy lệnh nào**. Ai đã tự chạy `gcloud` trước đó rồi thì dán thẳng nội dung file `application_default_credentials.json` vào ô cuối cho nhanh. Chạy ads qua agency/MCC thì điền thêm ID tài khoản quản lý. Gặp cảnh báo "ứng dụng chưa được xác minh" thì bấm Nâng cao > Tiếp tục, vì đây là app của chính bạn.
-- **TikTok Ads**: TikTok chưa mở MCP chính chủ (mới công bố tại TikTok World 5/2026), nên Javis dùng server cộng đồng chạy trên Marketing API chính thức - thuần chỉ đọc (tài khoản, chiến dịch, báo cáo). Tạo app Marketing API tại business-api.tiktok.com, lấy App ID + Secret + Access Token dán vào. Khi TikTok mở bản chính chủ sẽ thay trong kho.
+Thẻ Facebook Ads và TikTok Ads **không gắn sẵn trong app**. Mở **VMOS Store**, cài gói, rồi mới bấm Kết nối trên trang Kết nối. Store kẹt ở "Đang tải danh mục" là máy chủ chưa lấy được file danh mục. Bản này lấy danh mục qua `git.javisos.com` thay vì `raw.githubusercontent.com`.
 
-Google Ads và TikTok Ads chạy local qua công cụ `uv` - máy chạy Javis cần cài một lần: `winget install astral-sh.uv` (Windows) hoặc xem docs.astral.sh/uv. Riêng **Google Ads cần thêm Git** trên máy chạy Javis, vì `uvx` tải server thẳng từ GitHub. Thiếu Git là kết nối chết ngay, dù `uv` đã có.
+- **Meta Ads (Facebook & Instagram)**: gói `javis.meta-ads-graph` trong Store. Cách chạy được hôm nay là app Meta của chính bạn, Javis gọi Marketing API (Graph API). MCP hosted của Meta vẫn chỉ mở cho vài ứng dụng được cấp phép sẵn (ChatGPT, Claude, Perplexity) và đã tắt tự đăng ký, nên không có thẻ "MCP chính chủ" để bấm. Chỉ đọc, không tạo chiến dịch, không tiêu tiền. Các bước tạo app ở mục dưới.
+- **TikTok Ads**: gói `javis.tiktok-ads` trong Store. Đây là MCP chính chủ của TikTok for Business (`business-api.tiktok.com`), đăng nhập một chạm: bấm **Kết nối**, đăng nhập Ads Manager, xem quyền, bấm Authorize. Không tạo app developer, không dán App ID hay token, không cần `uv`. Quyền sống khoảng 30 ngày. Hết hạn thì bấm Kết nối lại bằng đúng tài khoản đó. Bản cũ từng dán App ID, Secret và Access Token thì cũng chỉ cần Kết nối lại một lần. Mặc định **Chỉ đọc**. Tạo, sửa, bật tắt chiến dịch và đổi ngân sách tiêu tiền thật, chỉ chạy ở mức **Toàn quyền**.
+- **Google Ads**: thẻ này gắn sẵn trong app, không phải cài từ Store. MCP chính chủ của Google. Cần một project Google Cloud đã bật Google Ads API, mức truy cập **Explorer** (mức Test chỉ đọc được tài khoản thử), và một OAuth client loại **"Ứng dụng web"** có URI chuyển hướng `http://localhost:7777/connect/oauth/callback` (VPS thì thêm `https://<tên-miền>/connect/oauth/callback`). **Không cần developer token và không cần tài khoản quản lý MCC.** Ô developer token chỉ dành cho ai còn token cũ. Điền Client ID và Client Secret rồi bấm đăng nhập. **Javis tự dựng file đăng nhập, không cần Google Cloud CLI và không phải chạy lệnh nào.** App còn ở Testing thì Google thu hồi đăng nhập sau 7 ngày: đăng nhập lại, hoặc Publish app. Chạy ads qua agency/MCC thì điền thêm ID tài khoản quản lý. Cảnh báo "ứng dụng chưa được xác minh" thì bấm Nâng cao > Tiếp tục.
+
+Google Ads chạy local qua `uv` (`uvx google-ads-mcp`, lấy từ PyPI). Máy chạy Javis cần cài `uv` một lần. Không cần Git. TikTok Ads không thuộc nhóm này.
 
 #### Kết nối Meta Ads qua Graph API (tự tạo Facebook App) - làm 1 lần, ~10 phút
 
-Đây là con đường tự phục vụ chạy được ngay, không phụ thuộc beta MCP của Meta. Bạn tạo một Facebook App của riêng mình, Javis dùng nó để đọc số liệu ad account của bạn. Vì app do chính bạn làm và giữ ở chế độ thử nghiệm, bạn tự cấp được quyền đọc mà KHÔNG cần Meta duyệt.
+Cài gói **Meta Ads (Facebook & Instagram)** từ VMOS Store trước. Đây là con đường tự phục vụ chạy được ngay, không phụ thuộc beta MCP của Meta. Bạn tạo một Facebook App của riêng mình, Javis dùng nó để đọc số liệu ad account của bạn. Vì app do chính bạn làm và giữ ở chế độ thử nghiệm, bạn tự cấp được quyền đọc mà KHÔNG cần Meta duyệt.
 
 **Trước khi bắt đầu: xem bạn đang dùng giao diện nào.** Meta đang chuyển dần trang quản lý ứng dụng sang bản mới, nên hai người mở cùng lúc có thể thấy hai kiểu menu khác nhau. Nhìn **cột trái** trong trang app:
 
@@ -195,9 +195,9 @@ Về thời hạn: token Facebook sống khoảng 60 ngày, Javis tự gia hạn
 
 ### 5b. Kết nối Facebook Trang và Theo dõi Facebook
 
-Hai kết nối này nằm ở nhóm **Mạng xã hội** trong Kho, khác hẳn nhau về mục đích:
+Hai kết nối này khác hẳn nhau về mục đích. Theo dõi Facebook vẫn nằm ở nhóm **Mạng xã hội** trong Kho.
 
-- **Facebook Trang (tự tạo app - Graph API)**: quản lý Trang/Fanpage của CHÍNH bạn. Chỉ đọc thì xem danh sách Trang, bài và bình luận; nâng Toàn quyền thì đăng bài chữ, ảnh, album nhiều ảnh, video, sửa bài đã đăng, trả lời và xoá bình luận. Cách đấu giống hệt Meta Ads (Graph API) ở trên và **dùng lại được đúng Facebook App đó** - vẫn phải bật thêm quyền Trang. Khi Facebook hỏi quyền, nhớ TICK chọn các Trang. Mặc định **Chỉ đọc**; xoá bài là không hoàn tác được (Trang không có thùng rác) nên chỉ nâng Toàn quyền khi thật sự cần Javis đăng bài.
+- **Facebook Trang**: kho hiện không còn gói này. Máy đã cài từ trước vẫn dùng như cũ: chỉ đọc thì xem danh sách Trang, bài và bình luận; nâng Toàn quyền thì đăng bài và trả lời bình luận. Hộp thư Fanpage mới thì nối ở thẻ **Facebook Messenger** trên trang Kết nối ([31 - Messenger](31-messenger.md)).
 - **Theo dõi Facebook (Apify)**: theo dõi Trang và Nhóm **công khai** của người khác để tìm bài viral, trả về số share/react/bình luận để lọc bài hot. Điểm quan trọng: nó quét qua dịch vụ Apify chứ KHÔNG dùng tài khoản Facebook cá nhân của bạn, nên không lo bị khoá và chạy tốt trên VPS 24/7. Cách đấu: đăng ký apify.com, vào Console > Settings > API & Integrations copy "Personal API token", dán vào. Chi phí tính theo lượt quét, khoảng 2.6 USD cho 1000 bài. Kết nối này **chỉ đọc**, không có đường ghi. Nhóm KÍN chưa hỗ trợ (sẽ cần thêm cookie).
 
 ### 5c. Các kết nối còn lại trong kho
@@ -265,7 +265,8 @@ Hỏi trực tiếp trong chat ("hôm nay bán được bao nhiêu, so hôm qua 
 - **Facebook báo "Không thể tải URL - Miền của URL này không được đưa vào miền của ứng dụng"**: thiếu Miền ứng dụng. Vào Cài đặt ứng dụng > Thông tin cơ bản > ô "Miền ứng dụng", dán tên miền trần (không https, không dấu /) - có sẵn ô Sao chép trong hộp thoại Kết nối - rồi bấm "Lưu thay đổi" ở cuối trang.
 - **Dán key báo "Key chưa đúng hoặc chưa đủ quyền"**: tạo lại API key trong dịch vụ, dán lại. Với Pancake kiểm tra key thuộc đúng cửa hàng.
 - **Zalo báo "Cần cài Node.js 20+"**: cài Node.js từ nodejs.org rồi thử lại.
-- **Google Ads / TikTok Ads báo không kết nối được**: kiểm tra máy đã cài `uv` chưa (`winget install astral-sh.uv`). Riêng **Google Ads phải có cả Git** vì `uvx` kéo server từ GitHub - máy thiếu Git thì có `uv` cũng chết. Lần kết nối đầu phải tải gói nên có thể chậm - bấm Test lại sau 1-2 phút.
+- **Google Ads báo không kết nối được**: kiểm tra máy đã cài `uv` chưa (`winget install astral-sh.uv`). Server lấy từ PyPI, không cần Git. Không điền developer token cũng được. Lần kết nối đầu phải tải gói nên có thể chậm - bấm Test lại sau 1-2 phút. App Google còn ở Testing thì đăng nhập hết hạn sau 7 ngày.
+- **TikTok Ads**: không tạo app và không dán token. Cài gói TikTok Ads trong VMOS Store, bấm Kết nối, đăng nhập TikTok for Business rồi Authorize. Hết 30 ngày thì Kết nối lại. Bản cũ dán App ID cũng Kết nối lại một lần là đủ.
 - **Meta Ads (MCP chính chủ) báo "chưa cho kết nối tự phục vụ / DCR"**: đúng thực tế, không phải lỗi máy bạn - MCP hosted của Meta đang beta, chỉ nhận vài ứng dụng được Meta cấp phép sẵn. Muốn đọc số liệu ngay thì dùng kết nối **Meta Ads (tự tạo app - Graph API)** ở trên.
 - **Meta Ads (Graph API) báo "Facebook từ chối / redirect_uri"**: kiểm tra theo nơi cài. Chạy trên **máy cá nhân**: (1) app đang ở chế độ Development - đây là thứ khiến localhost được chấp nhận, rời khỏi Development là hỏng ngay; (2) Javis mở bằng địa chỉ `localhost` chứ không phải 127.0.0.1; (3) App ID + App Secret dán đúng. Chạy trên **VPS/tên miền**: kiểm tra ô Valid OAuth Redirect URIs đã điền đúng địa chỉ **https** của bạn, khớp từng ký tự kể cả đường dẫn `/connect/oauth/callback`.
 - **Không điền được localhost vào ô "URI chuyển hướng OAuth hợp lệ"**: đúng như vậy, không phải lỗi. App ở Chế độ phát triển thì Meta tự cho phép localhost và chặn không cho thêm tay, có chú thích ngay cạnh ô. Bỏ qua ô đó và đi tiếp; chỉ bản chạy trên VPS/tên miền mới phải điền.

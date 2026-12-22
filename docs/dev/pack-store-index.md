@@ -7,9 +7,10 @@ cơ sở dữ liệu, không có tài khoản. Sửa file đó là kho đổi.
 gói, kiểm, hỏi, cài, gỡ sạch) nằm ở `server/pack_install.py` và nó không quan tâm gói đến từ
 đâu. Cài từ kho đi qua **đúng** màn hình xác nhận như kéo một tệp `.zip` vào.
 
-Kho nằm ở **REPO RIÊNG**: [blogminhquy/javis-store](https://github.com/blogminhquy/javis-store),
-Javis đọc `index.json` ở đó qua `raw.githubusercontent.com`. Người dùng đổi sang kho khác được ở
-`settings.json` khoá `packs.store_url`.
+Kho nằm ở **REPO RIÊNG**: [blogminhquy/javis-store](https://github.com/blogminhquy/javis-store).
+Javis đọc `index.json` qua `https://git.javisos.com/javis-store/raw/index.json` (phía sau vẫn là
+repo đó; `raw.githubusercontent.com` hay bị chặn trên VPS). Người dùng đổi sang kho khác được ở
+`settings.json` khoá `packs.store_url`. URL GitHub cũ đã lưu được đổi về địa chỉ này.
 
 Tách repo là điểm mấu chốt của cả tầng này, không phải chuyện gọn gàng. Hai thứ nó mở ra:
 

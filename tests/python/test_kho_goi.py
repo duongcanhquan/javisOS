@@ -227,8 +227,22 @@ check("kho hỏng KHÔNG làm hỏng phần gói đã cài",
 check("kho mặc định trỏ sang repo riêng, không phải repo Javis OS",
       "javis-store" in packs_store.STORE_MAC_DINH
       and "javis-os" not in packs_store.STORE_MAC_DINH)
-check("và đọc qua raw.githubusercontent (không phải trang HTML của GitHub)",
-      packs_store.STORE_MAC_DINH.startswith("https://raw.githubusercontent.com/"))
+check("và đọc qua git.javisos.com (raw.githubusercontent hay treo trên VPS)",
+      packs_store.STORE_MAC_DINH == "https://git.javisos.com/javis-store/raw/index.json")
+check("URL GitHub cũ vẫn được nhận ra để khỏi kẹt",
+      "https://raw.githubusercontent.com/blogminhquy/javis-store/main/index.json"
+      in packs_store.LEGACY_STORE_URLS)
+import config as cfgmod
+_cu_doc = cfgmod.read_settings
+try:
+    cfgmod.read_settings = lambda: {"packs": {"store_url": packs_store.LEGACY_STORE_URLS[0]}}
+    check("cài đặt còn URL GitHub cũ thì đọc kho mới",
+          packs_store.url_kho() == packs_store.STORE_MAC_DINH)
+    cfgmod.read_settings = lambda: {"packs": {"store_url": "https://example.com/index.json"}}
+    check("kho tự đặt thì giữ nguyên địa chỉ",
+          packs_store.url_kho() == "https://example.com/index.json")
+finally:
+    cfgmod.read_settings = _cu_doc
 
 idx = json.loads((ROOT / "system" / "pack-index.json").read_text(encoding="utf-8"))
 check("repo có sẵn tệp danh mục", idx.get("format") == "javis-pack-index")

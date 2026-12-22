@@ -1,5 +1,11 @@
 # Nhật ký cập nhật
 
+## [0.56.112] - 2026-12-22
+### Sửa
+- **VMOS Store:** danh mục lấy qua `git.javisos.com`. Trang Kết nối không còn đứng mãi ở «Đang tải danh mục» khi GitHub bị chặn.
+- **Meta Ads và TikTok Ads:** hướng dẫn theo gói Store hiện tại. Meta vẫn tự tạo app. TikTok bấm Kết nối, đăng nhập Ads Manager, không dán token.
+- **Google Ads:** không còn bắt developer token. Cần Google Cloud, mức Explorer và OAuth client loại ứng dụng web.
+
 ## [0.56.111] - 2026-12-21
 ### Mới
 - **Chọn skill theo nhóm:** hỏi video, thiết kế, nghiên cứu, pháp chế… thì Javis vào cửa nhóm trước, chọn 1 skill chính và tối đa 2 skill phụ, không nhảy lung tung giữa hàng chục skill giống nhau.
