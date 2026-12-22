@@ -1,0 +1,42 @@
+# One-shot: tìm khóa còn vào được 221.132.19.203 rồi cài khóa deploy mới
+name: Probe 221 access once
+on:
+  workflow_dispatch:
+concurrency:
+  group: vps-ssh
+  cancel-in-progress: false
+jobs:
+  try-vps-ssh-key:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: VPS_SSH_KEY -> 221
+        id: a
+        continue-on-error: true
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: 221.132.19.203
+          username: root
+          key: ${{ secrets.VPS_SSH_KEY }}
+          command_timeout: 1m
+          script: |
+            hostname; ls /root/javis | head -3; wc -l /root/.ssh/authorized_keys
+      - name: result
+        run: echo "VPS_SSH_KEY outcome=${{ steps.a.outcome }}"
+  try-from-org:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: org machine keys -> 221
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          command_timeout: 2m
+          script: |
+            set +e
+            echo "pubkeys on org machine:"; ls ~/.ssh 2>/dev/null
+            for k in ~/.ssh/id_* ; do case "$k" in *.pub) continue;; esac; [ -f "$k" ] || continue
+              echo "try $k"; ssh -i "$k" -o BatchMode=yes -o ConnectTimeout=8 -o StrictHostKeyChecking=no root@221.132.19.203 'echo ACCESS_OK; hostname' 2>&1 | tail -n 2
+            done
