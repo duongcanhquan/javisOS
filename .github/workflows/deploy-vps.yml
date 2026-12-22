@@ -95,7 +95,7 @@ jobs:
             # Hot path: pull javis + up + health. Không seed/optimize/antigravity/HTĐT.
             bash scripts/vps-deploy.sh
 
-  # Hai VPS cài kiểu kéo image, thư mục /root/javis, không có tenant.
+  # VPS 221.132.19.203 cài kiểu kéo image, thư mục /root/javis, không có tenant.
   # Không chạy vps-deploy.sh (script đó dành cho máy tenant và có sửa domain).
   deploy-standalone:
     name: Deploy standalone VPS
@@ -104,7 +104,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        host: [221.132.19.203, 62.84.177.39]
+        host: [221.132.19.203]
     steps:
       - name: Pull latest image over SSH
         uses: appleboy/ssh-action@v1.2.0
@@ -140,3 +140,31 @@ jobs:
               docker logs javis --tail 60 || true
               exit 1
             fi
+
+  # VPS H2Q (Contabo 62.84.177.39): manager + tenant (troly, antoan) tại /root/javis-manager.
+  # Dùng sync-tenant-images-vps.sh (image GHCR public, giữ volume, bỏ qua tenant protected).
+  deploy-h2q:
+    name: Deploy H2Q VPS (62.84.177.39)
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Upload sync script
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: 62.84.177.39
+          username: root
+          key: ${{ secrets.VPS_H2Q_SSH_KEY }}
+          source: "scripts/sync-tenant-images-vps.sh"
+          target: "/tmp/javis-sync-tenant/"
+      - name: Sync image + tenants over SSH
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: 62.84.177.39
+          username: root
+          key: ${{ secrets.VPS_H2Q_SSH_KEY }}
+          command_timeout: 30m
+          script: |
+            set -euo pipefail
+            export JAVIS_IMAGE=ghcr.io/duongcanhquan/javisos:latest
+            bash /tmp/javis-sync-tenant/scripts/sync-tenant-images-vps.sh
