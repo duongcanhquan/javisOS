@@ -1,0 +1,26 @@
+# One-shot: đưa tenant long về 1GiB RAM (theo yêu cầu), giữ nguyên CPU
+name: Reset tenant long mem once
+on:
+  workflow_dispatch:
+concurrency:
+  group: vps-ssh
+  cancel-in-progress: false
+jobs:
+  reset:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Reset long to 1GiB
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          command_timeout: 3m
+          script: |
+            set +e
+            C=javis-long
+            docker inspect $C --format 'TRUOC cpus={{.HostConfig.NanoCpus}} mem={{.HostConfig.Memory}} swap={{.HostConfig.MemorySwap}} status={{.State.Status}}'
+            docker update --memory 1g --memory-swap 1g $C
+            docker inspect $C --format 'SAU cpus={{.HostConfig.NanoCpus}} mem={{.HostConfig.Memory}} swap={{.HostConfig.MemorySwap}} status={{.State.Status}} restarts={{.RestartCount}}'
+            docker stats --no-stream --format '{{.Name}} cpu={{.CPUPerc}} mem={{.MemUsage}}' $C
