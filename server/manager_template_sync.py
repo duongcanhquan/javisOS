@@ -30,6 +30,19 @@ MANIFEST_REL = Path(".javis") / "manager-manifest.json"
 TEMPLATE_SUBDIRS = ("agents", "workflows", "skills")
 BRAIN_NAME = os.environ.get("JAVIS_TEMPLATE_BRAIN", "Brain Default")
 
+# Tên brain được nối vào chuỗi `sh -c` và mã `python -c` chạy trong container, nên chỉ nhận ký tự
+# vô hại. Khoảng trắng và chữ có dấu vẫn được ("Brain Default"); dấu nháy, `$`, backtick,
+# gạch chéo ngược, `;`, `&`, `|`, `<`, `>`, xuống dòng và `..` thì bị từ chối.
+_BRAIN_NAME_CAM = re.compile(r"""["'`$\\;&|<>\r\n\x00]""")
+
+
+def _loi_ten_brain(brain: str) -> str:
+    """Chuỗi lỗi nếu tên brain không an toàn để nối vào lệnh shell; rỗng nếu hợp lệ."""
+    b = str(brain or "")
+    if not b.strip() or "/" in b or ".." in b or _BRAIN_NAME_CAM.search(b):
+        return f"Tên brain không hợp lệ: {b[:60]!r}"
+    return ""
+
 _SKIP_DIR_NAMES = frozenset({
     "node_modules", ".git", "__pycache__", ".venv", "venv", ".tox", "dist", "build",
 })
@@ -435,6 +448,9 @@ def sync_via_docker(
     tenants: Optional[list[str]] = None,
 ) -> dict[str, Any]:
     """Pack template từ manager, apply vào từng tenant qua docker cp."""
+    loi_brain = _loi_ten_brain(brain)
+    if loi_brain:
+        return {"ok": False, "error": loi_brain}
     if not docker_ok():
         return {"ok": False, "error": "docker không dùng được trên máy này"}
 
@@ -484,7 +500,9 @@ def sync_via_docker(
         src_unpacked = td_path / "src"
         src_unpacked.mkdir()
         with tarfile.open(tgz, "r:gz") as tar:
-            tar.extractall(src_unpacked)
+            # filter="data": chặn đường dẫn tuyệt đối, `..`, symlink thoát thư mục đích, file thiết bị.
+            # Image server là python:3.12-slim nên luôn có filter.
+            tar.extractall(src_unpacked, filter="data")
 
         for name in targets:
             try:
@@ -520,6 +538,9 @@ def promote_via_docker(
     dry_run: bool = False,
 ) -> dict[str, Any]:
     """Copy agents/workflows/skills từ source → manager (force)."""
+    loi_brain = _loi_ten_brain(brain)
+    if loi_brain:
+        return {"ok": False, "error": loi_brain}
     if not docker_ok():
         return {"ok": False, "error": "docker không dùng được"}
 

@@ -2710,10 +2710,13 @@ async def anthropic_chat_with_mcp(api_key, model, messages, reasoning, mcp_tools
             except Exception:
                 yield {"type": "error", "content": "Anthropic trả về không phải JSON."}
                 return
-            _u = data.get("usage") or {}   # cộng dồn token mọi vòng tool
-            usage_in += ((_u.get("input_tokens") or 0) + (_u.get("cache_read_input_tokens") or 0)
-                         + (_u.get("cache_creation_input_tokens") or 0))
-            usage_out += _u.get("output_tokens") or 0
+            # KHÔNG đặt tên biến này là `_u`: gán `_u` ở đây biến nó thành biến cục bộ của CẢ hàm,
+            # khiến lời gọi `_u("anthropic-api", ...)` (hàm dựng URL) ở đầu vòng ném
+            # UnboundLocalError và đường anthropic-api + tool luôn báo "Anthropic lỗi".
+            _usage = data.get("usage") or {}   # cộng dồn token mọi vòng tool
+            usage_in += ((_usage.get("input_tokens") or 0) + (_usage.get("cache_read_input_tokens") or 0)
+                         + (_usage.get("cache_creation_input_tokens") or 0))
+            usage_out += _usage.get("output_tokens") or 0
             blocks = data.get("content") or []
             tool_uses = [b for b in blocks if b.get("type") == "tool_use"]
             if tool_uses and data.get("stop_reason") == "tool_use":
