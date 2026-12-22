@@ -1,6 +1,6 @@
 # One-shot: tối ưu tiết kiệm trên MỌI VPS Javis
 # - Org (VPS_HOST): reclaim RAM tenant + free disk + cài LeanCTX host
-# - Standalone (2 máy): free disk an toàn + cài LeanCTX host
+# - Standalone (2 máy: 221.132.19.203 và 62.84.177.39): free disk an toàn + cài LeanCTX host
 # Không dùng SCP (hay lỗi path / handshake). Script lấy từ raw main.
 # bump: 2026-11-02T10:20Z compress_gate set+e + pin script SHA
 name: Optimize fleet once
@@ -80,7 +80,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        host: [221.132.19.203, 221.132.19.197]
+        host: [221.132.19.203, 62.84.177.39]
     steps:
       - name: Optimize standalone
         uses: appleboy/ssh-action@v1.2.0

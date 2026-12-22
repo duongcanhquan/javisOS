@@ -4,7 +4,12 @@
 #   VPS_USER          root
 #   VPS_SSH_KEY       private key (nội dung file id_ed25519 deploy)
 #   VPS_DIR           ~/javis-os  (tuỳ chọn)
-#   VPS_STANDALONE_SSH_KEY   khóa riêng cho 2 VPS không tenant (/root/javis)
+#   VPS_STANDALONE_SSH_KEY   khóa riêng cho VPS không tenant (/root/javis)
+# Bản mới phải lên đủ 3 VPS đang chạy:
+#   1) máy tổ chức = secret VPS_HOST
+#   2) 221.132.19.203
+#   3) 62.84.177.39  (Contabo)
+# 221.132.19.197 đã ngưng dùng, không deploy nữa.
 name: Deploy Javis to VPS
 
 on:
@@ -99,7 +104,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        host: [221.132.19.203, 221.132.19.197]
+        host: [221.132.19.203, 62.84.177.39]
     steps:
       - name: Pull latest image over SSH
         uses: appleboy/ssh-action@v1.2.0
