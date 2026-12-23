@@ -972,6 +972,18 @@ def _gan_tai_khoan(fn, account_id: str, vi_tri_meta: int):
     return _boc
 
 
+def _luu_phien_bot(bot_id: str, cfg: dict, kenh: str):
+    async def _fn(chat, text, role="assistant"):
+        import main
+        cid = str(chat or "").strip()
+        if not cid:
+            return ""
+        key = f"bot:{bot_id}:{cid}"
+        brain = (cfg or {}).get("brain")
+        return await main._luu_tin_kenh_ngoai(key, text, role, brain)
+    return _fn
+
+
 def start_bot(bot_id: str) -> tuple[bool, str]:
     """Bật một bot: MỖI tài khoản kênh của nó một poller. Đã chạy thì khởi động LẠI."""
     cfg = chatbot_store.get_bot(bot_id)
@@ -1013,6 +1025,7 @@ def start_bot(bot_id: str) -> tuple[bool, str]:
             **chung,
         )
         tb.account_id = aid
+        tb.luu_phien_fn = _luu_phien_bot(bot_id, cfg, kenh)
         tb.start()
         pollers[aid] = tb
     if not pollers:

@@ -451,10 +451,16 @@ async def _bao_cong(viec: dict) -> None:
                 payload = {"chat_id": cid, "text": text}
                 if nut:
                     payload["reply_markup"] = nut
-                await c.post(
+                r = await c.post(
                     f"https://api.telegram.org/bot{tg['token']}/sendMessage",
                     json=payload,
                 )
+                try:
+                    if (r.json() if r.content else {}).get("ok"):
+                        import main
+                        await main._luu_tin_telegram_chu(cid, text)
+                except Exception:
+                    pass
     except Exception:
         return
 

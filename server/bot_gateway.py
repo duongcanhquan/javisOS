@@ -12,8 +12,34 @@ nào. Mỗi lớp kênh tự lo `_send`, `_handle_turn`, `_loop` và cách bóc 
 from __future__ import annotations
 
 import asyncio
+import contextvars
+import inspect
 import re
 import sys
+
+# Lượt chat đã được _tg_answer ghi vào kho phiên thì lần _send ngay sau đó không ghi lại.
+_LUOT_GUI = contextvars.ContextVar("javis_luot_gui", default=None)
+
+
+def mo_luot_gui():
+    """Mở một lượt gửi. _tg_answer đánh dấu nếu nó đã tự ghi câu trả lời."""
+    box = {"da_luu": False}
+    _LUOT_GUI.set(box)
+    return box
+
+
+def danh_dau_da_luu():
+    box = _LUOT_GUI.get()
+    if isinstance(box, dict):
+        box["da_luu"] = True
+
+
+def lay_da_luu() -> bool:
+    box = _LUOT_GUI.get()
+    if isinstance(box, dict) and box.get("da_luu"):
+        box["da_luu"] = False
+        return True
+    return False
 
 # ---- Dòng vết công cụ ----------------------------------------------------------------
 MAX_VET_TOOL = 6        # số tên công cụ hiện trên dòng vết, dư thì gộp thành "+n"
@@ -76,9 +102,26 @@ class HangLuot:
     `_cho`, `_stop`.
     """
 
+    luu_phien_fn = None   # async (chat, text, role) -> None; chỉ bot chủ được gắn
+
     def _busy(self, chat):
         t = self._current.get(chat)
         return bool(t and not t.done())
+
+    async def _ghi_phien_ngoai(self, chat, text, role="assistant"):
+        """Ghi tin đi thẳng ra kênh vào phiên hội thoại để Web đọc lại được."""
+        fn = getattr(self, "luu_phien_fn", None)
+        body = str(text or "").strip()
+        if not fn or not body:
+            return
+        if role == "assistant" and lay_da_luu():
+            return
+        try:
+            r = fn(chat, body, role)
+            if inspect.isawaitable(r):
+                await r
+        except Exception as e:
+            print(f"[luu phien kenh] {type(e).__name__}: {e}", file=sys.stderr)
 
     async def _dispatch(self, client, chat, text, meta=None):
         # Lệnh bắt đầu bằng /
@@ -100,11 +143,13 @@ class HangLuot:
                 # Chế độ người thật không có câu mặc định: "⏹ Đã dừng." là tiếng của máy. Bot
                 # chuyên trách vẫn nói được, nhưng bằng câu do command_fn của nó soạn.
                 mac_dinh = "" if self.giau_trang_thai else "⏹ Đã dừng."
+                await self._ghi_phien_ngoai(chat, text, "user")
                 await self._send(client, chat, (res or {}).get("reply", mac_dinh))
                 return
             if self.command_fn:
                 res = await self.command_fn(cmd, arg, chat, meta)
                 if res and "reply" in res:
+                    await self._ghi_phien_ngoai(chat, text, "user")
                     await self._send(client, chat, res["reply"], res.get("reply_markup"))
                     return
                 if res and "ask" in res:
@@ -128,6 +173,7 @@ class HangLuot:
             if chan is not None:
                 loi_nhan = str((chan or {}).get("reply") or "")
                 if loi_nhan:
+                    await self._ghi_phien_ngoai(chat, text, "user")
                     await self._send(client, chat, loi_nhan)
                 return
         # Tin thường → chạy nền. Tuần tự THEO CHAT: chỉ chặn nếu chính chat này đang bận.
@@ -137,6 +183,7 @@ class HangLuot:
                 # chứ không quay ra nói "đang xử lý câu trước". Gộp vào lượt kế tiếp.
                 self._xep_hang(chat, text, meta)
             else:
+                await self._ghi_phien_ngoai(chat, text, "user")
                 await self._send(client, chat,
                                  "⏳ Đang xử lý câu trước. Gửi /stop để dừng rồi hỏi lại.")
             return

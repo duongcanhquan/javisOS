@@ -223,6 +223,7 @@ class MessengerBot(HangLuot):
         if not str(text or "").strip() and self.giau_trang_thai:
             return
         text = md_to_plain(text or localefmt.chu("(không có nội dung)", "(no content)"))
+        await self._ghi_phien_ngoai(chat, text, "assistant")
         for chunk in _chunks(text):
             d = await self._send_one(client, chat, chunk)
             if not d.get("ok"):
@@ -423,6 +424,8 @@ class MessengerBot(HangLuot):
             await self._action(client, chat, "typing_on")
 
     async def _handle_turn(self, client, chat, text, meta=None):
+        from bot_gateway import mo_luot_gui
+        mo_luot_gui()
         files = []
         tools = []
         t0 = time.monotonic()
@@ -455,6 +458,9 @@ class MessengerBot(HangLuot):
                 reply = ((str(reply or "").rstrip() + "\n\n") if str(reply or "").strip() else "") + trail
             if str(reply or "").strip() or not files:
                 await self._send(client, chat, reply)
+            else:
+                from bot_gateway import lay_da_luu
+                lay_da_luu()
             for f in files:
                 fpath, fcap = (f.get("path"), f.get("caption", "")) if isinstance(f, dict) else (f, "")
                 ok, err = await self.send_file(fpath, fcap, chat=chat)

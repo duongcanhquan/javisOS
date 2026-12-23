@@ -267,6 +267,92 @@ if do_turn is not None:
     check("_do_turn KHÔNG còn tự gọi log_conversation thẳng", "log_conversation" not in goi)
     check("_do_turn KHÔNG còn tự gọi auto_title thẳng", "auto_title" not in goi)
 
+# ================================================================
+# 5. Lượt lỗi dạng chuỗi và tin gửi thẳng Bot API cũng phải lên Web
+# ================================================================
+kho4, _u4, nhat_ky4, hoc4 = lap_gia("gemini", "api", "k", "gemini")
+_engine_that = main._tg_answer_engine
+
+
+async def _loi_chuoi(*a, **k):
+    return "⚠ Gemini 503: service unavailable"
+
+
+main._tg_answer_engine = _loi_chuoi
+try:
+    kq4 = asyncio.run(main._tg_answer("hỏi lúc lỗi", {"chat_id": "321"}))
+finally:
+    main._tg_answer_engine = _engine_that
+vai4 = [r for _s, r, _c in kho4.messages]
+check("lỗi str: vẫn trả chuỗi lỗi cho Telegram", isinstance(kq4, str) and "503" in kq4)
+check("lỗi str: lưu cả user lẫn assistant vào kho phiên", vai4 == ["user", "assistant"])
+check("lỗi str: câu assistant là thông báo lỗi",
+      any(r == "assistant" and "503" in c for _s, r, c in kho4.messages))
+check("lỗi str: KHÔNG vào nhật ký Memory hay hàng đợi tự học", not nhat_ky4 and not hoc4)
+
+kho5, _u5, _n5, _h5 = lap_gia("gemini", "api", "k", "gemini")
+
+
+async def _no(*a, **k):
+    raise RuntimeError("mat dang nhap")
+
+
+main._tg_answer_engine = _loi_chuoi
+main._tg_answer_engine = _no
+try:
+    try:
+        asyncio.run(main._tg_answer("hỏi lúc nổ", {"chat_id": "322"}))
+    except RuntimeError:
+        pass
+finally:
+    main._tg_answer_engine = _engine_that
+vai5 = [r for _s, r, _c in kho5.messages]
+check("ngoại lệ: lưu cả user lẫn câu báo lỗi của bot", vai5 == ["user", "assistant"])
+check("ngoại lệ: câu assistant nói lý do lỗi",
+      any(r == "assistant" and "mat dang nhap" in c for _s, r, c in kho5.messages))
+
+kho6, *_ = lap_gia("anthropic-cli", "cli", "", "opus")
+_settings_that = main.cfgmod.read_settings
+main.cfgmod.read_settings = lambda: {"telegram": {"enabled": True, "token": "T", "chat_id": "555"}}
+
+
+class _Resp:
+    content = b'{"ok": true}'
+    status_code = 200
+
+    def json(self):
+        return {"ok": True}
+
+    @property
+    def text(self):
+        return '{"ok": true}'
+
+
+class _Client:
+    def __init__(self, *a, **k):
+        pass
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *a):
+        return False
+
+    async def post(self, *a, **k):
+        return _Resp()
+
+
+import httpx
+_ac = httpx.AsyncClient
+httpx.AsyncClient = _Client
+try:
+    asyncio.run(main._tg_send_to("555", "Nhắc hẹn lúc 8h"))
+finally:
+    httpx.AsyncClient = _ac
+    main.cfgmod.read_settings = _settings_that
+check("tin gửi thẳng Bot API: được ghi vào phiên Telegram",
+      any(r == "assistant" and "Nhắc hẹn lúc 8h" in c for _s, r, c in kho6.messages))
+
 print()
 if _fails:
     print(f"FAIL {len(_fails)} test: " + ", ".join(_fails))

@@ -225,6 +225,7 @@ class ZaloBot(HangLuot):
         if not str(text or "").strip() and self.giau_trang_thai:
             return
         text = text or "(không có nội dung)"
+        await self._ghi_phien_ngoai(chat, text, "assistant")
         chunks = [text[i:i + MAX_TIN] for i in range(0, len(text), MAX_TIN)] or [text]
         for chunk in chunks:
             # Markdown trước, hỏng thì gửi lại chữ trơn. Cùng vòng hai bước với Telegram, và
@@ -512,6 +513,7 @@ class ZaloBot(HangLuot):
                 except Exception:
                     pass
                 if d.get("ok"):
+                    await self._ghi_phien_ngoai(chat, caption or f"[file] {p.name}", "assistant")
                     return True, ""
                 return False, (str(d.get("description") or f"sendPhoto HTTP {r.status_code}") +
                                " (Zalo có thể chỉ nhận ảnh qua URL công khai)")
@@ -520,6 +522,8 @@ class ZaloBot(HangLuot):
 
     # ---- Một lượt ---------------------------------------------------------------------
     async def _handle_turn(self, client, chat, text, meta=None):
+        from bot_gateway import mo_luot_gui
+        mo_luot_gui()
         await self._typing(client, chat)
         files = []
         # Zalo không sửa và không xoá được tin, nên KHÔNG có tin trạng thái nào. Thứ duy nhất
@@ -551,6 +555,9 @@ class ZaloBot(HangLuot):
             # Không còn ghép dòng vết ⚙ tool/shell vào tin trả lời (0.55.238).
             if str(reply or "").strip() or not files:
                 await self._send(client, chat, reply)
+            else:
+                from bot_gateway import lay_da_luu
+                lay_da_luu()
             for f in files:
                 fpath, fcap = (f.get("path"), f.get("caption", "")) if isinstance(f, dict) else (f, "")
                 ok, err = await self.send_file(fpath, fcap, chat=chat)

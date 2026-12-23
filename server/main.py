@@ -11041,8 +11041,13 @@ async def _loop_notify(text: str) -> None:
         import httpx
         async with httpx.AsyncClient(timeout=10) as c:
             for cid in ids:
-                await c.post(f"https://api.telegram.org/bot{tg['token']}/sendMessage",
-                             json={"chat_id": cid, "text": text})
+                r = await c.post(f"https://api.telegram.org/bot{tg['token']}/sendMessage",
+                                 json={"chat_id": cid, "text": text})
+                try:
+                    if (r.json() if r.content else {}).get("ok"):
+                        await _luu_tin_telegram_chu(cid, text)
+                except Exception:
+                    pass
     except Exception as e:
         print(f"[loop notify] {e}", file=__import__('sys').stderr)
 
@@ -11075,9 +11080,11 @@ async def _tg_send_to(chat_id, text) -> tuple:
     chunks = [body[i:i + 3500] for i in range(0, len(body), 3500)] or [body]
     import httpx
     ok_any, errs = False, []
+    da_toi = []
     try:
         async with httpx.AsyncClient(timeout=15) as c:
             for t in targets:
+                toi = False
                 for chunk in chunks:
                     sent = False
                     for use_md in (True, False):
@@ -11092,6 +11099,7 @@ async def _tg_send_to(chat_id, text) -> tuple:
                             if d.get("ok"):
                                 ok_any = True
                                 sent = True
+                                toi = True
                                 break
                             if not use_md:
                                 errs.append(
@@ -11102,8 +11110,14 @@ async def _tg_send_to(chat_id, text) -> tuple:
                                 errs.append(type(e).__name__)
                     if not sent and not errs:
                         errs.append("sendMessage thất bại")
+                if toi:
+                    da_toi.append(t)
     except Exception as e:
+        for t in da_toi:
+            await _luu_tin_telegram_chu(t, body)
         return False, f"{type(e).__name__}: {e}"
+    for t in da_toi:
+        await _luu_tin_telegram_chu(t, body)
     return ok_any, "; ".join(e for e in errs if e)[:200]
 
 
@@ -11153,10 +11167,12 @@ async def _zalo_send_to(chat_id, text) -> tuple:
     chunks = [body[i:i + 1900] for i in range(0, len(body), 1900)] or [body]
     import httpx
     ok_any, errs = False, []
+    da_toi = []
     url = f"https://bot-api.zaloplatforms.com/bot{token}/sendMessage"
     try:
         async with httpx.AsyncClient(timeout=15) as c:
             for t in targets:
+                toi = False
                 for chunk in chunks:
                     sent = False
                     for co_md in (True, False):
@@ -11169,6 +11185,7 @@ async def _zalo_send_to(chat_id, text) -> tuple:
                             if d.get("ok"):
                                 ok_any = True
                                 sent = True
+                                toi = True
                                 break
                             if not co_md:
                                 errs.append(
@@ -11179,8 +11196,14 @@ async def _zalo_send_to(chat_id, text) -> tuple:
                                 errs.append(f"{type(e).__name__}: {e}")
                     if not sent and not errs:
                         errs.append("sendMessage thất bại")
+                if toi:
+                    da_toi.append(t)
     except Exception as e:
+        for t in da_toi:
+            await _luu_tin_zalo_chu(t, body)
         return False, f"{type(e).__name__}: {e}"
+    for t in da_toi:
+        await _luu_tin_zalo_chu(t, body)
     return ok_any, "; ".join(errs)[:200]
 
 
@@ -18149,6 +18172,71 @@ def _tg_conv_sid(store, sess, brain, engine_label, model):
     return sess["sid"]
 
 
+async def _luu_tin_kenh_ngoai(chat_key, text, role="assistant", brain=None):
+    """Ghi một tin đi thẳng ra Telegram/Zalo vào đúng phiên hội thoại của chat đó.
+
+    Các đường gửi trực tiếp (nhắc hẹn, cron, workflow, lệnh /) không đi qua _tg_answer,
+    nên nếu không ghi ở đây thì tin chỉ hiện trên app Telegram. Chỉ ghi kho phiên, không
+    đưa vào nhật ký Memory hay hàng đợi tự học.
+    """
+    key = str(chat_key or "").strip()
+    body = str(text or "").strip()
+    if not key or not body:
+        return ""
+    try:
+        store = get_store()
+        sess = _tg_session(key)
+        b = brain if brain is not None else _tg_brain(key)
+        sid_cu = sess.get("sid") or _TG_SID_MAP.get(key)
+        row = store.get_session(sid_cu) if sid_cu else None
+        engine_label = (row or {}).get("engine") or "cli"
+        model = (row or {}).get("model") or ""
+        sid = _tg_conv_sid(store, sess, b, engine_label, model)
+        if role == "user":
+            store.append_message(sid, "user", body)
+            try:
+                store.auto_title(sid, body)
+            except Exception:
+                pass
+            return sid
+        await push_to_chat(sid, body)
+        return sid
+    except Exception as e:
+        print(f"[luu tin kenh ngoai] {type(e).__name__}: {e}", file=sys.stderr)
+        return ""
+
+
+def _danh_dau_da_luu_kenh():
+    try:
+        from bot_gateway import danh_dau_da_luu
+        danh_dau_da_luu()
+    except Exception:
+        pass
+
+
+async def _luu_tin_telegram_chu(chat, text, role="assistant"):
+    cid = str(chat or "").strip()
+    if not cid:
+        return ""
+    tg = cfgmod.read_settings().get("telegram", {}) or {}
+    ids = tg_parse_ids(tg.get("chat_id"))
+    if ids and cid not in ids:
+        return ""
+    return await _luu_tin_kenh_ngoai(cid, text, role)
+
+
+async def _luu_tin_zalo_chu(chat, text, role="assistant"):
+    cid = str(chat or "").strip()
+    if not cid:
+        return ""
+    z = cfgmod.read_settings().get("zalo_bot", {}) or {}
+    ids = tg_parse_ids(z.get("chat_id"))
+    if ids and cid not in ids:
+        return ""
+    key = cid if cid.startswith(ZALO_CHAT_PREFIX) else ZALO_CHAT_PREFIX + cid
+    return await _luu_tin_kenh_ngoai(key, text, role)
+
+
 # Số TIN (không phải lượt) mồi lại tối đa khi dựng lịch sử từ transcript. Bằng
 # BOT_LICH_SU_MAX bên dưới cho dễ nhớ: ~10 lượt hỏi-đáp, đủ để "cái đó", "như lần trước" còn
 # nghĩa, mà không thổi phồng lượt đầu sau mỗi lần restart.
@@ -18223,7 +18311,11 @@ async def _tg_answer(text, meta=None, progress=None, channel="telegram", bot=Non
     if not bot and sess.get("pending_wf_brief") and text and not str(text).strip().startswith("/"):
         pending = sess.pop("pending_wf_brief") or {}
         slug = (pending.get("slug") or "").strip()
-        return {"text": _tg_wf_launch(chat_id, brain, slug, str(text).strip()), "files": []}
+        bao = _tg_wf_launch(chat_id, brain, slug, str(text).strip())
+        await _luu_tin_kenh_ngoai(chat_id, text, "user", brain)
+        await _luu_tin_kenh_ngoai(chat_id, bao, "assistant", brain)
+        _danh_dau_da_luu_kenh()
+        return {"text": bao, "files": []}
 
     # Follow-up "phân tích file vừa gửi": gắn path từ sổ nhận (tầng inbox/received).
     # Bot khách bỏ qua - không trộn file chủ vào mạch khách.
@@ -18308,9 +18400,20 @@ async def _tg_answer(text, meta=None, progress=None, channel="telegram", bot=Non
                 print(f"[hua suong telegram] {type(e).__name__}: {e}", file=__import__('sys').stderr)
         if conv_sid and isinstance(out, dict):
             try:
-                await _persist_turn(store, conv_sid, brain, text, out.get("text") or "")
+                da_luu = await _persist_turn(store, conv_sid, brain, text, out.get("text") or "")
+                if da_luu:
+                    _danh_dau_da_luu_kenh()
             except Exception as e:
                 print(f"[telegram persist] {e}", file=__import__('sys').stderr)
+        elif conv_sid and not bot and isinstance(out, str) and out.strip():
+            # Lượt lỗi trả chuỗi (Gemini 503, mất đăng nhập). Vẫn là câu bot đã nói với người
+            # dùng, nên ghi vào kho phiên để Web thấy. Không đưa vào Memory/tự học.
+            try:
+                _persist_limit_notice(store, conv_sid, text, out.strip())
+                _danh_dau_da_luu_kenh()
+                await _CHAT_RUNTIME.publish({"type": "push", "content": out.strip(), "session_id": conv_sid})
+            except Exception as e:
+                print(f"[telegram persist loi] {e}", file=__import__('sys').stderr)
         if isinstance(out, str):
             _CONTEXT_RUNTIME.note_error(runtime_trace, f"{channel}_error_response")
         _record_quality_shadow(
@@ -18329,6 +18432,14 @@ async def _tg_answer(text, meta=None, progress=None, channel="telegram", bot=Non
     except Exception as e:
         _CONTEXT_RUNTIME.note_error(runtime_trace, type(e).__name__)
         _CONTEXT_RUNTIME.finish(runtime_trace, "FAILED", type(e).__name__)
+        if conv_sid and not bot:
+            try:
+                bao_loi = f"⚠ Lỗi: {type(e).__name__}: {e}"
+                _persist_limit_notice(store, conv_sid, text, bao_loi)
+                _danh_dau_da_luu_kenh()
+                await _CHAT_RUNTIME.publish({"type": "push", "content": bao_loi, "session_id": conv_sid})
+            except Exception as _e:
+                print(f"[telegram persist loi] {_e}", file=__import__('sys').stderr)
         raise
     finally:
         context_runtime.reset_trace(_trace_token)
@@ -19290,6 +19401,7 @@ async def _tg_notify_chat(chat_key, text, reply_markup=None):
         return False, "Chưa có chat_id đích"
     import httpx
     ok_any, errs = False, []
+    da_toi = []
     try:
         async with httpx.AsyncClient(timeout=15) as c:
             for t in targets:
@@ -19302,12 +19414,17 @@ async def _tg_notify_chat(chat_key, text, reply_markup=None):
                     d = r.json() if r.content else {}
                     if d.get("ok"):
                         ok_any = True
+                        da_toi.append(t)
                     else:
                         errs.append(str(d.get("description") or f"HTTP {r.status_code}")[:80])
                 except Exception as e:
                     errs.append(type(e).__name__)
     except Exception as e:
+        for t in da_toi:
+            await _luu_tin_telegram_chu(t, text)
         return False, f"{type(e).__name__}: {e}"
+    for t in da_toi:
+        await _luu_tin_telegram_chu(t, text)
     return ok_any, "; ".join(e for e in errs if e)[:200]
 
 
@@ -20202,6 +20319,7 @@ def restart_zalo_bot():
         _ZALO_BOT = zalo_bot.ZaloBot(z["token"], "", _zalo_answer, _tg_command,
                                      download_dir=_zalo_inbox_dir,
                                      precheck_fn=_zalo_precheck, stt_fn=_stt_nghe)
+        _ZALO_BOT.luu_phien_fn = _luu_tin_zalo_chu
         _ZALO_BOT.start()
         return True
     return False
@@ -20265,6 +20383,7 @@ async def zalo_bot_test():
                     d = r.json() if r.content else {}
                     if d.get("ok"):
                         sent += 1
+                        await _luu_tin_zalo_chu(cid, "Javis Zalo đã kết nối. Nhắn câu hỏi bất kỳ nhé.")
                     else:
                         errs.append(f"{cid}: {str(d.get('description') or 'lỗi')[:80]}")
                 except Exception as e:
@@ -20301,6 +20420,7 @@ def restart_telegram():
     if t.get("enabled") and t.get("token"):
         _TG_BOT = TelegramBot(t["token"], t.get("chat_id", ""), _tg_answer, _tg_command, _tg_callback,
                               download_dir=_tg_inbox_dir, precheck_fn=_tg_duyet_nhac, stt_fn=_stt_nghe)
+        _TG_BOT.luu_phien_fn = _luu_tin_telegram_chu
         _TG_BOT.start()
         return True
     return False
@@ -20584,6 +20704,7 @@ async def telegram_test():
                     d = r.json()
                     if d.get("ok"):
                         sent += 1
+                        await _luu_tin_telegram_chu(cid, "✅ Javis Telegram đã kết nối. Nhắn câu hỏi bất kỳ nhé.")
                     else:
                         desc = str(d.get("description") or "lỗi")
                         if "can't send messages to the bot" in desc:

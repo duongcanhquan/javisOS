@@ -319,6 +319,7 @@ class TelegramBot(HangLuot):
         if not str(text or "").strip() and self.giau_trang_thai:
             return
         text = text or "(không có nội dung)"
+        await self._ghi_phien_ngoai(chat, text, "assistant")
         # 3500 (không phải 4096) để chừa chỗ cho ký tự escape MarkdownV2
         chunks = [text[i:i + 3500] for i in range(0, len(text), 3500)] or [text]
         for idx, chunk in enumerate(chunks):
@@ -375,6 +376,7 @@ class TelegramBot(HangLuot):
                                           files={"photo": (p.name, content)})
                     try:
                         if r.json().get("ok"):
+                            await self._ghi_phien_ngoai(chat, caption or f"[file] {p.name}", "assistant")
                             return True, ""
                     except Exception:
                         pass
@@ -387,6 +389,7 @@ class TelegramBot(HangLuot):
                 except Exception:
                     pass
                 if d.get("ok"):
+                    await self._ghi_phien_ngoai(chat, caption or f"[file] {p.name}", "assistant")
                     return True, ""
                 return False, str(d.get("description") or f"sendDocument HTTP {r.status_code}")
             except Exception as e:
@@ -709,6 +712,8 @@ class TelegramBot(HangLuot):
                              f"{type(e).__name__}: {e}]")
 
     async def _handle_turn(self, client, chat, text, meta=None):
+        from bot_gateway import mo_luot_gui
+        mo_luot_gui()
         await self._typing(client, chat)
         files = []
         # Chờ dài mà đầu kia im hẳn thì người ta tưởng hỏng. Hai cách nói điều đó:
@@ -772,6 +777,9 @@ class TelegramBot(HangLuot):
             # thêm tin "(không có nội dung)" trước ảnh.
             if str(reply or "").strip() or not files:
                 await self._send(client, chat, reply)
+            else:
+                from bot_gateway import lay_da_luu
+                lay_da_luu()
             # Gửi file SAU câu trả lời để thứ tự đọc tự nhiên (text trước, đính kèm sau)
             for f in files:
                 fpath, fcap = (f.get("path"), f.get("caption", "")) if isinstance(f, dict) else (f, "")
