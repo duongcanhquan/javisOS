@@ -785,6 +785,7 @@ def create_and_start(
     login = (login_user or "admin").strip() or "admin"
     cid = ""
     if not existing:
+        ensure_web_network()
         for v in vols:
             _ensure_volume(v)
         img = _self_image()
@@ -849,12 +850,14 @@ def create_and_start(
         st = _docker_api("POST", f"/containers/{quote(cid or cname)}/start", timeout=60.0)
         if st.status_code not in (204, 200):
             raise RuntimeError(f"start HTTP {st.status_code}: {(st.text or '')[:400]}")
+        attach_web_network(cname)
     else:
         cid = str(existing.get("Id") or "")
         if container_status(cname) != "running":
             st = _docker_api("POST", f"/containers/{quote(cname)}/start", timeout=60.0)
             if st.status_code not in (204, 200, 304):
                 raise RuntimeError(f"start HTTP {st.status_code}: {(st.text or '')[:400]}")
+        attach_web_network(cname)
     rec = {
         "id": cid[:12] if cid else slug,
         "slug": slug,
@@ -964,6 +967,62 @@ def _tenant_core_binds(slug: str, data: dict | None = None, rec: dict | None = N
             f"{names[2]}:/home/javis/.claude", f"{names[3]}:/home/javis/.codex"]
 
 
+_WEB_NET = "javis-web"
+
+
+def ensure_web_network() -> None:
+    """Mạng javis-web phải có trước khi tạo tenant. Thiếu mạng thì Caddy và Javis gốc không thấy máy con."""
+    r = _docker_api("GET", f"/networks/{quote(_WEB_NET)}", timeout=15.0)
+    if r.status_code == 200:
+        return
+    if r.status_code != 404:
+        raise RuntimeError(f"không đọc được mạng {_WEB_NET} HTTP {r.status_code}: {(r.text or '')[:200]}")
+    cr = _docker_api(
+        "POST",
+        "/networks/create",
+        json_body={"Name": _WEB_NET, "Driver": "bridge", "CheckDuplicate": True},
+        timeout=30.0,
+    )
+    if cr.status_code in (200, 201, 409):
+        return
+    body = (cr.text or "").lower()
+    if cr.status_code in (403, 500) and "already" in body:
+        return
+    raise RuntimeError(f"không tạo được mạng {_WEB_NET} HTTP {cr.status_code}: {(cr.text or '')[:200]}")
+
+
+def attach_web_network(cname: str) -> bool:
+    """Gắn container vào mạng proxy nếu chưa có.
+
+    Caddy chỉ thấy container trên javis-web. Javis gốc proxy theo tên container, nên
+    máy con cũng phải chung mạng đó. Tenant tạo bằng compose đôi khi chỉ nằm trên mạng
+    riêng (vd javis-troly_default). Lần tạo lại giữ NetworkMode cũ nên proxy trả 503
+    dù máy vẫn healthy. Gắn thêm mạng, không đổi mạng đang dùng.
+    """
+    name = str(cname or "").strip()
+    if not name:
+        return False
+    data = inspect_name(name)
+    if not data:
+        return False
+    nets = ((data.get("NetworkSettings") or {}).get("Networks") or {})
+    if isinstance(nets, dict) and _WEB_NET in nets:
+        return True
+    ensure_web_network()
+    r = _docker_api(
+        "POST",
+        f"/networks/{quote(_WEB_NET)}/connect",
+        json_body={"Container": name},
+        timeout=30.0,
+    )
+    if r.status_code in (200, 201):
+        return True
+    body = (r.text or "").lower()
+    if r.status_code == 403 and "already" in body:
+        return True
+    raise RuntimeError(f"gắn {_WEB_NET} cho {name} HTTP {r.status_code}: {(r.text or '')[:200]}")
+
+
 def apply_public_hosts(slug: str) -> None:
     """Cập nhật nhãn Caddy sang prefix mới (vd vmos-), không đụng volume. Không đụng bản quan."""
     rec = ot.get(slug)
@@ -976,6 +1035,8 @@ def apply_public_hosts(slug: str) -> None:
     data = inspect_name(cname)
     if not data:
         return
+    ensure_web_network()
+    attach_web_network(cname)
     was_running = container_status(cname) == "running"
     cfg = data.get("Config") if isinstance(data.get("Config"), dict) else {}
     labels = dict(cfg.get("Labels") or {})
@@ -1042,6 +1103,7 @@ def apply_public_hosts(slug: str) -> None:
         st = _docker_api("POST", f"/containers/{quote(cid)}/start", timeout=60.0)
         if st.status_code not in (204, 200):
             raise RuntimeError(f"bật lại HTTP {st.status_code}: {(st.text or '')[:300]}")
+    attach_web_network(cname)
 
 
 def write_quota(cname: str, quota_gb: int) -> None:
@@ -1074,6 +1136,7 @@ def restore_tenant_container(slug: str, *, start_after: bool = False) -> dict:
         vols = ot.volume_names(slug)
     for v in vols[:4]:
         _ensure_volume(v)
+    ensure_web_network()
     domain = ot.tenant_domain(slug)
     tz = (os.getenv("TZ") or "Asia/Ho_Chi_Minh").strip() or "Asia/Ho_Chi_Minh"
     mgr = (os.getenv("JAVIS_NAME") or "").strip() or "javis-manager"
@@ -1175,6 +1238,7 @@ def start(slug: str, *, wait_ready: bool = False) -> None:
         r = _docker_api("POST", f"/containers/{quote(cname)}/start", timeout=60.0)
     if r.status_code not in (204, 200, 304):
         raise RuntimeError(f"start HTTP {r.status_code}: {(r.text or '')[:300]}")
+    attach_web_network(cname)
     invalidate_status_cache(cname)
     # Docker đôi khi trả 204 rồi process thoát ngay (Created hỏng / OOM) - bắt sớm.
     st = container_status(cname)
@@ -1721,6 +1785,7 @@ def start_with_capacity(slug: str, handoff: bool = False) -> dict:
         return ot.upsert(rec)
     with _LOCK:
         if container_status(cname) == "running":
+            attach_web_network(cname)
             rec["last_active"] = int(time.time())
             rec["status"] = "running"
             rec = ot.upsert(rec)
@@ -2597,6 +2662,19 @@ def ensure_tenant_ready(slug: str, wait_sec: int = 150) -> dict:
                     0,
                 ),
             }
+        if inspect_name(cname):
+            try:
+                attach_web_network(cname)
+            except Exception as e:
+                return {
+                    "ok": False,
+                    "status": 503,
+                    "html": oc.wake_html(
+                        host, "Chưa gắn mạng",
+                        f"Máy chưa vào mạng proxy ({str(e)[:160]}). Báo quản trị.",
+                        0,
+                    ),
+                }
         if container_serving_ready(cname):
             try:
                 sync_park()
@@ -2631,6 +2709,12 @@ def ensure_tenant_ready(slug: str, wait_sec: int = 150) -> dict:
         last = "chưa sẵn sàng"
         while time.time() < deadline:
             if container_serving_ready(cname):
+                try:
+                    attach_web_network(cname)
+                except Exception as e:
+                    last = str(e)[:120]
+                    time.sleep(1.2)
+                    continue
                 try:
                     sync_park()
                 except Exception:

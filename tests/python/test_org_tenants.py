@@ -507,6 +507,59 @@ restored_slugs = {t["slug"] for t in json.loads(ot_path.read_text())["tenants"]}
 check("mất file sổ thì dựng lại từ bản giữ nhiều người nhất",
       restored.get("_do_not_save") is not True and restored_slugs >= {"quan", "a", "b", "c"})
 
+src_web = (ROOT / "server" / "org_docker.py").read_text(encoding="utf-8")
+check("tạo tenant gắn mạng proxy",
+      "attach_web_network(cname)" in src_web.split("def create_and_start", 1)[-1].split("\ndef apply_public_hosts", 1)[0])
+check("bật máy gắn lại mạng proxy",
+      "attach_web_network(cname)" in src_web.split("def start(", 1)[-1].split("\ndef ", 1)[0])
+check("gắn tên miền cũng gắn mạng proxy dù không tạo lại máy",
+      "attach_web_network(cname)" in src_web.split("def apply_public_hosts", 1)[-1].split("\ndef write_quota", 1)[0])
+check("mở link cũng gắn mạng proxy trước khi proxy",
+      "attach_web_network(cname)" in src_web.split("def ensure_tenant_ready", 1)[-1])
+check("máy đang chạy vẫn được gắn lại mạng proxy",
+      "attach_web_network(cname)" in src_web.split("def start_with_capacity", 1)[-1].split("\ndef ", 1)[0])
+check("thiếu mạng javis-web thì tạo lại", "def ensure_web_network" in src_web)
+
+import org_docker as od  # noqa: E402
+
+calls = []
+
+
+class _Resp:
+    def __init__(self, code, text=""):
+        self.status_code = code
+        self.text = text
+
+
+def _fake_api(method, path, json_body=None, timeout=60.0):
+    calls.append((method, path, json_body))
+    return _Resp(200)
+
+
+od._docker_api = _fake_api
+od.inspect_name = lambda name: {"NetworkSettings": {"Networks": {"javis-troly_default": {}}}}
+check("máy chỉ ở mạng riêng thì được gắn javis-web", od.attach_web_network("javis-troly") is True)
+check("lệnh gắn đúng mạng và đúng container",
+      ("POST", "/networks/javis-web/connect", {"Container": "javis-troly"}) in calls)
+
+calls.clear()
+od.inspect_name = lambda name: {"NetworkSettings": {"Networks": {"javis-web": {}, "javis-troly_default": {}}}}
+check("đã ở javis-web thì không gọi lại Docker", od.attach_web_network("javis-troly") is True and calls == [])
+
+
+def _missing_net(method, path, json_body=None, timeout=60.0):
+    calls.append((method, path, json_body))
+    if method == "GET" and path == "/networks/javis-web":
+        return _Resp(404)
+    return _Resp(201)
+
+
+calls.clear()
+od._docker_api = _missing_net
+od.ensure_web_network()
+check("thiếu mạng thì tạo javis-web",
+      ("POST", "/networks/create", {"Name": "javis-web", "Driver": "bridge", "CheckDuplicate": True}) in calls)
+
 if FAIL:
     print("\nFAILED:", ", ".join(FAIL))
     raise SystemExit(1)

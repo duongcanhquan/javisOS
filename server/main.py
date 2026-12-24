@@ -12242,6 +12242,13 @@ async def _start_scheduler():
                         _od.heal_ledger()
                     except Exception as _he:
                         print(f"[org heal] {_he}", file=_sys.stderr)
+                    try:
+                        _od.ensure_web_network()
+                        _me = str((_od._self_inspect() or {}).get("Name") or "").lstrip("/")
+                        if _me:
+                            _od.attach_web_network(_me)
+                    except Exception as _ne:
+                        print(f"[org web] {_ne}", file=_sys.stderr)
                     for t in (_otboot.load().get("tenants") or []):
                         if t.get("protected"):
                             continue
