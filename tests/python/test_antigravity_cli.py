@@ -1012,6 +1012,29 @@ check("CANARY: chặn PATH trỏ nhầm về chính binary đóng gói",
 check("có cửa thoát JAVIS_CLAUDE_CLI cho máy cài chỗ lạ", "JAVIS_CLAUDE_CLI" in _sdk)
 
 
+# Prompt dài: câu hỏi mới nhất phải còn ở đầu, vì agy cắt đuôi và để lại <truncated N bytes>.
+_boot = ("[KHÔI PHỤC NGỮ CẢNH HỘI THOẠI]\n"
+         "<User>\ncâu cũ không được trả lời lại\n</User>\n"
+         "[HẾT LỊCH SỬ]\n\n[YÊU CẦU HIỆN TẠI]\n"
+         "sửa lỗi cắt tin giúp anh")
+check("bóc đúng câu hỏi mới nhất khỏi gói lịch sử",
+      antigravity_cli.cau_hoi_moi_nhat(_boot) == "sửa lỗi cắt tin giúp anh")
+_g_ngan = antigravity_cli.AntigravityCLI(cwd=".", tag="guard")
+_g_ngan.instructions = "luật ngắn"
+_ngan = _g_ngan._gop_prompt("xin chào")
+check("prompt ngắn không chép câu hỏi lên đầu", not _ngan.startswith("[TIN NHẮN MỚI NHẤT"))
+_g_dai = antigravity_cli.AntigravityCLI(cwd=".", tag="guard")
+_g_dai.instructions = "M" * 40000
+_dai = _g_dai._gop_prompt(_boot)
+check("prompt dài chép câu hỏi mới nhất lên đầu",
+      _dai.startswith("[TIN NHẮN MỚI NHẤT") and "sửa lỗi cắt tin giúp anh" in _dai.split("[HẾT BẢN CHÉP]", 1)[0])
+check("prompt dài vẫn giữ câu hỏi ở cuối", _dai.rstrip().endswith("sửa lỗi cắt tin giúp anh"))
+_nhac = antigravity_cli._loi_nhac_file("/tmp/ngu-canh.md", _boot)
+check("lời nhắc file chỉ mang câu hỏi mới nhất",
+      "sửa lỗi cắt tin giúp anh" in _nhac and "câu cũ không được trả lời lại" not in _nhac)
+check("requirements cài psutil cho trang Tài nguyên",
+      "psutil==" in (ROOT / "requirements.txt").read_text(encoding="utf-8"))
+
 print()
 if _fails:
     print(f"{len(_fails)} test HỎNG: " + ", ".join(_fails))

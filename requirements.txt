@@ -25,6 +25,9 @@ Pillow>=10.0,<12
 # python-multipart: 0.0.18 có CVE path traversal; vá ở 0.0.31.
 python-multipart==0.0.31
 pyyaml>=6.0
+# psutil: trang Tài nguyên máy và vòng theo dõi CPU/RAM/ổ. Thiếu gói này thì mỗi phút
+# log một traceback ModuleNotFoundError, còn /resources/live trả lỗi.
+psutil==7.2.2
 cryptography>=42.0
 jsonschema>=4.20,<5
 # segno: vẽ mã QR cho việc bật xác thực 2 lớp (2FA). Thuần Python, KHÔNG kéo theo dependency

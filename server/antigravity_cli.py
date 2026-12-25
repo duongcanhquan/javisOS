@@ -492,16 +492,62 @@ def _viet_file_ngu_canh(cwd: str, noi_dung: str) -> tuple[str, str]:
     return str(p), str(p)
 
 
+def cau_hoi_moi_nhat(prompt: str) -> str:
+    """Bóc tin nhắn mới nhất ra khỏi gói bootstrap. Không có dấu thì cả prompt là câu hỏi."""
+    raw = str(prompt or "")
+    dau = "[YÊU CẦU HIỆN TẠI]"
+    i = raw.rfind(dau)
+    if i < 0:
+        return raw.strip()
+    return raw[i + len(dau):].strip()
+
+
+# agy cắt ĐUÔI prompt quá dài và để lại `<truncated N bytes>`. Javis đặt câu hỏi mới nhất ở
+# cuối, nên hội thoại dài làm mất đúng câu vừa gửi. Quá ngưỡng thì chép câu đó lên đầu.
+# JAVIS_AGY_FIRST_MESSAGE_GUARD đổi ngưỡng theo byte; 0 thì luôn chép.
+FIRST_MESSAGE_GUARD_BYTES = 32000
+_TRAN_NHAC_CAU_HOI = 6000
+_DAU_NHAC_CAU_HOI = 4000
+_DUOI_NHAC_CAU_HOI = 2000
+
+
+def _first_message_guard_bytes() -> int:
+    try:
+        return max(0, int(os.environ.get("JAVIS_AGY_FIRST_MESSAGE_GUARD") or FIRST_MESSAGE_GUARD_BYTES))
+    except ValueError:
+        return FIRST_MESSAGE_GUARD_BYTES
+
+
+def _clip_request(request: str) -> str:
+    if len(request) <= _TRAN_NHAC_CAU_HOI:
+        return request
+    return (request[:_DAU_NHAC_CAU_HOI].rstrip()
+            + "\n[... đoạn giữa đã lược, bản đầy đủ nằm ở cuối tin này ...]\n"
+            + request[-_DUOI_NHAC_CAU_HOI:].lstrip())
+
+
+def guard_long_prompt(full: str, phan_user: str) -> str:
+    """Chép câu hỏi mới nhất lên đầu khi prompt dài tới mức agy có thể cắt đuôi."""
+    text = str(full or "")
+    if len(text.encode("utf-8", errors="replace")) <= _first_message_guard_bytes():
+        return text
+    request = cau_hoi_moi_nhat(phan_user)
+    if not request:
+        return text
+    return ("[TIN NHẮN MỚI NHẤT, chép lên đầu vì tin này dài và phần cuối có thể bị cắt. "
+            "Cùng tin đó vẫn nằm ở cuối. Đọc chỉ dẫn bên dưới rồi trả lời tin này một lần. "
+            "Nếu thấy dấu '<truncated' phía dưới thì một phần ngữ cảnh đã mất: vẫn trả lời "
+            "tin này, đừng bảo người dùng gửi lại.]\n"
+            f"{_clip_request(request)}\n[HẾT BẢN CHÉP]\n\n" + text)
+
+
 def _loi_nhac_file(duong_dan: str, cau_hoi: str) -> str:
     """Prompt NGẮN thay cho cả gói: bảo model tự mở file ngữ cảnh ra đọc.
 
-    Câu hỏi + đuôi lịch sử vẫn được nhắc lại ở đây (cắt từ CUỐI) chứ không chỉ nằm trong file.
-    Lưới an toàn: bản CLI nào bướng không chịu đọc file thì vẫn thấy đoạn chat vừa nói, không
-    trả lời lệch như khi chỉ còn câu vừa gõ.
+    Chỉ nhắc lại câu hỏi MỚI NHẤT, không lấy đầu gói lịch sử. Bản trước giữ 8000 ký tự cuối
+    của cả gói, nên câu hỏi cũ dễ bị dán lại dưới nhãn tin mới nhất.
     """
-    hoi = (cau_hoi or "").strip()
-    if len(hoi) > 8000:
-        hoi = "[...đầu đã lược...]\n" + hoi[-8000:]
+    hoi = _clip_request(cau_hoi_moi_nhat(cau_hoi))
     return (
         f"BẮT BUỘC LÀM TRƯỚC: mở và đọc HẾT file `{duong_dan}`.\n"
         "File đó chứa toàn bộ chỉ dẫn hệ thống, bộ nhớ và lịch sử hội thoại của bạn. Đọc xong "
@@ -1174,7 +1220,7 @@ class AntigravityCLI:
 
     def _gop_prompt(self, phan_user: str) -> str:
         dau = (self.instructions.strip() + "\n\n") if self.instructions else ""
-        return dau + _GHI_CHU_TOOL_AGY + "\n\n" + phan_user
+        return guard_long_prompt(dau + _GHI_CHU_TOOL_AGY + "\n\n" + phan_user, phan_user)
 
     def phan_user_gui(self, prompt: str, duong: str) -> str:
         """Phần user đưa vào agy.
