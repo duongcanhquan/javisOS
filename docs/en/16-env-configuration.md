@@ -155,7 +155,10 @@ These clearing rules **have no field in Settings**. To change them, open `settin
   "enabled": true,
   "max_age_days": 30,
   "max_mb": 300,
-  "staging_days": 3
+  "staging_days": 3,
+  "heavy_days": 7,
+  "heavy_min_mb": 20,
+  "work_days": 2
 }
 ```
 
@@ -165,6 +168,9 @@ These clearing rules **have no field in Settings**. To change them, open `settin
 | `max_age_days` | Media files older than this many days are deleted. `0` or negative = the age rule is off | `30` |
 | `max_mb` | The size ceiling of each brain's media area, in MB. `0` or negative = the size rule is off | `300` |
 | `staging_days` | The separate limit for the temporary stage folder in the state folder | `3` |
+| `heavy_days` | Heavy video, audio and GIF files in each brain's `exports/` (and `~/ffmpeg-mcp-output`) are deleted after this many days. Folders holding a `.javis-keep` file are spared. `0` = off | `7` |
+| `heavy_min_mb` | Only files at least this size count as heavy, in MB | `20` |
+| `work_days` | The limit for the `video-work` folder in the state folder, where videos pulled from Drive are processed | `2` |
 
 Restart Javis after editing. An image that was cleared but is still referenced in an old conversation shows as a grey box saying the image expired, not a broken icon. To keep images long term, attach an external store (Drive, for instance) through the **Connections** page rather than letting Javis hold them.
 

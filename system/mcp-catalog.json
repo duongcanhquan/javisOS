@@ -1866,6 +1866,114 @@
           ]
         }
       ]
+    },
+    {
+      "id": "ffmpeg-skill",
+      "name": "FFmpeg Skill",
+      "icon": "play",
+      "category": "Sáng tạo",
+      "description": "Sửa video/âm thanh ngay trên máy chạy Javis bằng FFmpeg: cắt lặng, bỏ ừm, -14 LUFS, ducking, phụ đề karaoke, 9:16 bám mặt, short từ bài nói. Không API key.",
+      "status": "beta",
+      "transport": "stdio",
+      "command": "npx",
+      "args": [
+        "-y",
+        "ffmpeg-skill@5.5.2",
+        "mcp"
+      ],
+      "requires": {
+        "node": ">=20"
+      },
+      "auth": {
+        "type": "apikey",
+        "fields": [
+          {
+            "key": "roots",
+            "label": "Thư mục được đọc/ghi (cách nhau bằng dấu :)",
+            "placeholder": "Ví dụ: /brains",
+            "default": "/brains",
+            "env": "FFMPEG_SKILL_ROOTS",
+            "optional": true
+          }
+        ],
+        "guide": "Không cần tài khoản hay API key. Bấm Kết nối là xong (lần đầu npx tải gói vài chục giây).\n\nÔ thư mục giới hạn chỗ tool được đọc và ghi. Trên VPS để /brains (mọi brain). Chạy Javis trên máy cá nhân thì điền thư mục brain của bạn. Để trống = cho phép mọi thư mục.\n\nPhụ đề từ giọng nói và bỏ 'ừm' cần mô hình nghe (~250 MB), cài một lần bằng lệnh: npx -y ffmpeg-skill@5.5.2 setup speech\n\nChat thử: 'Cắt video exports/video/talk.mp4 thành bản 9:16 cho TikTok, bỏ khoảng lặng, phụ đề tự động.'",
+        "guide_url": "https://github.com/kajisho5/ffmpeg-skill"
+      },
+      "tool_meta": {
+        "read": [
+          "look"
+        ],
+        "write": [
+          "edit",
+          "make_short",
+          "tool"
+        ],
+        "danger": []
+      },
+      "default_perm": "safe",
+      "risk": "Chỉ xử lý file trên máy chạy Javis, không gửi video đi đâu.\n\nMức Chỉ đọc chỉ xem ảnh tóm tắt video (look).\nMức Ghi nháp cho phép xuất file mới (edit, make_short, tool). File đã có chỉ bị ghi đè khi gọi kèm --overwrite.\nRender video nặng CPU: trên VPS nhiều tenant nên làm video ngắn."
+    },
+    {
+      "id": "ffmpeg-mcp",
+      "name": "FFmpeg MCP Studio",
+      "icon": "play",
+      "category": "Sáng tạo",
+      "description": "29 tool dựng video bằng FFmpeg + Whisper local: phụ đề động, jump cut, punch-in zoom, speed ramp, beat-sync, reframe 9:16, xuất chuẩn Reels/Shorts/TikTok.",
+      "status": "beta",
+      "transport": "stdio",
+      "command": "uvx",
+      "args": [
+        "ffmpeg-mcp-studio@0.2.0"
+      ],
+      "requires": {
+        "uv": true
+      },
+      "auth": {
+        "type": "apikey",
+        "fields": [
+          {
+            "key": "output_dir",
+            "label": "Thư mục lưu video xuất ra",
+            "placeholder": "Ví dụ: /brains/<tên brain>/exports/video",
+            "env": "FFMPEG_MCP_OUTPUT_DIR",
+            "optional": true
+          }
+        ],
+        "guide": "Không cần tài khoản hay API key. Cần FFmpeg (đã có trong image Javis) và uv. Lần đầu uvx tải gói và Python 3.12 nên mất khoảng một phút.\n\nNên điền thư mục xuất nằm trong brain (vd /brains/<tên brain>/exports/video) để file hiện ngay trong trang Files. Để trống thì file nằm ở ~/ffmpeg-mcp-output của máy chạy Javis.\n\nLần đầu làm phụ đề, gói tải mô hình faster-whisper (~145 MB) từ Hugging Face; sau đó chạy offline.\n\nChat thử: 'Biến video talk.mp4 thành Reel dọc có phụ đề từng chữ và punch-in zoom.'",
+        "guide_url": "https://github.com/yubraaj11/ffmpeg-mcp"
+      },
+      "tool_meta": {
+        "read": [
+          "get_video_metadata",
+          "get_editing_capabilities",
+          "detect_beats",
+          "transcribe_audio"
+        ],
+        "write": [
+          "extract_*",
+          "clip_video",
+          "crop_video",
+          "make_gif",
+          "concat_clips_with_transition",
+          "get_normalized_clips",
+          "overlay*",
+          "trim_and_concat_operation",
+          "scale_video",
+          "reframe_video",
+          "add_*",
+          "change_speed",
+          "apply_*",
+          "remove_silences",
+          "export_for_platform",
+          "render_*",
+          "make_reel_from_clips",
+          "beat_sync_montage",
+          "talking_head_reel"
+        ],
+        "danger": []
+      },
+      "default_perm": "safe",
+      "risk": "Chỉ xử lý file trên máy chạy Javis; ngoài mô hình Whisper tải một lần, không gửi video đi đâu.\n\nMức Chỉ đọc: xem thông số video, dò nhịp nhạc, bóc lời.\nMức Ghi nháp: xuất video/ảnh/âm thanh mới vào thư mục xuất.\nRender nặng CPU: trên VPS nhiều tenant nên làm video ngắn."
     }
   ]
 }

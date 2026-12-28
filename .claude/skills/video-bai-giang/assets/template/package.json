@@ -1,0 +1,24 @@
+{
+  "name": "javis-bai-giang-remotion",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Khung Remotion dựng video bài giảng 16:9 từ lecture.json (Javis skill video-bai-giang).",
+  "scripts": {
+    "studio": "remotion studio src/index.ts",
+    "render": "remotion render src/index.ts BaiGiang",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@remotion/cli": "4.0.551",
+    "@remotion/google-fonts": "4.0.551",
+    "@remotion/media": "4.0.551",
+    "mediabunny": "1.66.8",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "remotion": "4.0.551"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "typescript": "^5.9.0"
+  }
+}

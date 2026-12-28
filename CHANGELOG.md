@@ -1,5 +1,13 @@
 # Nhật ký cập nhật
 
+## [0.56.114] - 2026-12-28
+### Mới
+- **Video bài giảng 16:9:** đưa dàn ý và lời giảng, Javis dựng video 1920x1080 có giọng đọc. Mỗi slide dài đúng bằng lời đọc. Có thể đọc bằng giọng thật của giảng viên khi được đồng ý (chỉ dùng phi thương mại).
+- **Slidev và video lớn:** soạn slide bằng Markdown rồi xuất PDF, PPTX hoặc video. Video nặng đi qua Google Drive, không cần tải lên chat.
+- **Thêm công cụ dựng video:** FFmpeg, HyperFrames, AIEV và hai kết nối dựng video trên trang Kết nối.
+### Sửa
+- **Giọng đọc lại chạy:** Microsoft chặn bản Edge-TTS cũ, nay dùng bản mới. Video, âm thanh nặng trong `exports/` tự xoá sau 7 ngày (thư mục có `.javis-keep` được giữ). VPS tự dọn rác máy chủ mỗi Chủ nhật.
+
 ## [0.56.113] - 2026-12-22
 ### Sửa
 - **VMOS Store:** danh mục về rồi vẫn mở được. Trước đó trang báo «không vẽ được» khi có gói đã cài bản mới.

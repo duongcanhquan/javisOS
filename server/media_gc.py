@@ -150,6 +150,75 @@ def sweep(brain_root, max_age_days=30, max_mb=300, now=None, attachments=True, g
     return _xoa(can_xoa, {t[0]: t[1] for t in entries})
 
 
+# File media nặng do Javis XUẤT RA (video dựng, bản dọc, âm thanh đã xử lý, GIF). Khác vùng cache
+# attachments/inbox: đây là thành phẩm, nhưng một video vài trăm MB nằm mãi trong brain là cách
+# nhanh nhất làm đầy ổ VPS nhiều tenant. Thành phẩm cần giữ thì đẩy lên Drive (skill video-lon)
+# hoặc đặt file KEEP_MARKER vào thư mục của nó.
+HEAVY_EXTS = frozenset({".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".mxf",
+                        ".wav", ".m4a", ".mp3", ".aac", ".flac", ".gif"})
+KEEP_MARKER = ".javis-keep"
+
+
+def plan_heavy(entries, now, max_age_days, min_mb, giu_path=None):
+    """File media nặng cần xoá. HÀM THUẦN.
+
+    Chỉ nhắm đuôi trong HEAVY_EXTS, nặng từ min_mb trở lên và cũ hơn max_age_days. Slide HTML,
+    PDF, ảnh nhỏ, .md trong exports/ không bao giờ bị đụng. max_age_days <= 0 = tắt hẳn.
+    """
+    if not max_age_days or max_age_days <= 0:
+        return []
+    han = now - max_age_days * 86400.0
+    nguong = max(0.0, float(min_mb or 0)) * 1024 * 1024
+    khoa = {os.path.normcase(os.path.abspath(x)) for x in (giu_path or ())}
+    return [t[0] for t in entries
+            if os.path.splitext(str(t[0]))[1].lower() in HEAVY_EXTS
+            and t[1] >= nguong and t[2] < han
+            and os.path.normcase(os.path.abspath(str(t[0]))) not in khoa]
+
+
+def heavy_dirs(brain_root):
+    """Thư mục thành phẩm cấp 1 của brain: `exports/` (mọi kiểu viết hoa)."""
+    try:
+        with os.scandir(brain_root) as it:
+            return [d.path for d in it
+                    if d.name.strip().lower() == "exports" and d.is_dir(follow_symlinks=False)]
+    except OSError:
+        return []
+
+
+def scan_skip_keep(dirs):
+    """Như scan, nhưng bỏ qua NGUYÊN cây con của thư mục nào có file KEEP_MARKER."""
+    ra = []
+    for d in dirs:
+        stack = [d]
+        while stack:
+            cur = stack.pop()
+            if os.path.exists(os.path.join(cur, KEEP_MARKER)):
+                continue
+            try:
+                with os.scandir(cur) as it:
+                    for x in it:
+                        try:
+                            if x.is_dir(follow_symlinks=False):
+                                stack.append(x.path)
+                            elif x.is_file(follow_symlinks=False):
+                                st = x.stat()
+                                ra.append((x.path, st.st_size, st.st_mtime))
+                        except OSError:
+                            continue
+            except OSError:
+                continue
+    return ra
+
+
+def sweep_heavy(dirs, max_age_days=7, min_mb=20, now=None, giu_path=None):
+    """Dọn file media nặng trong các thư mục cho sẵn. CHẶN vì đụng đĩa - gọi qua asyncio.to_thread."""
+    entries = scan_skip_keep([d for d in dirs if d and os.path.isdir(d)])
+    can_xoa = plan_heavy(entries, float(now if now is not None else time.time()),
+                         max_age_days, min_mb, giu_path=giu_path)
+    return _xoa(can_xoa, {t[0]: t[1] for t in entries})
+
+
 def sweep_staging(staging_root, max_age_days=3, now=None):
     """Dọn thư mục stage tạm (STATE_DIR/.staging, xem main.py:1779): nơi file user dán hoặc
     tải lên khung chat rơi xuống trước khi engine đọc.

@@ -10516,12 +10516,13 @@ def seed_bai_giang(brain: str) -> dict:
             "name": "Thiết kế video bài giảng",
             "slug": "bg-video",
             "role": "Chuyển nghiên cứu thành brief + beat video bài giảng, điều phối lam-video.",
-            "skills": ["lam-video", "tao-bai-giang", "paperdesign", "deep-research"],
+            "skills": ["lam-video", "tao-bai-giang", "video-bai-giang", "paperdesign", "deep-research"],
             "prompt": (
                 "Bạn producer video bài giảng (Gemini). Nạp lam-video.\n"
                 "Từ nghiên cứu {{prev}} + brief {{input}}: chốt độ dài (mặc định 60-90s nếu thiếu), "
                 "tỉ lệ, ngôn ngữ; viết beat map giảng dạy (hook → giải thích → ví dụ → CTA).\n"
-                "Chọn pipeline (paperdesign/remotion/html-video/manual) và thực thi hoặc xuất Manual pack.\n"
+                "Bài giảng ngang 16:9 nhiều slide có giọng đọc → video-bai-giang. "
+                "Còn lại chọn pipeline (paperdesign/remotion/html-video/manual) và thực thi hoặc xuất Manual pack.\n"
                 "Không gen Atlas khi beat chưa được user duyệt nếu tốn phí.\n"
                 "Không em dash."
             ),
@@ -12350,11 +12351,13 @@ async def _start_scheduler():
                                 _rel_proj = get_store().all_project_file_paths()
                             except Exception:
                                 _rel_proj = set()
+                            _giu_all = set()
                             for _mb in loop_feature.scheduler_brains():
                                 _giu_file = set()
                                 for _r in _rel_proj:
                                     for _goc in (str(_files_root(_mb)), _brain_root(_mb)):
                                         _giu_file.add(os.path.join(_goc, _r.replace("\\", "/")))
+                                _giu_all |= _giu_file
                                 kq = await asyncio.to_thread(media_gc.sweep, _mb, tuoi, tran,
                                                              None, not _giu_anh, _giu_file)
                                 if kq.get("files"):
@@ -12367,6 +12370,24 @@ async def _start_scheduler():
                             if kqs.get("files"):
                                 print(f"[media gc] staging: dọn {kqs['files']} tệp, "
                                       f"{kqs['bytes'] // (1024 * 1024)}MB")
+                            # Video/âm thanh nặng Javis xuất ra: exports/ của mọi brain + thư mục
+                            # xuất mặc định của ffmpeg-mcp. Một tuần là đủ để tải về hoặc đẩy Drive.
+                            _heavy = [_d for _mb in loop_feature.scheduler_brains()
+                                      for _d in media_gc.heavy_dirs(_mb)]
+                            _heavy.append(str(Path.home() / "ffmpeg-mcp-output"))
+                            kqh = await asyncio.to_thread(
+                                media_gc.sweep_heavy, _heavy, int(mcfg.get("heavy_days", 7)),
+                                float(mcfg.get("heavy_min_mb", 20)), None, _giu_all)
+                            if kqh.get("files"):
+                                print(f"[media gc] video nặng: dọn {kqh['files']} tệp, "
+                                      f"{kqh['bytes'] // (1024 * 1024)}MB")
+                            # Chỗ làm việc tạm của video kéo từ Drive: trung chuyển thuần như staging.
+                            kqw = await asyncio.to_thread(media_gc.sweep_staging,
+                                                          str(cfgmod.STATE_DIR / "video-work"),
+                                                          int(mcfg.get("work_days", 2)))
+                            if kqw.get("files"):
+                                print(f"[media gc] video-work: dọn {kqw['files']} tệp, "
+                                      f"{kqw['bytes'] // (1024 * 1024)}MB")
                 except Exception as me:
                     print(f"[media gc] {type(me).__name__}: {me}", file=__import__('sys').stderr)
                 # Dọn thùng rác của việc xoá kết nối. Đi ghép vào nhịp 6 giờ của media gc chứ

@@ -160,7 +160,10 @@ Luật dọn này **chưa có ô nào trong Cài đặt**. Muốn đổi, mở `
   "enabled": true,
   "max_age_days": 30,
   "max_mb": 300,
-  "staging_days": 3
+  "staging_days": 3,
+  "heavy_days": 7,
+  "heavy_min_mb": 20,
+  "work_days": 2
 }
 ```
 
@@ -170,6 +173,9 @@ Luật dọn này **chưa có ô nào trong Cài đặt**. Muốn đổi, mở `
 | `max_age_days` | Tệp media cũ hơn số ngày này bị xoá. Đặt `0` hoặc số âm = tắt luật tuổi | `30` |
 | `max_mb` | Trần dung lượng vùng media của mỗi brain, tính bằng MB. Đặt `0` hoặc số âm = tắt luật dung lượng | `300` |
 | `staging_days` | Hạn riêng cho thư mục stage tạm trong thư mục state | `3` |
+| `heavy_days` | Video, âm thanh, GIF nặng trong `exports/` của mỗi brain (và `~/ffmpeg-mcp-output`) bị xoá sau số ngày này. Thư mục có file `.javis-keep` được chừa. `0` = tắt | `7` |
+| `heavy_min_mb` | Chỉ tính là "nặng" từ cỡ này trở lên, MB | `20` |
+| `work_days` | Hạn của thư mục `video-work` trong thư mục state, chỗ kéo video từ Drive về xử lý | `2` |
 
 Sửa xong phải khởi động lại Javis. Ảnh đã bị dọn mà vẫn còn được nhắc trong hội thoại cũ sẽ hiện thành một ô xám báo ảnh đã hết hạn, không phải icon vỡ. Muốn giữ ảnh lâu dài thì đấu một kho ngoài (ví dụ Drive) qua trang **Kết nối**, đừng để Javis ôm.
 

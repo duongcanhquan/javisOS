@@ -1,0 +1,63 @@
+# Dọn rác tầng máy chủ trên CẢ 3 VPS đang chạy Javis (cùng danh sách với deploy-vps.yml).
+# mode=audit chỉ đo; mode=clean dọn image/cache/log/journal/tmp. Không đụng container, volume, brain.
+# Chạy tay sau deploy, hoặc tự chạy mỗi Chủ nhật 03:00 giờ Việt Nam.
+name: VPS housekeeping
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "audit = chỉ đo, clean = dọn"
+        type: choice
+        options: [audit, clean]
+        default: audit
+  schedule:
+    - cron: "0 20 * * 6"
+
+concurrency:
+  group: vps-housekeeping
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  housekeeping:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Máy tổ chức (VPS_HOST)
+            host_secret: VPS_HOST
+            user_secret: VPS_USER
+            key_secret: VPS_SSH_KEY
+          - name: Standalone 221.132.19.203
+            host: 221.132.19.203
+            key_secret: VPS_STANDALONE_SSH_KEY
+          - name: H2Q 62.84.177.39
+            host: 62.84.177.39
+            key_secret: VPS_H2Q_SSH_KEY
+    steps:
+      - uses: actions/checkout@v4
+      - name: Upload script
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ matrix.host_secret && secrets[matrix.host_secret] || matrix.host }}
+          username: ${{ matrix.user_secret && secrets[matrix.user_secret] || 'root' }}
+          key: ${{ secrets[matrix.key_secret] }}
+          source: "scripts/vps-housekeeping.sh"
+          target: "/tmp/javis-housekeeping/"
+      - name: Run
+        uses: appleboy/ssh-action@v1.2.0
+        env:
+          MODE: ${{ github.event_name == 'schedule' && 'clean' || inputs.mode }}
+        with:
+          host: ${{ matrix.host_secret && secrets[matrix.host_secret] || matrix.host }}
+          username: ${{ matrix.user_secret && secrets[matrix.user_secret] || 'root' }}
+          key: ${{ secrets[matrix.key_secret] }}
+          command_timeout: 20m
+          envs: MODE
+          script: |
+            MODE="$MODE" bash /tmp/javis-housekeeping/scripts/vps-housekeeping.sh

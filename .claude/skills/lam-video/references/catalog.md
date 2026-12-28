@@ -18,6 +18,14 @@ Chọn **một** pipeline chính. Có thể kết hợp phụ (vd motion-anythin
 | `huashu-art-motion` | Huashu Art Motion | skill `huashu-art-motion` ([huashu-art-motion](https://github.com/alchaincyf/huashu-art-motion), MIT) | Nghệ thuật động / explainer style code, storyboard+QA | Python, ffmpeg; script trong skill root |
 | `huashu-design` | Huashu Design | skill `huashu-design` ([huashu-design](https://github.com/alchaincyf/huashu-design), MIT) | Prototype/deck/infographic/Xiaohongshu/App Store/motion HTML (3 hướng trước) | Browser; script skill; không phải app production |
 | `manim-video` | Manim CE | skill `manim-video` (Hermes, MIT) | Video toán/thuật toán kiểu 3Blue1Brown | Python 3.10+, manim, LaTeX, ffmpeg |
+| `ffmpeg-skill` | Sửa video local | skill `ffmpeg-skill` ([ffmpeg-skill](https://github.com/kajisho5/ffmpeg-skill), MIT) + MCP `FFmpeg Skill` | Đã có footage: cắt lặng/ừm, -14 LUFS, ducking, phụ đề karaoke, 9:16 bám mặt, short từ bài nói | Node 20+, ffmpeg; `setup speech` cho phụ đề từ giọng |
+| `video-editing-skill` | Talking-head | skill `video-editing-skill` ([video-editing-skill](https://github.com/social-media-skills/video-editing-skill), MIT) | Video nói quay thô: bóc lời, bỏ vấp/take hỏng, punch-in, SRT, chapter, cut list duyệt trước | ffmpeg, Pillow, faster-whisper (hoặc key Groq/OpenAI) |
+| `hyperframes` | HyperFrames | skill `hyperframes` + `hyperframes-cli` + `hyperframes-registry` ([hyperframes](https://github.com/heygen-com/hyperframes), Apache-2.0) | Đắp motion graphics HTML+GSAP lên footage/timeline, caption, title, chart, 450 block | Node 22.19+, ffmpeg, Chrome |
+| `video-bai-giang` | Video bài giảng 16:9 | skill `video-bai-giang` (Remotion) | Video ngang 1920x1080 nhiều slide có giọng thuyết minh, thời lượng khớp audio, cho LMS | Node 18+; khung dùng chung cài một lần; Remotion License cho công ty trên 3 người |
+| `slidev` | Slidev | skill `slidev` ([slidevjs/slidev](https://github.com/slidevjs/slidev), MIT) | Deck Markdown xuất PDF/PPTX/web; deck có ghi chú thành video bài giảng | Node 20+, Chromium (script tự cài) |
+| `nhan-ban-giong-viet` | Nhân bản giọng Việt | skill `nhan-ban-giong-viet` (F5-TTS-Vietnamese / OpenVoice v2) | Giọng đọc bằng giọng thật của giảng viên | Máy có GPU; F5 chỉ phi thương mại; cần đồng ý của chủ giọng |
+| `video-lon` | Video lớn | skill `video-lon` | Footage nặng: trung chuyển Google Drive (kéo về, dựng, trả lên, xoá) hoặc dựng trên máy cá nhân theo đường dẫn | rclone + Drive đã nối (trang Kết nối); script tự chặn khi ổ thiếu chỗ |
+| `aiev-studio` | AIEVv2 studio | skill `aiev-studio` ([AIEVv2](https://github.com/notivn/AIEVv2), MIT) | Cần web app dựng video AI có timeline, karaoke tiếng Việt, auto cut, dịch/lồng tiếng | Node 22+, ffmpeg, Chrome, Claude; clone vendor qua `ensure-aiev.sh`; máy trạm, không chạy trong tenant 1 GB |
 | `manual` | Prompt-pack | Không render | Chưa có API/key/binary; user tự gen bên ngoài | Không |
 
 ## Luật chọn nhanh
@@ -35,6 +43,12 @@ Chọn **một** pipeline chính. Có thể kết hợp phụ (vd motion-anythin
 10. User nói **Huashu design / prototype HTML / deck PPTX / Xiaohongshu / App Store shot** → `huashu-design` (luôn 3 hướng trước).
 11. User nói **Manim / 3Blue1Brown / toán hoạt hình** → `manim-video`.
 12. User nói **Ommi / LYON Studio / template HTML / brand pack** → `html-video` (+ `motion-css` nếu cần chữ kinetic).
+12a. User **đã có file video** và muốn cắt lặng / bỏ ừm / chuẩn hoá tiếng / phụ đề / reframe 9:16 / Reels-TikTok-Shorts → `ffmpeg-skill` (một lệnh, tự kiểm file). Không cần cổng brief 5 mục: thiếu nền tảng thì hỏi một câu.
+12b. User nói **talking-head / video nói quay thô / best take / cut list** → `video-editing-skill`; muốn đắp motion sau đó → thêm `hyperframes`.
+12c. User nói **HyperFrames / motion graphics lên video quay / GSAP timeline** → `hyperframes` (nạp `hyperframes-cli`, `hyperframes-registry` khi cần).
+12d. User nói **AIEV / AIEVv2 / studio dựng video có giao diện** → `aiev-studio`.
+12f. **Video bài giảng ngang 16:9** nhiều slide có giọng thuyết minh (LMS, khoá học, giáo án thành video) → `video-bai-giang`. Có sẵn deck Slidev → `slidev` rồi `video-bai-giang`. Muốn **giọng thật của giảng viên** → thêm `nhan-ban-giong-viet` (hỏi đồng ý + mục đích thương mại hay không trước).
+12e. Nguồn video **lớn hơn giới hạn chat** (trên ~15MB), nằm trên **Google Drive** hoặc **đường dẫn máy cá nhân** → nạp `video-lon` TRƯỚC để chọn đường (trung chuyển Drive hoặc xử lý tại chỗ), rồi mới dùng pipeline ở trên. Không bao giờ bảo tải footage thô qua chat.
 13. Chỉ cần **ảnh/slide** → `html-still`, đừng mở pipeline video.
 14. Thiếu key/binary bắt buộc → `manual` + nêu rõ thiếu gì; hoặc đổi pipeline còn chạy được.
 

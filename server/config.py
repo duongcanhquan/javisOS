@@ -194,7 +194,11 @@ _DEFAULT = {
     # Khóa dịch vụ ngoài (Atlas, Kling, Tavily, ElevenLabs, khóa tự thêm). Mã hoá qua _SECRET_PATHS.
     # Bơm vào env lúc khởi động / lúc lưu trang Khóa API. Xem server/tool_apis.py.
     "tool_apis": {"keys": {}, "disabled": []},
-    "media": {"enabled": True, "max_age_days": 30, "max_mb": 300, "staging_days": 3},
+    # heavy_days / heavy_min_mb: video, âm thanh, GIF nặng từ heavy_min_mb trong <brain>/exports/
+    # (và ~/ffmpeg-mcp-output) tự xoá sau heavy_days; thư mục có file .javis-keep được chừa.
+    # work_days: hạn của STATE_DIR/video-work, chỗ kéo footage từ Drive về xử lý rồi trả lên.
+    "media": {"enabled": True, "max_age_days": 30, "max_mb": 300, "staging_days": 3,
+              "heavy_days": 7, "heavy_min_mb": 20, "work_days": 2},
     "telegram": {"enabled": False, "token": "", "chat_id": ""},
     # Kênh Zalo Bot của CHỦ (API chính thức bot.zaloplatforms.com). Cùng hình dạng với telegram
     # để trang Kênh và mọi chỗ định tuyến thông báo chỉ phải học một khuôn.

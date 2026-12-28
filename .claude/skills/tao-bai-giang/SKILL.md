@@ -26,7 +26,7 @@ Hỏi **một lần** nếu chưa chọn. Nói rõ + ví dụ, không dùng jarg
 | Chọn | Khi nào | Ví dụ | Workflow |
 |------|---------|-------|----------|
 | **Slide trình chiếu** | Dạy trên lớp, chiếu máy chiếu | Quang hợp lớp 8 → deck HTML đẹp + notes | `bo-bai-giang-slide` (+ `slide-wright`) |
-| **Video giải thích** | Clip ngắn xem lại / LMS / Zalo | «Vì sao trời xanh?» 75 giây | `bo-bai-giang-video` |
+| **Video giải thích** | Clip ngắn xem lại / LMS / Zalo; bài giảng 16:9 có giọng đọc (`video-bai-giang`) | «Vì sao trời xanh?» 75 giây | `bo-bai-giang-video` |
 | **Lớp học tương tác** | Buổi live: cảnh, quiz, thực hành | Python biến → outline + quiz + script | `bo-bai-giang-lop-hoc` |
 | **Bài đọc + ảnh & biểu đồ** | Handout / đọc trước / gửi phụ huynh | An toàn mạng + checklist | `bo-bai-giang-van-ban` |
 

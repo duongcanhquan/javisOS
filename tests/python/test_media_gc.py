@@ -116,6 +116,8 @@ check("config mac dinh media.enabled", _m.get("enabled") is True)
 check("config mac dinh 30 ngay", _m.get("max_age_days") == 30)
 check("config mac dinh tran 300MB", _m.get("max_mb") == 300)
 check("config mac dinh staging 3 ngay", _m.get("staging_days") == 3)
+check("config mac dinh video nang 7 ngay, tu 20MB, video-work 2 ngay",
+      (_m.get("heavy_days"), _m.get("heavy_min_mb"), _m.get("work_days")) == (7, 20, 2))
 
 # ---- 9b. Staging: khong chua .md, chi co luat tuoi ----
 check("keep_md=False thi .md cung bi xoa",
@@ -223,6 +225,45 @@ check("CANARY: trần dung lượng cũng phải chừa file của project",
 check("giu_path rỗng thì hành vi y như cũ",
       media_gc.plan_deletions(_cu, NOW, 30, 0, giu_path=set())
       == media_gc.plan_deletions(_cu, NOW, 30, 0))
+
+# ---- Video/âm thanh nặng trong exports/ (plan_heavy, sweep_heavy) ----
+_ex = [muc("/b/exports/video/a/final.mp4", 300, 10),
+       muc("/b/exports/video/a/moi.mp4", 300, 2),
+       muc("/b/exports/video/a/nho.mp4", 5, 30),
+       muc("/b/exports/slides/x/index.html", 50, 60),
+       muc("/b/exports/bao-cao.pdf", 80, 60),
+       muc("/b/exports/audio/voice.WAV", 40, 9),
+       muc("/b/exports/video/a/ghi-chu.md", 30, 60)]
+r = media_gc.plan_heavy(_ex, NOW, 7, 20)
+check("heavy: chỉ xoá video/âm thanh nặng đã quá 7 ngày",
+      sorted(r) == ["/b/exports/audio/voice.WAV", "/b/exports/video/a/final.mp4"])
+check("heavy: HTML, PDF, .md và file nhỏ không bao giờ bị đụng",
+      not any(p.endswith((".html", ".pdf", ".md", "nho.mp4")) for p in r))
+check("heavy: heavy_days <= 0 thì tắt hẳn", media_gc.plan_heavy(_ex, NOW, 0, 20) == [])
+check("heavy: file gắn vào project được chừa",
+      "/b/exports/video/a/final.mp4" not in media_gc.plan_heavy(
+          _ex, NOW, 7, 20, giu_path={"/b/exports/video/a/final.mp4"}))
+
+import os, tempfile  # noqa: E402
+with tempfile.TemporaryDirectory() as _td:
+    def _tao(rel, mb, tuoi):
+        p = os.path.join(_td, rel)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "wb") as f:
+            f.truncate(int(mb * MB))
+        os.utime(p, (NOW - tuoi * DAY, NOW - tuoi * DAY))
+        return p
+    os.makedirs(os.path.join(_td, "Exports"))
+    cu = _tao("Exports/video/cu/out.mp4", 21, 8)
+    giu = _tao("Exports/video/giu/out.mp4", 21, 8)
+    open(os.path.join(_td, "Exports/video/giu", media_gc.KEEP_MARKER), "w").close()
+    moi = _tao("Exports/video/moi/out.mp4", 21, 1)
+    dirs = media_gc.heavy_dirs(_td)
+    check("heavy_dirs nhận exports/ mọi kiểu viết hoa", dirs == [os.path.join(_td, "Exports")])
+    kq = media_gc.sweep_heavy(dirs + [os.path.join(_td, "khong-ton-tai")], 7, 20, now=NOW)
+    check("sweep_heavy xoá đúng 1 file cũ", kq["files"] == 1 and not os.path.exists(cu))
+    check("thư mục có .javis-keep được giữ nguyên", os.path.exists(giu))
+    check("file mới chưa tới hạn được giữ", os.path.exists(moi))
 
 print()
 if _fails:
