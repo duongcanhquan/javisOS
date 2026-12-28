@@ -27,13 +27,14 @@ docker system df 2>/dev/null || echo "(không có docker)"
 echo "container chạy: $(docker ps -q 2>/dev/null | wc -l) | đang tắt (giữ nguyên): $(docker ps -aq -f status=exited 2>/dev/null | wc -l)"
 
 echo
-echo "--- Javis từng container: bản | sức khoẻ | khởi động lại | lỗi ${ERR_SINCE:=3h} qua | brain có skill mới"
+echo "--- Javis từng container: bản | sức khoẻ | khởi động lại | lỗi từ lần khởi động | brain có skill mới"
 LOI_RE='Traceback|\] ERROR|ERROR:|Exception:|Error:'
 SAI_CHU=""
 for c in $(docker ps --format '{{.Names}}' 2>/dev/null | grep -E '^javis' | grep -vE '^javis-(proxy|park)$|-guard$'); do
   v=$(docker exec "$c" cat /app/VERSION 2>/dev/null | head -1)
   [[ "$v" =~ ^[0-9]+\.[0-9]+ ]] || continue
   st=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}} | restart {{.RestartCount}}' "$c" 2>/dev/null)
+  ERR_SINCE=$(docker inspect -f '{{.State.StartedAt}}' "$c" 2>/dev/null)
   loi=$(docker logs --since "$ERR_SINCE" "$c" 2>&1 | grep -cE "$LOI_RE")
   sk=$(docker exec "$c" sh -c 'n=0; k=0; for b in /brains/*/; do [ -d "$b" ] || continue; n=$((n+1)); [ -f "$b/skills/video-bai-giang/SKILL.md" ] && k=$((k+1)); done; echo "$k/$n"' 2>/dev/null)
   gc=$(docker logs --since 168h "$c" 2>&1 | grep -F '[media gc]' | tail -1)
