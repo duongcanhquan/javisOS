@@ -43,7 +43,7 @@ echo
 echo "--- Video/âm thanh từ 20MB trong volume (Javis tự dọn sau 7 ngày, chỉ báo ở đây)"
 find /var/lib/docker/volumes -xdev -type f -size +20M -regextype posix-extended -iregex "$MEDIA_RE" \
   -printf '%s %TY-%Tm-%Td %p\n' 2>/dev/null | sort -rn | head -10 \
-  | awk '{printf "  %6.0f MB  %s  %s\n", $1/1048576, $2, $3}'
+  | awk '{s = $1; d = $2; $1 = $2 = ""; sub(/^ +/, ""); printf "  %6.0f MB  %s  %s\n", s/1048576, d, $0}'
 tong_media=$(find /var/lib/docker/volumes -xdev -type f -size +20M -regextype posix-extended -iregex "$MEDIA_RE" \
   -printf '%s\n' 2>/dev/null | awk '{s+=$1} END {print s+0}')
 echo "  tổng: $(mb "$tong_media")"

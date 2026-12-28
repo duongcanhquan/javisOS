@@ -15,7 +15,7 @@ on:
     - cron: "0 20 * * 6"
 
 concurrency:
-  group: vps-housekeeping
+  group: vps-ssh
   cancel-in-progress: false
 
 permissions:
