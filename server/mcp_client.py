@@ -205,6 +205,15 @@ class McpHttpSession:
         if sid:
             self.session_id = sid
         if r.status_code >= 400:
+            # Google MCP đôi khi trả HTTP 401/403 nhưng body vẫn là JSON-RPC có "result".
+            # Phải xét TRƯỚC khi raise, không thì tools/list hợp lệ bị coi là lỗi.
+            if r.status_code in (401, 403) and not notify:
+                try:
+                    body = r.json()
+                    if isinstance(body, dict) and "result" in body and "error" not in body:
+                        return body
+                except Exception:
+                    pass
             # `cho_lam_moi` tắt trong lúc đang bắt tay - nếu không thì initialize gặp 404 sẽ
             # gọi lại chính mình, và `_lam_moi_phien` đợi cái khoá mà `ensure_init` đang giữ.
             if cho_lam_moi and self._la_phien_chet(r):
@@ -213,14 +222,6 @@ class McpHttpSession:
             raise McpHttpError(f"HTTP {r.status_code}: {self._tom_tat_loi(r)}")
         if notify:
             return None
-        # Google MCP đôi khi trả HTTP 403 nhưng body vẫn là JSON-RPC có "result".
-        if r.status_code == 403:
-            try:
-                body = r.json()
-                if isinstance(body, dict) and "result" in body and "error" not in body:
-                    return body
-            except Exception:
-                pass
         ct = (r.headers.get("content-type") or "").lower()
         if "text/event-stream" in ct:
             for line in (r.text or "").splitlines():
@@ -264,6 +265,22 @@ class McpHttpSession:
 # ============================================================
 # stdio - subprocess NDJSON (Windows-first)
 # ============================================================
+# npm để lại thư mục dở trong ~/.npm/_npx/<mã> khi hai npx cùng cài một gói (vd hai MCP tìm
+# kiếm bật song song lúc khởi động). Từ đó mọi lần cài sau vấp ENOTEMPTY mãi, không tự khỏi.
+_NPX_HONG_RE = re.compile(r"ENOTEMPTY.*?(\S+?[\\/]_npx[\\/][0-9a-f]{8,})[\\/]")
+
+
+def _don_npx_hong(err_tail: str) -> None:
+    m = _NPX_HONG_RE.search(err_tail or "")
+    if not m:
+        return
+    hong = m.group(1)
+    if not os.path.isabs(hong) or os.path.basename(os.path.dirname(hong)) != "_npx":
+        return
+    shutil.rmtree(hong, ignore_errors=True)
+    print(f"[mcp] xoá cache npx hỏng {hong} - lượt sau cài lại", file=sys.stderr)
+
+
 class McpStdioSession:
     def __init__(self, command, args=None, env=None, label=""):
         self.command = command
@@ -369,6 +386,7 @@ class McpStdioSession:
             raw = await asyncio.wait_for(self.proc.stdout.readline(), timeout=remain)
             if not raw:
                 await self._doi_stderr_xong()
+                _don_npx_hong(self._err_tail())
                 raise RuntimeError(f"process đóng stdout ({self._err_tail() or 'exit?'})")
             raw = raw.decode("utf-8", "replace").strip()
             if not raw:

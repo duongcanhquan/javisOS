@@ -523,6 +523,9 @@ def mirror_skills(root) -> None:
                     for rel in rels:
                         dst_f = dst_dir / rel
                         dst_f.parent.mkdir(parents=True, exist_ok=True)
+                        # Mirror trỏ về chính canonical (symlink/hardlink): đã khớp sẵn.
+                        if dst_f.exists() and os.path.samefile(d / rel, dst_f):
+                            continue
                         if rel == "SKILL.md":
                             _copy_skill_md_capped(d / rel, dst_f)
                         else:

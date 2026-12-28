@@ -224,6 +224,31 @@ async def _kich_ban_key():
 asyncio.run(_kich_ban_key())
 
 
+# Google MCP (Workspace theo email) trả 401/403 cho tools/list mà thân vẫn là JSON-RPC có
+# "result" đầy đủ. Bản cũ ném lỗi trước khi kịp xét, nên cả chục tenant mất hộp tool Google.
+async def _ma_loi_kem_result(url, headers=None, json=None, **kw):
+    if (json or {}).get("method") == "tools/list":
+        return _res(_MA[0], {"jsonrpc": "2.0", "id": json.get("id"),
+                             "result": {"tools": [{"name": "gmail_search"}]}})
+    return _res(200, {"jsonrpc": "2.0", "id": (json or {}).get("id"), "result": {}})
+
+
+httpx.AsyncClient.post = lambda self, url, **kw: _ma_loi_kem_result(url, **kw)
+_MA = [401]
+
+
+async def _kich_ban_ma_loi_kem_result():
+    for ma in (401, 403):
+        _MA[0] = ma
+        s = mcp_client.McpHttpSession("https://gmailmcp.googleapis.com/mcp")
+        await s.ensure_init()
+        res = await s._rpc("tools/list", {})
+        ten = [t.get("name") for t in ((res or {}).get("result") or {}).get("tools", [])]
+        check(f"HTTP {ma} kèm result hợp lệ -> vẫn lấy được tool", ten == ["gmail_search"], res)
+
+asyncio.run(_kich_ban_ma_loi_kem_result())
+
+
 # ============================================================
 # 5. CANARY nguồn: đừng ai gỡ việc đọc mã HTTP đi nữa
 # ============================================================

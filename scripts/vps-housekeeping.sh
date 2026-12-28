@@ -27,12 +27,22 @@ docker system df 2>/dev/null || echo "(không có docker)"
 echo "container chạy: $(docker ps -q 2>/dev/null | wc -l) | đang tắt (giữ nguyên): $(docker ps -aq -f status=exited 2>/dev/null | wc -l)"
 
 echo
-echo "--- Phiên bản Javis từng container + lần dọn media gần nhất"
+echo "--- Javis từng container: bản | sức khoẻ | khởi động lại | lỗi ${ERR_SINCE:=3h} qua | brain có skill mới"
+LOI_RE='Traceback|\] ERROR|ERROR:|Exception:|Error:'
+SAI_CHU=""
 for c in $(docker ps --format '{{.Names}}' 2>/dev/null | grep -E '^javis' | grep -vE '^javis-(proxy|park)$|-guard$'); do
   v=$(docker exec "$c" cat /app/VERSION 2>/dev/null | head -1)
   [[ "$v" =~ ^[0-9]+\.[0-9]+ ]] || continue
+  st=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}} | restart {{.RestartCount}}' "$c" 2>/dev/null)
+  loi=$(docker logs --since "$ERR_SINCE" "$c" 2>&1 | grep -cE "$LOI_RE")
+  sk=$(docker exec "$c" sh -c 'n=0; k=0; for b in /brains/*/; do [ -d "$b" ] || continue; n=$((n+1)); [ -f "$b/skills/video-bai-giang/SKILL.md" ] && k=$((k+1)); done; echo "$k/$n"' 2>/dev/null)
   gc=$(docker logs --since 168h "$c" 2>&1 | grep -F '[media gc]' | tail -1)
-  echo "  $c: $v ${gc:+| $gc}"
+  root_f=$(docker exec -u root "$c" sh -c 'find /brains -xdev -user 0 2>/dev/null | wc -l' 2>/dev/null)
+  [ "${root_f:-0}" -gt 0 ] && SAI_CHU="$SAI_CHU $c"
+  echo "  $c: $v | $st | lỗi $loi | skill $sk | file root trong brain ${root_f:-?} ${gc:+| $gc}"
+  if [ "${loi:-0}" -gt 0 ]; then
+    docker logs --since "$ERR_SINCE" "$c" 2>&1 | grep -E "$LOI_RE" | cut -c1-220 | sort | uniq -c | sort -rn | head -4 | sed 's/^/      /'
+  fi
 done
 
 echo
@@ -94,6 +104,11 @@ rm -rf /root/.npm/_cacache /root/.cache/pip 2>/dev/null || true
 command -v uv >/dev/null && uv cache clean >/dev/null 2>&1 || true
 find /tmp -xdev -type f -mtime +7 -delete 2>/dev/null || true
 find /var/log -type f \( -name '*.gz' -o -name '*.[0-9]' \) -mtime +14 -delete 2>/dev/null || true
+# File root trong brain (để lại từ docker cp / exec -u root) làm Javis (user javis) không ghi được.
+for c in ${SAI_CHU:-}; do
+  docker exec -u root "$c" sh -c 'find /brains -xdev -user 0 -exec chown javis:javis {} +' \
+    && echo "đã trả quyền brain về javis: $c"
+done
 
 SAU=$(trong)
 echo

@@ -1,5 +1,11 @@
 # Nhật ký cập nhật
 
+## [0.56.116] - 2026-12-28
+### Sửa
+- **Kết nối Google Workspace theo email lại hiện đủ công cụ:** Google trả mã lỗi kèm danh sách công cụ hợp lệ, Javis trước đây vứt đi cả danh sách.
+- **Công cụ tìm kiếm cài qua npx tự chữa khi cache hỏng**, không còn lỗi mãi sau mỗi lần khởi động lại.
+- **Brain có skill dạng liên kết không còn báo lỗi lặp lại**, và lượt dọn VPS hằng tuần tự trả quyền ghi file brain cho Javis.
+
 ## [0.56.115] - 2026-12-28
 ### Sửa
 - **Tự dọn video nặng giờ chạy thật trên VPS:** trước đây Javis tìm sai thư mục nên chưa xoá được gì. Video, âm thanh từ 20MB trong `exports/` quá 7 ngày sẽ được xoá; muốn giữ thư mục nào thì đặt file `.javis-keep` vào đó.
