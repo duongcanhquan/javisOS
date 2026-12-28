@@ -162,6 +162,14 @@ class McpHttpSession:
             msg = ((obj or {}).get("error") or {}).get("message")
             if msg:
                 return str(msg)[:300]
+            # Some servers answer a refused call with an HTTP error code AND a tool result (Google Maps: 400 with
+            # {"result": {"isError": true, "content": [{"text": "API key not valid..."}]}}): the sentence is in there.
+            res = (obj or {}).get("result")
+            if isinstance(res, dict) and res.get("isError"):
+                msg = " ".join(str(c.get("text") or "") for c in res.get("content") or []
+                               if isinstance(c, dict)).strip()
+                if msg:
+                    return msg[:300]
         except Exception:
             pass
         return (r.text or "").strip()[:300]
@@ -325,6 +333,9 @@ class McpStdioSession:
     _STREAM_LIMIT = 16 * 1024 * 1024
 
     async def start(self):
+        import child_env
+        env = child_env.for_engine()   # không lộ mật khẩu admin / token org cho MCP bên thứ ba
+        env.update(self.env)
         kwargs = {}
         if os.name == "nt":
             kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -332,8 +343,6 @@ class McpStdioSession:
             # Nhóm tiến trình RIÊNG cho cả cây con - xem docstring _kill_tree (vụ 15/08:
             # uvx bị kill nhưng server thật thành mồ côi, 96 tiến trình ăn hết RAM VPS).
             kwargs["start_new_session"] = True
-        env = dict(os.environ)
-        env.update(self.env)
         self.proc = await asyncio.create_subprocess_exec(
             *self._argv(), stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE, env=env, limit=self._STREAM_LIMIT, **kwargs)
@@ -440,13 +449,27 @@ class McpStdioSession:
         except Exception:
             pass
 
+    async def _process_ended(self, limit: float = 5.0):
+        """Chờ launcher đã bị giết biến mất, tối đa `limit` giây. `proc.wait()` còn chờ cả pipe
+        đóng, mà một tiến trình phụ đã rời nhóm thì giữ chúng mở suốt đời nó - đóng phiên sẽ treo
+        theo. Đầu pipe phía mình được đóng ở đây."""
+        end = time.monotonic() + limit
+        while self.proc.returncode is None and time.monotonic() < end:
+            await asyncio.sleep(0.05)
+        transport = getattr(self.proc, "_transport", None)
+        if transport is not None:
+            transport.close()
+            await asyncio.sleep(0)
+
     async def close(self):
         # KHÔNG canh alive() ở đây: launcher chết trước (crash lúc import...) thì cháu
         # của nó vẫn sống mồ côi - vẫn phải quét nhóm.
         try:
             if self.proc:
-                self._kill_tree()
-                await self.proc.wait()
+                # Worker thread: trên Windows giết cả cây từng mất 26,7s ngay trên event loop của
+                # máy quá tải (2026-12-06), mọi request đứng theo.
+                await asyncio.to_thread(self._kill_tree)
+                await self._process_ended()
         except Exception:
             pass
 

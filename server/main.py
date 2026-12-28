@@ -5,6 +5,8 @@ Kiến trúc: Voice (browser) ⇄ FastAPI WebSocket ⇄ Claude Code CLI subproce
 Javis KHÔNG gọi Anthropic API trực tiếp. Mọi reasoning + tool calling đi qua
 `claude` CLI đã cài trên máy → tự kế thừa MCP, skills, auth.
 """
+import loop_guard   # không chạy trên uvloop: fork của nó có thể treo cứng server (upstream #2680)
+loop_guard.keep_asyncio()
 import localefmt   # múi giờ theo cấu hình, thay UTC+7 nhúng cứng
 import kept            # giá trị vòng lặp chính đọc từ bộ nhớ thay vì chờ đĩa (2026-11-14)
 import os
@@ -1120,6 +1122,7 @@ _PAGE_LAZY_ASSETS = (
     "guides.js", "tool-apis.js", "usage.js", "workspace.js", "chatbots.js",
     "nhac-truong.js",
     "browser-panel.js", "browser-panel.css", "resources.js", "resources.css",
+    "doc-view.js", "doc-view.css",
 )
 
 
@@ -3915,6 +3918,7 @@ def claude_status(refresh: bool = False):
     Nút "Kiểm tra lại" trên thẻ truyền refresh=1; còn lúc vẽ trang thì đọc bản nhớ, khỏi đẻ một
     tiến trình Node mỗi lần mở trang Models.
     """
+    claude_cli.forget_binaries(misses_only=True)
     d = claude_auth_status(bo_qua_cache=bool(refresh))
     # "Kiểm tra lại" xác nhận CLI đang đăng nhập → tắt ngay đèn 'chưa kết nối Model AI'
     # (kể cả đèn đỏ do lượt chạy cũ bật), đừng bắt người dùng chờ vòng probe 10 phút.
@@ -3926,6 +3930,7 @@ def claude_status(refresh: bool = False):
 @app.get("/antigravity/status")
 def antigravity_status():
     """Trạng thái Antigravity CLI cho trang Models."""
+    claude_cli.forget_binaries(misses_only=True)
     d = antigravity_cli.auth_status()
     d["cli_path"] = antigravity_cli.find_antigravity_cli() or ""
     d["cai_lenh"] = antigravity_cli.lenh_cai()
@@ -3996,6 +4001,7 @@ def grok_status():
     `chan_doan` chỉ có TÊN file và TÊN khoá, không bao giờ có giá trị - giá trị trong
     `~/.grok/auth.json` chính là thứ đăng nhập được vào tài khoản xAI của người dùng.
     """
+    claude_cli.forget_binaries(misses_only=True)
     d = grok_cli.auth_status()
     d["cli_path"] = grok_cli.find_grok_cli() or ""
     d["cai_lenh"] = grok_cli.lenh_cai()
@@ -4140,6 +4146,14 @@ async def mcp_add(request: Request):
             "codex": codex_ok}
 
 
+@app.post("/mcp/probe")
+async def mcp_probe_route(request: Request):
+    """Form "Thêm MCP" hỏi trước khi lưu: link này mở tự do, đòi đăng nhập, hay đòi API key."""
+    data = await request.json()
+    import mcp_probe
+    return await mcp_probe.probe_mcp(data.get("url"), data.get("key") or "")
+
+
 @app.post("/mcp/update")
 async def mcp_update(request: Request):
     data = await request.json()
@@ -4264,6 +4278,24 @@ packs_routes.register(app, packs_routes.PacksDeps(
 # Tài nguyên máy + Trình duyệt (port từ Minh Quý, giữ auth phiên fork).
 import routes.resources as resource_routes  # noqa: E402
 app.include_router(resource_routes.router)
+
+
+@app.on_event("startup")
+async def _warm_cli_probes():
+    """Dò binary các CLI và đọc `--help` của chúng một lần, trong worker thread, chạy nền.
+
+    Code của lượt chat hỏi `claude_cli.co_co`, trang Models hỏi đường dẫn từng binary; cả hai từng
+    làm việc đó ngay trên event loop và làm server đứng 61s và 92,9s trên máy quá tải (2026-12-06).
+    Làm ấm ở đây thì chúng trả lời từ bộ nhớ. Không await: đĩa chậm không được giữ chân server."""
+    def run():
+        for name, probe in (("claude", claude_cli.warm_help), ("codex", claude_cli.find_codex_cli),
+                            ("grok", grok_cli._help_text), ("agy", antigravity_cli._help_text)):
+            try:
+                probe()
+            except Exception as e:  # noqa: BLE001 - người gọi đầu tiên tự dò
+                print(f"[cli warm] {name}: {type(e).__name__}: {e}", file=sys.stderr)
+    import threading
+    threading.Thread(target=run, name="cli-warm", daemon=True).start()
 
 
 @app.on_event("startup")
@@ -4394,7 +4426,17 @@ async def connect_add(request: Request):
 @app.post("/connect/test")
 async def connect_test(request: Request):
     data = await request.json()
-    return await mcp_hub.validate_connection(data.get("id"))
+    cid = (data.get("id") or "").strip()
+    res = await mcp_hub.validate_connection(cid)
+    # Key bị lần gọi thật từ chối thì đèn sức khoẻ giữ đỏ: ping chỉ liệt kê tool, mà có máy chủ
+    # liệt kê cho bất kỳ ai (Google Maps). Qua thì xoá lỗi key cũ và cập nhật đèn luôn, không thì
+    # test xanh mà chip vẫn đỏ tới vòng quét sau.
+    try:
+        if not await connect_health.note_key_check(cid, res):
+            await connect_health.check_by_id(cid)
+    except Exception as e:
+        print(f"[connect test] health: {type(e).__name__}: {e}", file=sys.stderr)
+    return res
 
 
 @app.get("/connect/health")
@@ -4408,7 +4450,15 @@ async def connect_health_all():
 async def connect_health_check(request: Request):
     """Ép check ngay một connection (nút test/refresh trên chip tài khoản)."""
     data = await request.json()
-    rec = await connect_health.check_by_id((data.get("id") or "").strip())
+    cid = (data.get("id") or "").strip()
+    # Người dùng bấm (Lưu và kiểm tra sau khi đổi key): thẻ khai `validate` thì gọi thật. Chỉ ping
+    # thì máy chủ liệt kê tool với key bất kỳ (Google Maps) và key sai vẫn báo thành công.
+    con = mcp_catalog.get((mcp_store.get_connection(cid) or {}).get("connector_id")) or {}
+    if (con.get("validate") or {}).get("tool"):
+        failed = await connect_health.note_key_check(cid, await mcp_hub.validate_connection(cid))
+        if failed:
+            return {**failed, "ok": False}
+    rec = await connect_health.check_by_id(cid)
     return {"ok": rec.get("ok", False), **rec}
 
 
@@ -4430,8 +4480,7 @@ async def connect_substack_resolve_uid(q: str = Query("")):
     # Substack đứng sau Cloudflare - chặn httpx theo TLS fingerprint (403), nhưng để curl qua.
     # Dùng curl (có sẵn cả trên Windows lẫn Docker image); handle đã validate + truyền dạng argv
     # riêng (không qua shell) nên không có nguy cơ chèn lệnh/SSRF.
-    import shutil
-    curl = shutil.which("curl") or "curl"
+    curl = winproc.which_cached("curl") or "curl"   # `which` nguội trên event loop có thể chẹn nó
     url = f"https://substack.com/api/v1/user/{handle}/public_profile"
     try:
         proc = await asyncio.create_subprocess_exec(
@@ -4617,24 +4666,57 @@ async def connect_oauth_start(request: Request):
         request.url.scheme, request.url.netloc,
         request.headers.get("x-forwarded-proto", ""),
         request.headers.get("x-forwarded-host", "")) + "/connect/oauth/callback"
-    res = await oauth_mcp.start_auth(conn_id, redirect)
+    # `enable`: nút Đăng nhập trên thẻ của kết nối đang tắt chờ đăng nhập (javis_add_mcp).
+    res = await oauth_mcp.start_auth(conn_id, redirect, after={"enable": True} if data.get("enable") else None)
     # start_auth FAIL (vd Meta MCP beta allowlist từ chối DCR) mà connection chưa từng có
     # token → XOÁ ngay, đừng để "xác chưa đăng nhập" nằm lại trên trang Kết nối như tài
     # khoản thật (vụ Meta Ads xoá rồi cứ mọc lại mỗi lần bấm thử nút Kết nối).
     if not res.get("ok") and conn_id and not oauth_mcp.status(conn_id).get("connected"):
+        # Kết nối TỰ THÊM (form URL) do người dùng gõ tay: xoá là mất luôn thứ họ vừa nhập.
+        # Trả về auth=header để form Sửa mở lại như cũ.
+        if (mcp_store.get_connection(conn_id) or {}).get("connector_id") == "custom":
+            mcp_store.update_connection(conn_id, {"auth": "header"})
+            mcp_hub.invalidate_cache()
+            return {"ok": False, "id": conn_id, "auth": "header",
+                    "error": res.get("error") or "Không mở được trang đăng nhập."}
         oauth_mcp.forget(conn_id)
         connect_health.forget(conn_id)
         mcp_store.delete_connection(conn_id)
         mcp_hub.invalidate_cache()
         return {"ok": False, "error": res.get("error") or "Không mở được trang đăng nhập."}
     res["id"] = conn_id
+    if not res.get("ok") and conn_id:
+        res["auth"] = (mcp_store.get_connection(conn_id) or {}).get("auth")
     return res
+
+
+async def _report_sign_in(conn_id, after):
+    """Báo chat đã nhờ thêm kết nối (javis_add_mcp) rằng đăng nhập xong và giờ chạy được gì.
+    Không bao giờ ném lỗi: tab trình duyệt đã báo thành công, mất một lời báo không được biến nó thành trang lỗi."""
+    try:
+        c = mcp_store.get_connection(conn_id) or {}
+        val = await mcp_hub.validate_connection(conn_id)
+        name = c.get("label") or conn_id
+        if val.get("ok"):
+            text = (f"Đã đăng nhập xong '{name}': kết nối đang bật, thấy {val.get('tools', 0)} tool, "
+                    f"mức quyền {c.get('perm') or 'readonly'}. Xem ở trang Kết nối.")
+        else:
+            text = (f"Đã đăng nhập '{name}' nhưng thử kết nối vẫn lỗi: {val.get('error') or 'không rõ lý do'}. "
+                    "Xem ở trang Kết nối.")
+        await _notify_owner(after["chat"], text, kind="answer", label="Kết nối", source="connect")
+    except Exception as e:
+        print(f"[oauth report] {type(e).__name__}: {e}", file=sys.stderr)
 
 
 @app.get("/connect/oauth/callback")
 async def connect_oauth_callback(state: str = Query(""), code: str = Query("")):
     res = await oauth_mcp.handle_callback(state, code)
     mcp_hub.invalidate_cache()
+    after = res.get("after") or {}
+    if res.get("ok") and after.get("enable") and res.get("conn_id"):
+        # Link đăng nhập gửi trong chat (javis_add_mcp) để kết nối TẮT tới khi có token: giờ bật lên.
+        mcp_store.update_connection(res["conn_id"], {"enabled": True})
+        mcp_hub.invalidate_cache()
     if res.get("ok"):
         _write_codex_profile()
         # Tự đặt tên tài khoản như flow dán key (vd lấy tên tài khoản ads từ Meta) -
@@ -4654,6 +4736,8 @@ async def connect_oauth_callback(state: str = Query(""), code: str = Query("")):
                     mcp_store.update_connection(cid, {"label": label})
         except Exception as e:
             print(f"[oauth label] {e}")
+        if after.get("chat"):
+            await _report_sign_in(res.get("conn_id"), after)
         html = ("<html><body style='font-family:sans-serif;background:#111;color:#eee;text-align:center;padding-top:80px'>"
                 "<h2>✓ Đã kết nối thành công</h2><p>Đóng tab này và quay lại Javis, bấm Làm mới ở trang Kết nối.</p></body></html>")
     else:
@@ -7696,6 +7780,22 @@ async def files_read(brain: str = Query("brain"), path: str = Query(...)):
             "editable": f.suffix.lower() in _TEXT_EXTS, "ext": f.suffix.lower()}
 
 
+@app.get("/files/view")
+def files_view(brain: str = Query("brain"), path: str = Query(...), sheet: int = Query(-1), offset: int = Query(0),
+               limit: int = Query(0), lang: str = Query("")):
+    """Xem CHỈ-ĐỌC file Excel/Word/PDF dạng JSON cho dashboard vẽ (doc_view.py): một trang tính từng đợt dòng, tài
+    liệu Word thành tiêu đề/đoạn/danh sách/bảng, PDF thành chữ từng trang. Đường dẫn qua cùng rào với /files/raw.
+    File có mà không hiện được trả 200 kèm mã ngắn ở "error" để dashboard rơi về thẻ tải về có lý do."""
+    try:
+        f = _safe_serve_path(brain, path)
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    if not f.is_file():
+        return JSONResponse({"error": "Không tìm thấy file"}, status_code=404)
+    import doc_view
+    return doc_view.view(f, sheet=sheet, offset=offset, limit=limit, lang=lang)
+
+
 @app.post("/files/write")
 async def files_write(brain: str = Form("brain"), path: str = Form(...), content: str = Form("")):
     try:
@@ -7931,8 +8031,39 @@ async def files_zip(brain: str = Query("brain"), path: str = Query(""), probe: i
     return await zip_dir_response(brain, path, probe=bool(probe))
 
 
+def _video_range(f: Path, header: str, mt: str):
+    """Trả 206 cho đúng một đoạn video. Starlette 0.38 không tự trả Range, mà Safari (iPhone)
+    chỉ chịu phát video khi có; tua cũng cần. None = header không đọc được, trả cả file."""
+    m = re.fullmatch(r"\s*bytes=(\d*)-(\d*)\s*", header or "")
+    if not m or not (m.group(1) or m.group(2)):
+        return None
+    size = f.stat().st_size
+    if m.group(1):
+        start = int(m.group(1))
+        end = min(int(m.group(2)) if m.group(2) else size - 1, size - 1)
+    else:
+        start, end = max(0, size - int(m.group(2))), size - 1
+    if start > end or start >= size:
+        return Response(status_code=416, headers={"Content-Range": f"bytes */{size}"})
+
+    def chunks():
+        with open(f, "rb") as fh:
+            fh.seek(start)
+            left = end - start + 1
+            while left > 0:
+                b = fh.read(min(65536, left))
+                if not b:
+                    break
+                left -= len(b)
+                yield b
+    return StreamingResponse(chunks(), status_code=206, media_type=mt, headers={
+        "Content-Range": f"bytes {start}-{end}/{size}", "Accept-Ranges": "bytes",
+        "Content-Length": str(end - start + 1), "Content-Disposition": "inline",
+        "X-Content-Type-Options": "nosniff"})
+
+
 def raw_file_response(brain: str, path: str, dl: bool = False,
-                      dest: str = "", plain: bool = False):
+                      dest: str = "", plain: bool = False, range_header: str = ""):
     """Lõi thuần của /files/raw (route handler KHÔNG được gọi nhau như hàm thường, xem
     test_handler_khong_goi_truc_tiep). Trả file inline, hoặc ép tải khi dl=True.
 
@@ -7958,9 +8089,16 @@ def raw_file_response(brain: str, path: str, dl: bool = False,
         q = f"brain={urlquote(str(brain), safe='')}&path={urlquote(path, safe='')}"
         return RedirectResponse(url=f"/files/html-view?{q}", status_code=302)
     mt, _ = mimetypes.guess_type(f.name)
+    video = bool(mt and mt.startswith("video/"))
+    if video and range_header:
+        part = _video_range(f, range_header, mt)
+        if part is not None:
+            return part
     resp = FileResponse(str(f), media_type=mt or "application/octet-stream")
     resp.headers["Content-Disposition"] = "inline"      # hiển thị trong trình duyệt, không ép tải
     resp.headers["X-Content-Type-Options"] = "nosniff"
+    if video:
+        resp.headers["Accept-Ranges"] = "bytes"
     return resp
 
 
@@ -8016,7 +8154,8 @@ async def files_raw(request: Request, brain: str = Query("brain"), path: str = Q
     inline; truyền dl=1 để ép tải. Cùng rào chống traversal (_safe_serve_path).
     HTML mở thành tab thật thì sang /files/html-view (còn nút Về Javis); iframe vẫn raw."""
     dest = request.headers.get("sec-fetch-dest", "")
-    return raw_file_response(brain, path, dl=bool(dl), dest=dest, plain=bool(plain))
+    return raw_file_response(brain, path, dl=bool(dl), dest=dest, plain=bool(plain),
+                             range_header=request.headers.get("range", ""))
 
 
 # ---- CHIA SẺ CÔNG KHAI một file (nút Chia sẻ trong trình sửa) ----
@@ -8363,7 +8502,8 @@ async def brain_file_compat(brain_name: str, path: str,
     ):
         q = f"brain={urlquote(safe_name, safe='')}&path={urlquote(path, safe='')}"
         return RedirectResponse(url=f"/files/html-view?{q}", status_code=302)
-    return raw_file_response(str(root), path, dl=bool(dl), dest="", plain=bool(plain))
+    return raw_file_response(str(root), path, dl=bool(dl), dest="", plain=bool(plain),
+                             range_header=request.headers.get("range", "") if request is not None else "")
 
 
 # ============================================================
@@ -8904,6 +9044,40 @@ async def usage_insights(period: str = "this_month", refresh: int = 0):
 async def usage_refresh():
     """Quét tăng dần 3 nguồn, trả số file/event xử lý lần này."""
     return await _usage_refresh_once()
+
+
+# ---- Nhật ký phiên Codex cũ (codex_log_janitor, upstream 0.736.0) ----
+_CODEX_LOG_TASKS: set = set()
+
+
+async def _codex_log_sweep(dry_run: bool = False) -> dict:
+    """Một lượt dọn log phiên Codex. Thống kê token đọc từ chính các file đó nên làm mới trước;
+    làm mới hỏng thì bỏ lượt này chứ không mất một ngày số liệu."""
+    import codex_log_janitor
+    if not dry_run and not await _usage_refresh_once():
+        return {"skipped": "usage statistics could not be refreshed", "removed": 0, "freed": 0}
+    return await asyncio.to_thread(lambda: codex_log_janitor.sweep(dry_run=dry_run))
+
+
+@app.on_event("startup")
+async def _codex_log_janitor_start():
+    """Mỗi ngày: xoá log phiên Codex không ghi quá 7 ngày, giữ mỗi tài khoản dưới 1 GB
+    (JAVIS_CODEX_LOG_DAYS, JAVIS_CODEX_LOG_MAX_GB; JAVIS_CODEX_LOG_CLEANUP=0 tắt). Chạy lần đầu
+    7 phút sau khi khởi động, lệch với các việc dọn khác."""
+    import codex_log_janitor
+
+    async def _loop():
+        await asyncio.sleep(420)
+        while True:
+            try:
+                if codex_log_janitor.enabled():
+                    await _codex_log_sweep()
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:  # noqa: BLE001
+                print(f"[codex logs] loop: {type(e).__name__}: {e}", file=sys.stderr)
+            await asyncio.sleep(codex_log_janitor.INTERVAL_SECONDS)
+    _CODEX_LOG_TASKS.add(asyncio.create_task(_loop()))
 
 
 # ---- Trang Mức dùng: khối trả lời "tôi tốn bao nhiêu, và có đáng không" ---------------
@@ -16148,8 +16322,9 @@ async def terminal_ws(ws: WebSocket, session: str = Query(""), brain: str = Quer
         await bao_loi("Terminal đang tắt trên máy này (biến môi trường JAVIS_TERMINAL=0).")
         return
     try:
-        phien = terminal.KHO.mo(session, _terminal_cwd(brain), cols, rows, asyncio.get_running_loop(),
-                                extra_env={"JAVIS_BRAIN": str(_brain_root(brain))})
+        # open_async: fork/exec shell chạy trong thread, không bao giờ trên event loop.
+        phien = await terminal.KHO.open_async(session, _terminal_cwd(brain), cols, rows,
+                                              extra_env={"JAVIS_BRAIN": str(_brain_root(brain))})
     except RuntimeError as e:
         await bao_loi(str(e))
         return
@@ -18735,7 +18910,7 @@ async def _bot_tra_loi_co_tool(text, *, sess, sysprompt, prov, api_key, api_mode
     # của chủ vào đây là mở toang đúng thứ cả tính năng này đang giữ.
     tools, route = [], {}
     try:
-        tools, route = await mcp_hub.discover_all(muc_quyen, vault_root=_brain_root(brain))
+        tools, route = await mcp_hub.discover_all(muc_quyen, vault_root=_brain_root(brain), for_bot=True)
     except Exception as e:
         print(f"[bot {prov} chat {chat_id}] nạp tool hỏng: {type(e).__name__}: {e}",
               file=__import__('sys').stderr)

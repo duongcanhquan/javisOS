@@ -27,6 +27,32 @@ check("models/ prefix",
 check("2.5-pro → 3.1-pro-preview",
       engine.gemini_resolve_model("gemini-2.5-pro") == "gemini-3.1-pro-preview")
 check("giữ 3.6-flash", engine.gemini_resolve_model("gemini-3.6-flash") == "gemini-3.6-flash")
+check("4-argon → 4-carbon (Google API)",
+      engine.gemini_resolve_model("gemini-4-argon") == "gemini-4-carbon")
+
+# OpenRouter đã gỡ google/gemini-2.5-* và 2.0-flash-001 → lượt hỏng nếu gửi nguyên
+orm = engine.openrouter_resolve_model
+check("OR trống → mặc định", orm(None) == "openai/gpt-4o-mini" and orm("") == "openai/gpt-4o-mini")
+check("OR 2.5-flash → 3.6", orm("google/gemini-2.5-flash") == "google/gemini-3.6-flash")
+check("OR 2.5-pro → 3.1-pro-preview", orm("google/gemini-2.5-pro") == "google/gemini-3.1-pro-preview")
+check("OR 2.0-flash-001 → 3.6", orm("google/gemini-2.0-flash-001") == "google/gemini-3.6-flash")
+check("OR giữ đuôi :nitro", orm("google/gemini-2.5-flash:nitro") == "google/gemini-3.6-flash:nitro")
+check("OR giữ :free", orm("google/gemini-2.5-flash:free") == "google/gemini-2.5-flash:free")
+check("OR giữ 4-argon (Vertex còn chạy)", orm("google/gemini-4-argon") == "google/gemini-4-argon")
+check("OR giữ 2.5-flash-lite (còn trên OR)", orm("google/gemini-2.5-flash-lite") == "google/gemini-2.5-flash-lite")
+check("OR hãng khác đi thẳng", orm("anthropic/claude-3.5-sonnet") == "anthropic/claude-3.5-sonnet")
+
+
+async def _meta_model():
+    gen = engine.openrouter_chat_with_mcp("k", "google/gemini-2.5-flash", [], "off", [], None)
+    ev = await gen.__anext__()
+    await gen.aclose()
+    return ev.get("model")
+
+
+import asyncio  # noqa: E402
+
+check("OR chat_with_mcp gửi model đã đổi", asyncio.run(_meta_model()) == "google/gemini-3.6-flash")
 
 # Antigravity: Pro / Flash không effort → slug Flash+High|Medium|Low
 check("agy trống giữ rỗng", engine.antigravity_resolve_model("") == "")

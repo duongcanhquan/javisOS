@@ -10,6 +10,8 @@ Bài học vụ 0.9.189: thông điệp lỗi mù mờ làm cả agent lẫn ng�
 nói thẳng nguyên nhân là một tính năng, không phải trang trí.
 """
 import asyncio
+import hashlib
+import json
 import sys
 import threading
 import time
@@ -114,6 +116,12 @@ async def check_one(conn, pool=None) -> dict:
             rec.update(ok=False, kind="empty",
                        message="Nối được nhưng máy chủ không đưa ra công cụ nào - phiên có "
                                "thể vừa bị máy chủ xoá. Bấm Kiểm tra để nối lại.")
+        # Một lần gọi thật vừa từ chối key này (`note_key_check`): máy chủ liệt kê tool cho bất kỳ
+        # ai (Google Maps) thì ping không chứng minh gì về key, nên giữ đỏ tới khi đổi key hoặc
+        # người dùng bấm Kiểm tra lại và qua.
+        prev = _state.get(conn["id"]) or {}
+        if rec.get("ok") and prev.get("key_failed") and prev["key_failed"] == _key_sig(conn):
+            rec = dict(prev, checked_at=rec["checked_at"])
     except Exception as e:
         # Quá hạn TRONG LÚC phiên đang chạy dở một tool call thật (lên đơn POS, gửi tin): ping
         # chỉ đang xếp hàng chờ khoá chứ nguồn không hề hỏng. Báo đỏ ở đây là trang Kết nối nói
@@ -127,7 +135,14 @@ async def check_one(conn, pool=None) -> dict:
             kind, msg = classify_error(f"{type(e).__name__}: {e}")
             rec.update(kind=kind, message=msg)
     _state[conn["id"]] = rec
-    return rec
+    return _hien(rec)
+
+
+def _hien(rec: dict) -> dict:
+    """Bản ghi cho màn hình: bỏ trường nội bộ `key_failed`."""
+    d = dict(rec)
+    d.pop("key_failed", None)
+    return d
 
 
 async def check_by_id(conn_id, pool=None) -> dict:
@@ -156,12 +171,42 @@ async def sweep(pool=None) -> int:
 def snapshot() -> dict:
     """Trạng thái hiện có cho GET /connect/health. Connection chưa check thì vắng mặt
     (UI hiểu là 'chưa rõ' - chấm vàng)."""
-    return {cid: dict(rec) for cid, rec in _state.items()}
+    return {cid: _hien(rec) for cid, rec in _state.items()}
 
 
 def forget(conn_id) -> None:
     """Xoá trạng thái khi connection bị xoá (khỏi hiện ma)."""
     _state.pop(conn_id, None)
+
+
+def _key_sig(conn) -> str:
+    """Thứ một lần kiểm key bảo chứng: địa chỉ và thông tin đăng nhập của chính kết nối. Đổi key
+    hay địa chỉ là chữ ký mới, nên lỗi cũ không bám vào key mới."""
+    raw = json.dumps([conn.get("url") or "", conn.get("command") or "", list(conn.get("args") or []),
+                      sorted((conn.get("headers") or {}).items()), sorted((conn.get("env") or {}).items()),
+                      sorted((conn.get("secrets") or {}).items())], default=str, ensure_ascii=False)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
+async def note_key_check(conn_id, res) -> dict | None:
+    """Ghi kết quả lần gọi thật tool `validate` của thẻ (mcp_hub.validate_connection, chạy khi bấm
+    Kiểm tra). Có máy chủ liệt kê tool cho bất kỳ ai (Google Maps trả tools/list không cần key) nên
+    ping vẫn xanh với key sai. Lỗi của lần gọi đó thành trạng thái của kết nối, gắn với key đã dùng,
+    và được trả về để hiển thị. Qua thì xoá lỗi cũ. Kết quả khác (không nối được) để check_one lo."""
+    conn_id = (conn_id or "").strip()
+    conn = next((c for c in await asyncio.to_thread(mcp_store.resolved, False) if c["id"] == conn_id), None)
+    if not conn:
+        return None
+    if (res or {}).get("ok"):
+        if (_state.get(conn_id) or {}).get("key_failed"):
+            _state.pop(conn_id, None)
+        return None
+    if (res or {}).get("stage") != "validate":
+        return None
+    rec = {"ok": False, "kind": "auth", "message": str(res.get("error") or ""), "checked_at": time.time(),
+           "tools": int(res.get("tools") or 0), "key_failed": _key_sig(conn)}
+    _state[conn_id] = rec
+    return _hien(rec)
 
 
 # ─────────────── Đèn báo não (engine health) ───────────────

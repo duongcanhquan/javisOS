@@ -457,6 +457,15 @@ class ClaudeSDK:
             _env = {}
         if _env and "env" in fields:
             kw["env"] = {**os.environ, **_env}
+        # SDK luôn chép môi trường server, chỉ cho ghi đè tên: khoá riêng của Javis thành rỗng.
+        if "env" in fields:
+            try:
+                import child_env
+                _blank = child_env.blanked()
+                if _blank:
+                    kw["env"] = {**(kw.get("env") or {}), **_blank}
+            except Exception as e:   # noqa: BLE001 - lọc hỏng không được chặn lượt chat
+                print(f"[sdk engine] không lọc được khoá riêng: {type(e).__name__}: {e}", file=sys.stderr)
         if self.model:
             kw["model"] = self.model
         # Độ sâu suy nghĩ đi bằng CỜ THẬT của Claude Code (`--effort`), không phải bằng mấy từ

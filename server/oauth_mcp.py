@@ -10,6 +10,7 @@ Không import mcp_client/mcp_hub (tránh vòng import).
 import base64
 import hashlib
 import json
+import re
 import secrets as _secrets
 import sys
 import time
@@ -194,13 +195,16 @@ async def _discover(url):
     return None
 
 
-async def start_auth(conn_id, redirect_uri):
+async def start_auth(conn_id, redirect_uri, after=None):
     """Bắt đầu OAuth cho 1 connection. Trả {ok, url?} hoặc {ok:False, error}.
 
     2 nhánh:
     - EXPLICIT (connector.auth khai authorize_url + token_url, vd Google): dùng cấu hình khai
       sẵn + client_id/secret user tự tạo (BYO). Dành cho provider KHÔNG hỗ trợ DCR như Google.
-    - DISCOVERY (còn lại, vd Meta): tự tìm metadata + tự đăng ký client (DCR) như chuẩn MCP."""
+    - DISCOVERY (còn lại, vd Meta): tự tìm metadata + tự đăng ký client (DCR) như chuẩn MCP.
+
+    `after`: việc callback làm khi token về, `{"enable": bool, "chat": "web:<sid>", "brain": str}`. Link đăng nhập
+    gửi trong chat mang theo nó, để kết nối tự bật và chat đã nhờ được báo lại."""
     conn = _conn(conn_id)
     if not conn:
         return {"ok": False, "error": "Kết nối không tồn tại"}
@@ -283,7 +287,8 @@ async def start_auth(conn_id, redirect_uri):
         _pending.pop(k, None)
     _pending[state] = {"conn_id": conn_id, "verifier": verifier, "token_endpoint": token_endpoint,
                        "client_id": client_id, "client_secret": client_secret,
-                       "redirect_uri": redirect_uri, "provider": provider, "ts": now}
+                       "redirect_uri": redirect_uri, "provider": provider, "ts": now,
+                       "after": dict(after or {})}
     q = {"response_type": "code", "client_id": client_id, "redirect_uri": redirect_uri, "state": state}
     if not is_meta:                   # Meta classic flow KHÔNG dùng PKCE (client_secret đủ)
         q["code_challenge"] = challenge
@@ -303,6 +308,39 @@ async def start_auth(conn_id, redirect_uri):
     store[conn_id] = ent
     _save(store)
     return {"ok": True, "url": authorize_endpoint + "?" + urllib.parse.urlencode(q)}
+
+
+# Kết nối TỰ THÊM (custom) trả 401 thường là máy chủ OAuth: form và tool chat trước đây dừng ở
+# "kiểm tra key". Ba hàm dưới cho cả hai mời đăng nhập thay vì vậy.
+async def offers_sign_in(url):
+    """True khi MCP `url` khai metadata OAuth mà Javis đăng nhập được (mcp_probe)."""
+    try:
+        return bool(await _discover(url))
+    except Exception:
+        return False
+
+
+_UNAUTHORIZED = re.compile(r"\b401\b|unauthori[sz]ed", re.IGNORECASE)
+
+
+def looks_unauthorized(error):
+    """True khi thử kết nối hỏng vì máy chủ đòi xác thực (HTTP 401)."""
+    return bool(_UNAUTHORIZED.search(str(error or "")))
+
+
+async def begin_custom_sign_in(conn_id, redirect_uri, after=None):
+    """Chuyển kết nối tự thêm sang OAuth rồi trả kết quả start_auth ({ok, url} hoặc {ok: False, error}).
+
+    Hỏng thì trả kết nối về auth header (trừ khi đã có token), để URL và header người dùng gõ vẫn nguyên."""
+    conn = mcp_store.get_connection(conn_id) or {}
+    if not conn:
+        return {"ok": False, "error": "Kết nối không tồn tại"}
+    previous = conn.get("auth") or "header"
+    mcp_store.update_connection(conn_id, {"auth": "oauth"})
+    res = await start_auth(conn_id, redirect_uri, after=after)
+    if not res.get("ok") and not status(conn_id).get("connected"):
+        mcp_store.update_connection(conn_id, {"auth": previous if previous != "oauth" else "header"})
+    return res
 
 
 def _email_from_id_token(idt):
@@ -363,7 +401,7 @@ async def handle_callback(state, code):
     store[p["conn_id"]] = ent
     _save(store)
     return {"ok": True, "conn_id": p["conn_id"], "first_auth": first_auth,
-            "email": _email_from_id_token(tk.get("id_token", ""))}
+            "email": _email_from_id_token(tk.get("id_token", "")), "after": p.get("after") or {}}
 
 
 async def _refresh(conn_id, ent):

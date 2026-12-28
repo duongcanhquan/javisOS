@@ -3047,7 +3047,7 @@ body.ne-full-on .cview { z-index: 250; }
 .ne-body.mode-preview .ne-src { display: none; }
 .ne-body.mode-preview .ne-prev { border-left: none; }
 .ne-img { flex: 1; display: flex; align-items: center; justify-content: center; overflow: auto; padding: 16px; }
-.ne-img img { max-width: 100%; max-height: 100%; border-radius: 8px; }
+.ne-img img, .ne-img video { max-width: 100%; max-height: 100%; border-radius: 8px; }
 /* .pdf xem tại chỗ (nền trắng vì trình xem PDF của trình duyệt tự vẽ trên nền của nó) */
 .ne-pdf { flex: 1; display: flex; min-width: 0; min-height: 0; overflow: auto; -webkit-overflow-scrolling: touch; }
 .ne-pdf .ne-frame { display: block; }

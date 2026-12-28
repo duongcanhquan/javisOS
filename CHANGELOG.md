@@ -1,5 +1,13 @@
 # Nhật ký cập nhật
 
+## [0.56.117] - 2026-12-28
+### Mới
+- **Xem Excel, Word và video ngay trong Javis:** bấm file .xlsx, .docx hay .mp4 là xem được tại chỗ, không phải tải về. Video tua được tới bất kỳ đoạn nào.
+- **Thêm MCP chỉ bằng link:** dán link, Javis tự biết máy chủ đó mở tự do, cần đăng nhập hay cần API key. Máy chủ cần đăng nhập thì có nút Đăng nhập trên thẻ.
+- **Kết nối Google Maps** trên trang Kết nối, kèm báo đúng khi key sai.
+### Sửa
+- **Javis không còn đứng hình** khi máy bận dò công cụ hay mở terminal. VPS tự khởi động lại Javis nếu bị treo quá 2 phút. Khóa riêng của Javis không còn lộ cho lệnh do AI chạy.
+
 ## [0.56.116] - 2026-12-28
 ### Sửa
 - **Kết nối Google Workspace theo email lại hiện đủ công cụ:** Google trả mã lỗi kèm danh sách công cụ hợp lệ, Javis trước đây vứt đi cả danh sách.

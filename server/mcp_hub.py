@@ -29,6 +29,8 @@ import mcp_catalog
 import mcp_client
 import mcp_store
 import skill_router
+import wiki_recall    # javis_wiki: wiki/ và sources/ được tìm thay vì đọc nguyên trang
+import tool_schema
 import skill_usage
 from config import STATE_DIR
 
@@ -912,8 +914,9 @@ _STORE_MTIME = kept.Value(lambda: _store_mtime_now(), key=lambda: (str(mcp_store
 
 
 async def discover_all(mode="full", vault_root=None, include_plugins=True, include_ambient=False,
-                       force_refresh=False, force_lazy=False, staging=False):
+                       force_refresh=False, force_lazy=False, staging=False, for_bot=False):
     """(tools_spec, route) đầy đủ cho 1 mode. route entries ĐÃ bọc quyền + audit.
+    for_bot=True: bot chuyên trách nói với khách - không có javis_wiki.
     include_plugins=False: bỏ nhóm tool plugin - dùng khi engine SDK đã đấu plugin
     IN-PROCESS (header X-Javis-No-Plugins) để model không thấy tool trùng chức năng.
     include_ambient=True (đường engine Claude, header X-Javis-Engine=claude): javis_connections +
@@ -933,7 +936,7 @@ async def discover_all(mode="full", vault_root=None, include_plugins=True, inclu
     except Exception:
         lang = ""
     key = (mode, str(vault_root or ""), bool(include_plugins), bool(include_ambient),
-           bool(force_lazy), lang, bool(staging))
+           bool(force_lazy), lang, bool(staging), bool(for_bot))
     ent = _cache.get(key)
     mt = _store_mtime()
     if (not force_refresh and ent and time.time() - ent["ts"] < ent.get("ttl", _CACHE_TTL)
@@ -979,6 +982,12 @@ async def discover_all(mode="full", vault_root=None, include_plugins=True, inclu
     b_tools, b_route = _builtin_tools(mode, vault_root, include_ambient, hidden, lang, staging, bo_qua)
     tools_spec += b_tools
     route.update(b_route)
+    # javis_wiki: tìm trong wiki/ và sources/ của brain (wiki_recall.py) thay vì đọc nguyên
+    # wiki/index.md rồi cả trang. Chỉ đọc; không cho bot chuyên trách.
+    if vault_root and not for_bot and wiki_recall.tool_available():
+        w_spec, w_entry = wiki_recall.build(vault_root, STATE_DIR)
+        tools_spec.append(w_spec)
+        route[w_spec["fn"]] = w_entry
 
     # PLUGIN: tool do plugin đăng ký (bundled + vault) → mọi engine, tôn trọng min_mode.
     # Trùng tên tool đã có (MCP/builtin) → BỎ QUA (không cho plugin shadow tool lõi).
@@ -1018,7 +1027,7 @@ async def discover_all(mode="full", vault_root=None, include_plugins=True, inclu
 
 
 def registry_inventory(mode="full", vault_root=None, include_plugins=True, include_ambient=False,
-                       force_lazy=False, staging=False):
+                       force_lazy=False, staging=False, for_bot=False):
     """Trả snapshot pre-lazy đã cache; không discover I/O và không lộ ra model.
 
     Khoá cache phải khớp `discover_all` (kể cả ngôn ngữ + staging) - thiếu lang thì luôn miss,
@@ -1031,7 +1040,7 @@ def registry_inventory(mode="full", vault_root=None, include_plugins=True, inclu
     except Exception:
         lang = ""
     key = (mode, str(vault_root or ""), bool(include_plugins), bool(include_ambient),
-           bool(force_lazy), lang, bool(staging))
+           bool(force_lazy), lang, bool(staging), bool(for_bot))
     ent = _cache.get(key) or {}
     return list(ent.get("inventory_tools") or ent.get("tools") or []), dict(
         ent.get("inventory_route") or ent.get("route") or {}
@@ -1119,7 +1128,8 @@ def _rpc_error(mid, code, message):
     return {"jsonrpc": "2.0", "id": mid, "error": {"code": code, "message": message}}
 
 
-async def _handle_one(msg, mode, include_plugins=True, include_ambient=False, vault_root=None):
+async def _handle_one(msg, mode, include_plugins=True, include_ambient=False, vault_root=None,
+                      gemini_schema=False):
     mid = msg.get("id")
     method = msg.get("method") or ""
     params = msg.get("params") or {}
@@ -1145,9 +1155,11 @@ async def _handle_one(msg, mode, include_plugins=True, include_ambient=False, va
     if method == "tools/list":
         tools, _ = await discover_all(mode, vault_root=vault_root, include_plugins=include_plugins,
                                       include_ambient=include_ambient)   # Claude/Codex có tool file native → không builtin file
+        # Antigravity CLI chuyển schema nguyên vẹn sang Gemini.
+        fit = tool_schema.for_gemini if gemini_schema else (lambda s: s)
         return {"jsonrpc": "2.0", "id": mid, "result": {"tools": [
             {"name": t["fn"], "description": (t.get("description") or t["fn"]),
-             "inputSchema": t.get("schema") or {"type": "object", "properties": {}}}
+             "inputSchema": fit(t.get("schema") or {"type": "object", "properties": {}})}
             for t in tools]}}
     if method == "tools/call":
         _, route = await discover_all(mode, vault_root=vault_root, include_plugins=include_plugins,
@@ -1174,6 +1186,7 @@ async def handle_http(request):
     # Chỉ engine Claude (config claude_config_path gắn X-Javis-Engine=claude) mới có tool native
     # mcp__* của connector tài khoản Claude → chỉ nó cần gợi ý ambient. Codex/engine API không có.
     include_ambient = (request.headers.get("x-javis-engine") or "").strip().lower() == "claude"
+    gemini_schema = (request.headers.get("x-javis-engine") or "").strip().lower() == "antigravity"
     # Codex chạy MCP qua HTTP hub (khác Claude SDK đấu plugin in-process), nên nếu không mang
     # brain hiện tại thì plugin javis_schedule có tool nhưng không biết phải đọc kho cron nào.
     # Chỉ nhận đường dẫn thư mục có thật; Bearer hub_token vẫn là lớp auth bắt buộc phía trên.
@@ -1192,12 +1205,13 @@ async def handle_http(request):
         return JSONResponse(_rpc_error(None, -32700, "parse error"), status_code=400)
     try:
         if isinstance(body, list):
-            out = [r for r in [await _handle_one(m, mode, include_plugins, include_ambient, vault_root)
+            out = [r for r in [await _handle_one(m, mode, include_plugins, include_ambient, vault_root,
+                                                 gemini_schema)
                                for m in body] if r is not None]
             if not out:
                 return Response(status_code=202)
             return JSONResponse(out)
-        res = await _handle_one(body, mode, include_plugins, include_ambient, vault_root)
+        res = await _handle_one(body, mode, include_plugins, include_ambient, vault_root, gemini_schema)
         if res is None:
             return Response(status_code=202)
         return JSONResponse(res)
@@ -1456,6 +1470,21 @@ def chan_doan_loi(err, conn_id=""):
                 " Bấm Đăng nhập lại và tick chọn đầy đủ các quyền. Nếu vừa cập nhật Javis thì"
                 " BẮT BUỘC đăng nhập lại: token cũ chỉ mang những quyền xin ở bản trước, xoá"
                 " kết nối rồi tạo lại cũng không thêm được quyền mới." + REVOKE_HINT)
+    if "api key not valid" in low or "api_key_invalid" in low:
+        # A Google API key (Maps and other key-based Google servers), not an OAuth sign-in: signing in again does nothing.
+        import localefmt
+        return localefmt.chu(
+            "Google từ chối API key này: key gõ sai, đã bị xoá hoặc thuộc project khác. Copy lại key ở trang"
+            " Credentials của Google Cloud rồi dán vào.",
+            "Google turned this API key down: it is mistyped, deleted, or belongs to another project. Copy the key"
+            " again from the Credentials page in Google Cloud and paste it.")
+    if "api_key_service_blocked" in low or ("requests to this api" in low and "are blocked" in low):
+        import localefmt
+        return localefmt.chu(
+            "API key này đã bị giới hạn mà chưa cho phép API cần dùng. Vào Credentials, bấm vào key > API"
+            " restrictions, thêm đúng API của dịch vụ này rồi Save.",
+            "This API key is restricted and does not allow the API this service needs. In Credentials open the key >"
+            " API restrictions, add this service's API and Save.")
     if ("missing required authentication credential" in low or "unauthenticated" in low
             or "invalid_grant" in low or "invalid_token" in low):
         return "Phiên đăng nhập hỏng hoặc hết hạn. Bấm Đăng nhập lại để lấy token mới."
@@ -1551,10 +1580,20 @@ async def validate_connection(conn_id):
                          + "). " + goi_y}
     label = ""
     val = (conn.get("connector") or {}).get("validate")
+    listed = {str(t.get("name")) for t in tools or [] if isinstance(t, dict) and t.get("name")}
+    if val and val.get("tool") and listed and val["tool"] not in listed:
+        # The server renamed or dropped the tool the card checks with. Calling it would fail with "tool not found" and
+        # blame the owner's key, and the Connect flow deletes a connection whose check fails: a good key could no
+        # longer be added at all. The tool list answered, so connect, and say so in the log for the catalog fix.
+        print(f"[hub validate] {conn.get('label') or conn_id}: tool {val['tool']} is not listed, check skipped",
+              file=sys.stderr)
+        val = None
     if val and val.get("tool"):
         res = await mcp_client.pool.call_tool(spec, val["tool"], val.get("args") or {})
         if str(res).startswith("ERROR:"):
-            return {"ok": False, "label": "", "tools": len(tools),
+            # `stage`: the server answered and the real call turned the key down, as opposed to not reaching the
+            # server at all. connect_health.note_key_check keeps only this kind of failure on the status light.
+            return {"ok": False, "label": "", "tools": len(tools), "stage": "validate",
                     "error": _friendly_tool_error(str(res)[7:], conn_id)}
         label = _extract_label(str(res), val.get("label_paths"))
     return {"ok": True, "label": label, "tools": len(tools), "error": ""}

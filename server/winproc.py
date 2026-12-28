@@ -85,3 +85,57 @@ def kill_tree(pid: int) -> bool:
     except Exception:
         pass
     return False
+
+
+_WHICH_CACHE: dict = {}
+_WHICH_HIT_TTL = 300.0
+_WHICH_MISS_TTL = 30.0
+
+
+def which_cached(name: str):
+    """`shutil.which(name)`, nhớ 5 phút (không thấy thì nhớ 30 giây).
+
+    Cho code async cần đường dẫn một công cụ (curl, ffmpeg, trình chạy script): một lần `which`
+    stat mọi thư mục PATH nhân mọi đuôi PATHEXT, và trên máy đang nghẽn bộ nhớ nó từng chẹn event
+    loop hơn một phút (2026-12-06). File mất thì đường đã nhớ bị bỏ."""
+    import shutil
+    import time
+    now = time.monotonic()
+    key = (name, os.environ.get("PATH", ""))
+    hit = _WHICH_CACHE.get(key)
+    if hit is not None:
+        ts, path = hit
+        if path is None and now - ts < _WHICH_MISS_TTL:
+            return None
+        if path is not None and now - ts < _WHICH_HIT_TTL and os.path.isfile(path):
+            return path
+    path = shutil.which(name)
+    _WHICH_CACHE[key] = (now, path)
+    return path
+
+
+def run_capture(args, timeout: float, grace: float = 5.0):
+    """Chạy một lệnh dò ngắn (`cli --help`, `cli --version`), trả (returncode, stdout + stderr).
+
+    `subprocess.run` có timeout vẫn không chặn được thời gian chờ trên Windows: hết giờ nó chỉ giết
+    launcher rồi chờ luồng đọc pipe, mà tiến trình cháu thừa kế pipe (`claude.cmd` của npm chạy node
+    dưới cmd.exe) vẫn giữ chúng mở - 2026-12-06 biến timeout 20s thành 61s đứng hình. Ở đây hết giờ
+    là giết CẢ CÂY (`kill_tree`), rồi chờ pipe tối đa `grace` giây. Hết giờ thì returncode là None.
+    Ném OSError khi binary không chạy được, như `subprocess.run`."""
+    kw = {} if os.name == "nt" else {"start_new_session": True}   # nhóm riêng để kill_tree với tới
+    p = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                         text=True, encoding="utf-8", errors="replace", creationflags=no_window(), **kw)
+    try:
+        out, err = p.communicate(timeout=timeout)
+        return p.returncode, (out or "") + (err or "")
+    except subprocess.TimeoutExpired:
+        if not kill_tree(p.pid):
+            try:
+                p.kill()
+            except Exception:
+                pass
+        try:
+            out, err = p.communicate(timeout=grace)
+        except Exception:
+            out, err = "", ""   # vẫn có kẻ giữ pipe: bỏ, không chờ thêm
+        return None, (out or "") + (err or "")

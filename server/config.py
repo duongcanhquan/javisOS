@@ -173,7 +173,7 @@ _DEFAULT = {
             "grok-cli": [],
             # GitHub Copilot CLI: model hoi thang `copilot models`, khong chep tay.
             "copilot-cli": [],
-            "openrouter": ["openai/gpt-4o-mini", "anthropic/claude-3.5-sonnet", "google/gemini-2.0-flash-001", "deepseek/deepseek-chat"],
+            "openrouter": ["openai/gpt-4o-mini", "anthropic/claude-3.5-sonnet", "google/gemini-3.6-flash", "deepseek/deepseek-chat"],
         },
     },
     # Ảnh sinh bằng javis_generate_image.

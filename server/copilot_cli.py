@@ -21,7 +21,7 @@ import time
 from pathlib import Path
 from typing import AsyncIterator, Optional
 
-from claude_cli import _home_dir, _no_window, tim_binary
+from claude_cli import _home_dir, _no_window, find_binary
 
 MODEL_MAC_DINH = ""
 LENH_CAI_NPM = "npm install -g @github/copilot"
@@ -67,7 +67,8 @@ def env_cho_cli(settings: Optional[dict] = None) -> dict:
 
 
 def _moi_truong_cli(settings: Optional[dict] = None) -> dict:
-    env = os.environ.copy()
+    import child_env
+    env = child_env.for_engine()   # bỏ khoá riêng của Javis
     them = env_cho_cli(settings)
     if them:
         env.update(them)
@@ -83,7 +84,7 @@ def find_copilot_cli() -> Optional[str]:
                 return envp
         except Exception:
             pass
-    cli = tim_binary("copilot")
+    cli = find_binary("copilot")
     if cli:
         return cli
     home = _home_dir()

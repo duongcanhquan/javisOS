@@ -408,7 +408,7 @@
     // Không có dấu chấm trong tên = thư mục, cùng luật với openFilesAt và chat-render.js.
     const laThuMuc = /\/$/.test(raw) || !base || base.indexOf(".") < 0;
     const duoi = base.indexOf(".") >= 0 ? "." + base.split(".").pop().toLowerCase() : "";
-    if (!laThuMuc && VT_TEXT_EXTS.includes(duoi)) {
+    if (!laThuMuc && (VT_TEXT_EXTS.includes(duoi) || VT_VIDEO_EXTS.includes(duoi))) {
       // Màn rộng: trình sửa đính bên cây. Màn hẹp: modal của file-editor.js - ở đây người dùng
       // bấm ĐÚNG một file nên đừng chặn như nhánh node đồ thị.
       if (!isNarrow() && typeof window.JavisOpenNote === "function") {
@@ -495,6 +495,7 @@
     nhac_truong: { file: "nhac-truong.js",   ready: () => !!(window.JavisNhacTruong && window.JavisNhacTruong.render) },
     browser:   { files: ["browser-panel.css", "browser-panel.js"], ready: () => !!(window.JavisBrowser && window.JavisBrowser.render) },
     resources: { files: ["resources.css", "resources.js"], ready: () => !!(window.JavisResources && window.JavisResources.mount) },
+    docview:   { files: ["doc-view.css", "doc-view.js"], ready: () => !!window.JavisDocView },
   };
   const _pageLazyProm = Object.create(null);
 
@@ -569,6 +570,7 @@
     })();
     return _pageLazyProm[pageId];
   }
+  window.JavisEnsureDocView = () => ensurePageScript("docview");   // file-editor.js (trình sửa mở từ chat)
 
   async function withLazyPage(pageId, el, renderFn) {
     const gen = _renderGen;
@@ -1870,7 +1872,7 @@
       const div = document.createElement("div"); div.className = "fm-row fm-search-row";
       const target = { name: it.name, ext: it.ext || "", type: "file", size: 0 };
       const editable = TEXT_EDIT_EXTS.includes(target.ext);
-      const viewable = IMG_EXTS.includes(target.ext) || target.ext === ".pdf";
+      const viewable = IMG_EXTS.includes(target.ext) || target.ext === ".pdf" || VT_VIDEO_EXTS.includes(target.ext) || VT_DOC_EXTS.includes(target.ext);
       const match = it.match === "content"
         ? `Trong nội dung${it.line ? " · dòng " + it.line : ""}`
         : "Tên file";
@@ -1907,7 +1909,7 @@
       const div = document.createElement("div"); div.className = "fm-row" + (it.type === "dir" ? " is-dir" : "");
       const rel = cur ? cur + "/" + it.name : it.name;
       const editable = it.type === "file" && TEXT_EDIT_EXTS.includes(it.ext);
-      const viewable = it.type === "file" && (IMG_EXTS.includes(it.ext) || it.ext === ".pdf");
+      const viewable = it.type === "file" && (IMG_EXTS.includes(it.ext) || it.ext === ".pdf" || VT_VIDEO_EXTS.includes(it.ext) || VT_DOC_EXTS.includes(it.ext));
       let acts = "";
       if (editable) acts += '<button data-act="edit" title="Sửa nội dung">Sửa</button>';
       else if (viewable) acts += '<button data-act="view" title="Xem trước">Xem</button>';
@@ -5136,15 +5138,41 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
     el.querySelectorAll(".conn-fix").forEach(b => b.remove());
     (conns || []).forEach(c => {
       const rec = h[c.id];
-      if (!rec || rec.ok || rec.kind !== "auth" || !c.enabled) return;
+      // MCP tự thêm bằng link mà máy chủ đòi xác thực: có nút Đăng nhập, kể cả khi đang tắt (chat để tắt tới lần
+      // đăng nhập đầu, link trong chat hết hạn thì không được kẹt lại).
+      const own = (c.connector_id || "custom") === "custom" && !!c.url && rec && !rec.ok && rec.kind === "auth";
+      if (!rec || rec.ok || rec.kind !== "auth" || !(c.enabled || own)) return;
       const chip = el.querySelector('.conn-chip[data-conn="' + c.id + '"]');
       if (!chip) return;
       const fix = document.createElement("button");
       fix.className = "conn-chip conn-fix";
-      fix.innerHTML = ic("repeat") + " Kết nối lại " + esc(c.label || "");
-      fix.onclick = () => reconnectAccount(el, c, byId[c.connector_id]);
+      fix.innerHTML = own ? ic("key") + " Đăng nhập " + esc(c.label || "") : ic("repeat") + " Kết nối lại " + esc(c.label || "");
+      fix.onclick = () => own ? signInOwn(el, c) : reconnectAccount(el, c, byId[c.connector_id]);
       chip.after(fix);
     });
+  }
+
+  // Đăng nhập cho MCP tự thêm (nút trên thẻ): đăng nhập trình duyệt khi máy chủ có MCP OAuth, không thì mở form Sửa
+  // (chỗ dán API key). Tab mở ngay trong cú bấm, trước mọi await (mở sau await là trình duyệt chặn popup).
+  async function signInOwn(el, c) {
+    const w = window.open("", "_blank");
+    let r = null;
+    try {
+      if (c.auth !== "oauth") {
+        const u = await postJson("/mcp/update", { id: c.id, auth: "oauth" });
+        if (!u || u.ok === false) throw new Error((u && u.error) || "Lỗi");
+      }
+      r = await postJson("/connect/oauth/start", { id: c.id, enable: true });
+    } catch (e) { r = null; }
+    if (r && r.ok && r.url) {
+      if (w) w.location = r.url; else window.open(r.url, "_blank");
+      window.addEventListener("focus", () => renderConnect(el), { once: true });
+      return;
+    }
+    if (w) w.close();
+    openMcpForm(el, Object.assign({}, c, { name: c.label || c.name, auth: (r && r.auth) || "header" }));
+    const mErr = document.querySelector("#mcpAddModal #mErr");
+    if (mErr) mErr.textContent = (r && r.error) || "Không mở được trang đăng nhập. Máy chủ này có thể cần API key: dán vào ô Header.";
   }
 
   // Kết nối lại GIỮ NGUYÊN connection (id, label, quyền, deny) - không xoá tạo lại.
@@ -6009,6 +6037,7 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
           <label class="mcp-lb">Tên<input class="js-input" id="mName" placeholder="Ví dụ: pancake-pos-shop-2" value="${edit ? esc(server.name) : ""}"></label>
           <label class="mcp-lb">Transport<select class="js-input" id="mTransport"><option value="http">HTTP</option><option value="sse">SSE</option><option value="stdio">stdio</option></select></label>
           <label class="mcp-lb" id="mUrlWrap">URL<input class="js-input" id="mUrl" placeholder="Ví dụ: https://mcp-pos.pancake.biz/mcp" value="${edit ? esc(server.url || "") : ""}"></label>
+          <div class="mp-note" id="mProbe" hidden></div>
           <label class="mcp-lb" id="mCmdWrap" style="display:none">Lệnh (stdio)<input class="js-input" id="mCmd" placeholder="Ví dụ: npx my-mcp-server (các tham số cách nhau bằng dấu cách)" value="${edit ? esc(((server.command || "") + " " + (server.args || []).join(" ")).trim()) : ""}"></label>
           <label class="mcp-lb" id="mCredWrap">Header (mỗi dòng, ví dụ Authorization: Bearer xxx)<textarea class="js-input" id="mCred" rows="3" placeholder="${credPh}"></textarea></label>
         </div>
@@ -6021,11 +6050,37 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
       $("#mUrlWrap").style.display = (t === "stdio") ? "none" : "";
       $("#mCmdWrap").style.display = (t === "stdio") ? "" : "none";
       $("#mCredWrap").childNodes[0].nodeValue = (t === "stdio") ? "Env KEY=VALUE (mỗi dòng)" : "Header (mỗi dòng, vd Authorization: Bearer xxx)";
+      if (t === "stdio") $("#mProbe").hidden = true;
     };
     $("#mTransport").onchange = sync; sync();
     modal.querySelectorAll('[data-act="close"]').forEach(b => b.onclick = () => modal.classList.remove("open"));
+    // Thêm mới: dò link trước khi lưu (/mcp/probe, cùng phép dò javis_add_mcp dùng) để biết máy chủ mở tự do,
+    // đòi đăng nhập hay đòi API key, và tự điền tên. Sửa thì không dò, người dùng vào để đổi một ô.
+    let probe = null;
+    const PROBE_TEXT = { open: "Máy chủ mở tự do, bấm Thêm là dùng được.",
+      oauth: "Máy chủ này cần đăng nhập: bấm Thêm sẽ mở trang đăng nhập.",
+      key: "Máy chủ này cần API key: dán vào ô Header dạng Authorization: Bearer <key>." };
+    if (!edit) {
+      $("#mUrl").oninput = () => {
+        clearTimeout($("#mUrl")._t);
+        probe = null; $("#mProbe").hidden = true;
+        const url = $("#mUrl").value.trim();
+        if (!/^https?:\/\/\S+$/i.test(url) || $("#mTransport").value === "stdio") return;
+        $("#mUrl")._t = setTimeout(async () => {
+          $("#mProbe").hidden = false; $("#mProbe").textContent = "Đang dò máy chủ…";
+          let v;
+          try { v = await postJson("/mcp/probe", { url }); } catch (e) { v = null; }
+          if ($("#mUrl").value.trim() !== url) return;     // đã gõ link khác trong lúc chờ
+          probe = Object.assign({ kind: "unknown", name: "" }, v || {}, { url });
+          if (probe.name && !$("#mName").value.trim()) $("#mName").value = probe.name;
+          $("#mProbe").textContent = PROBE_TEXT[probe.kind] || "";
+          $("#mProbe").hidden = !PROBE_TEXT[probe.kind];
+        }, 500);
+      };
+    }
     $("#mSave").onclick = async () => {
       const t = $("#mTransport").value;
+      if (!edit && !$("#mName").value.trim() && probe && probe.name) $("#mName").value = probe.name;
       const body = { name: $("#mName").value.trim(), transport: t, url: $("#mUrl").value.trim() };
       if (!body.name) { $("#mErr").textContent = "Thiếu tên"; return; }
       const cred = $("#mCred").value.trim();
@@ -6034,14 +6089,40 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
         body.command = parts[0] || ""; body.args = parts.slice(1); body.auth = "env";
         if (cred || !edit) body.env = parseKV(cred, "=");
       } else {
-        body.auth = "header";
+        // Kết nối đã đăng nhập OAuth thì Lưu phải GIỮ chế độ đó, không thì token không được gắn và máy chủ trả 401.
+        body.auth = edit && server.auth === "oauth" && !cred ? "oauth" : "header";
         if (cred || !edit) body.headers = parseKV(cred, ":");   // edit + để trống = giữ key cũ
       }
+      const followProbe = !edit && t !== "stdio" && !cred && probe && probe.url === body.url;
+      if (followProbe && probe.kind === "key") { $("#mErr").textContent = PROBE_TEXT.key; $("#mCred").focus(); return; }
+      // Máy chủ đòi đăng nhập: mở tab NGAY trong cú bấm, trước mọi await (mở sau await là bị chặn popup).
+      const signInTab = followProbe && probe.kind === "oauth" ? (window.open("", "_blank") || "blocked") : null;
       $("#mSave").disabled = true; $("#mSave").textContent = "Đang lưu…";
       let r;
       if (edit) { body.id = server.id; r = await postJson("/mcp/update", body); }
       else r = await postJson("/mcp/add", body);
-      if (!r.ok) { $("#mErr").textContent = r.error || "Lỗi"; $("#mSave").disabled = false; $("#mSave").textContent = edit ? "Lưu" : "Thêm"; return; }
+      if (!r.ok) {
+        if (signInTab && signInTab !== "blocked") signInTab.close();
+        $("#mErr").textContent = r.error || "Lỗi"; $("#mSave").disabled = false; $("#mSave").textContent = edit ? "Lưu" : "Thêm"; return;
+      }
+      if (signInTab) {
+        let s = null;
+        try {
+          const u = await postJson("/mcp/update", { id: r.id, auth: "oauth" });
+          if (u && u.ok !== false) s = await postJson("/connect/oauth/start", { id: r.id });
+        } catch (e) { s = null; }
+        if (s && s.ok && s.url) {
+          if (signInTab !== "blocked") signInTab.location = s.url; else window.open(s.url, "_blank");
+          window.addEventListener("focus", () => renderConnect(el), { once: true });
+        } else {
+          if (signInTab !== "blocked") signInTab.close();
+          $("#mErr").textContent = "Đã lưu nhưng không mở được trang đăng nhập: " + ((s && s.error) || "Lỗi")
+            + ". Bấm nút Đăng nhập trên thẻ để thử lại.";
+          $("#mSave").disabled = false; $("#mSave").textContent = "Đóng";
+          $("#mSave").onclick = () => { modal.classList.remove("open"); renderConnect(el); };
+          return;
+        }
+      }
       modal.classList.remove("open");
       renderConnect(el);
     };
@@ -7442,6 +7523,8 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
   // ============================================================
   const VT_IMG_EXTS = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico"];
   const VT_FRAME_EXTS = [".pdf"];   // trình duyệt tự hiện được -> xem tại chỗ, không mời tải về
+  const VT_VIDEO_EXTS = [".mp4", ".webm", ".mov", ".m4v"];   // phát tại chỗ (cùng danh sách với file-editor.js)
+  const VT_DOC_EXTS = [".xlsx", ".xlsm", ".docx"];   // xem trong Javis (doc-view.js), không còn chỉ thẻ tải về
   const VT_TEXT_EXTS = [".md", ".txt", ".json", ".yaml", ".yml", ".csv", ".js", ".ts", ".py",
     ".html", ".css", ".toml", ".ini", ".log", ".sh", ".bat", ".xml", ".svg", ".env"];
   let _vtHome = "";            // đường dẫn (theo trần duyệt) của gốc brain
@@ -8286,6 +8369,27 @@ Tệp vẫn nằm trong bản cài, cài lại được bất cứ lúc nào. C�
     if (VT_IMG_EXTS.includes(ext)) {
       body.innerHTML = `<div class="ne-img"><img src="${_vtRaw(rel)}" alt="${esc(it.name || "")}"></div>`;
       _neCommonBtns(actions, rel, it); _vtMarkActive(null); return;
+    }
+    if (VT_VIDEO_EXTS.includes(ext)) {
+      body.innerHTML = `<div class="ne-img"><video src="${_vtRaw(rel)}" controls playsinline preload="metadata"></video></div>`;
+      // Định dạng trình duyệt này không phát được thì vẫn có thẻ tải về.
+      const clip = body.querySelector("video");
+      clip.onerror = () => {
+        if (!clip.isConnected) return;      // đã mở file khác trước khi file này báo lỗi
+        actions.innerHTML = ""; _neRenderDownload(body, actions, rel, it);
+      };
+      _neCommonBtns(actions, rel, it); _vtMarkActive(null); return;
+    }
+    // Excel/Word: trình xem cơ bản (doc-view.js, nạp chậm lần đầu mở): bảng tính lưới, Word trang đọc.
+    if (VT_DOC_EXTS.includes(ext)) {
+      body.innerHTML = `<div class="dv"><div class="vt-info" style="padding:16px">${esc(window.t("cs.ne_opening"))}</div></div>`;
+      const host = body.firstChild;
+      _neCommonBtns(actions, rel, it); _vtMarkActive(null);
+      ensurePageScript("docview").then(() => host.isConnected && window.JavisDocView.open({ host, body, actions, mode: "",
+        draw: () => {}, rel, ext, brain: fbrain(), name: it.name || rel, icon: _fileIcon(ext), rawUrl: _vtRaw(rel),
+        dlUrl: _vtRaw(rel, 1), close: closeNote, closeIcon: X_ICON, missing: () => _neRenderMissing(body, actions, rel, it) }))
+        .catch(() => { if (host.isConnected) { actions.innerHTML = ""; _neRenderDownload(body, actions, rel, it); } });
+      return;
     }
     // .pdf: trình duyệt tự đọc được, nên xem NGAY tại chỗ thay vì mời tải về. Popup cũ của trang
     // Tệp tin có sẵn khung xem này; bỏ popup mà không mang theo là mất một thứ đang chạy tốt.

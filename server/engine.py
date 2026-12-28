@@ -22,6 +22,7 @@ from datetime import datetime, timezone
 import httpx
 
 import limit_learner
+import tool_schema      # Gemini từ chối mảng không khai `items`
 
 # Lone surrogate (U+D800–U+DFFF) sanitizer - port từ hermes-agent/agent/message_sanitization.py.
 # Model open-weight (qwen/deepseek/minimax/glm…) thi thoảng stream ra lone surrogate trong content.
@@ -530,7 +531,15 @@ _GEMINI_DOI_MODEL = {
     "gemini-2.0-flash-001": "gemini-3.6-flash",
     "gemini-1.5-flash": "gemini-3.6-flash",
     "gemini-1.5-pro": "gemini-3.1-pro-preview",
+    "gemini-4-argon": "gemini-4-carbon",   # Google API gỡ từ 2026-12-15; OpenRouter vẫn chạy qua Vertex
 }
+# OpenRouter không còn nhà cung cấp cho các id này (tra /api/v1/models 2026-12-28) → lượt hỏng hẳn,
+# khác Google API vẫn tự trả bằng bản kế nhiệm. Đổi theo cùng bảng _GEMINI_DOI_MODEL.
+_OR_GEMINI_DA_GO = frozenset({
+    "gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash", "gemini-2.0-flash-001",
+    "gemini-2.0-flash-lite", "gemini-2.0-flash-lite-001", "gemini-1.5-flash", "gemini-1.5-pro",
+})
+OPENROUTER_DEFAULT_MODEL = "openai/gpt-4o-mini"
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 # Groq đổi tên / gỡ model khá nhanh. Mặc định + bảng đổi ID cũ → ID còn sống; picker vẫn nạp
 # danh sách LIVE từ /openai/v1/models. Tra ngày 2026-09-05 (sau đợt gỡ Llama 3.3 / Qwen3-32b).
@@ -573,6 +582,23 @@ def gemini_resolve_model(model: str | None) -> str:
     if m in _GEMINI_DOI_MODEL:
         return _GEMINI_DOI_MODEL[m]
     return m
+
+
+def openrouter_resolve_model(model: str | None) -> str:
+    """ID OpenRouter còn chạy. Agent/settings/voice cũ ghim `google/gemini-2.5-flash` → bản kế nhiệm.
+
+    Giữ prefix `google/` và đuôi định tuyến (`:nitro`); `:free` là mục catalog riêng nên để nguyên.
+    Model hãng khác đi thẳng.
+    """
+    m = (model or "").strip() or OPENROUTER_DEFAULT_MODEL
+    vendor, _, name = m.partition("/")
+    if vendor.lower() != "google" or not name:
+        return m
+    base, _, route = name.partition(":")
+    if base.lower() not in _OR_GEMINI_DA_GO or route.lower() == "free":
+        return m
+    moi = _GEMINI_DOI_MODEL.get(base.lower(), GEMINI_DEFAULT_MODEL)
+    return f"google/{moi}" + (f":{route}" if route else "")
 
 
 # Antigravity CLI: slug = family + effort (High/Medium/Low). Gói cá nhân thường CHỈ Flash;
@@ -1480,7 +1506,7 @@ async def single_tool_plan(provider, api_key, model, messages, reasoning, tool_s
         "openai": (_u("openai", OPENAI_URL), model or "gpt-4o-mini"),
         "groq": (_u("groq", GROQ_URL), groq_resolve_model(model)),
         "gemini": (_u("gemini", GEMINI_URL), gemini_resolve_model(model)),
-        "openrouter": (_u("openrouter", OPENROUTER_URL), model or "openai/gpt-4o-mini"),
+        "openrouter": (_u("openrouter", OPENROUTER_URL), openrouter_resolve_model(model)),
         "ollama": (OLLAMA_URL, model),
         "deepseek": (_u("deepseek", DEEPSEEK_URL), model or DEEPSEEK_DEFAULT_MODEL),
     }
@@ -1535,6 +1561,7 @@ async def single_tool_plan(provider, api_key, model, messages, reasoning, tool_s
 
 
 async def openrouter_stream(api_key, model, messages, reasoning="off"):
+    model = openrouter_resolve_model(model)
     headers = {
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
@@ -1543,7 +1570,7 @@ async def openrouter_stream(api_key, model, messages, reasoning="off"):
     }
     if _is_claude_model(model):
         messages = _or_mark_system(messages)   # cache system ~26k cho model Claude qua OpenRouter
-    payload = {"model": model or "openai/gpt-4o-mini", "messages": messages, "stream": True,
+    payload = {"model": model, "messages": messages, "stream": True,
                "stream_options": {"include_usage": True}}   # → chunk cuối kèm usage token
     if reasoning not in (None, "", "off"):
         payload["reasoning"] = {"effort": api_effort(reasoning)}   # OpenRouter chuẩn hoá effort cho mọi model reasoning
@@ -1765,10 +1792,12 @@ def _clip_tool_result(result, max_chars: int = 8000, head_ratio: float = 0.6) ->
             + text[-tail_n:])
 
 
-def _mcp_to_openai_tools(mcp_tools):
+def _mcp_to_openai_tools(mcp_tools, gemini=False):
+    # Gemini trả 400 cho CẢ lượt khi một mảng của bất kỳ tool nào không khai `items`.
+    fit = tool_schema.for_gemini if gemini else (lambda s: s)
     return [{"type": "function", "function": {
         "name": t["fn"], "description": (t.get("description") or t["fn"])[:1024],
-        "parameters": t.get("schema") or {"type": "object", "properties": {}},
+        "parameters": fit(t.get("schema") or {"type": "object", "properties": {}}),
     }} for t in mcp_tools]
 
 
@@ -2146,7 +2175,7 @@ async def _cc_tool_loop(url, headers, model, messages, mcp_tools, mcp_route, rea
     max_rounds: trần vòng tool (None = JAVIS_MAX_TOOL_ROUNDS); Ollama Local truyền 4.
     http_timeout: httpx.Timeout tuỳ provider (Ollama Local CPU dùng 900s)."""
     import mcp_client
-    tools = _mcp_to_openai_tools(mcp_tools)
+    tools = _mcp_to_openai_tools(mcp_tools, gemini=tool_schema.is_gemini(label, model))
     msgs = _or_mark_system(messages) if cache_system else list(messages)
     usage_in = usage_out = 0
     guard = _LapGuard()   # phanh chống kẹt vòng lặp (xem _LapGuard)
@@ -2502,13 +2531,14 @@ async def gemini_chat_with_mcp(api_key, model, messages, reasoning, mcp_tools, m
 
 
 async def openrouter_chat_with_mcp(api_key, model, messages, reasoning, mcp_tools, mcp_route):
+    model = openrouter_resolve_model(model)
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json",
                "HTTP-Referer": "http://localhost:7777", "X-Title": "VMOS"}
     extra = {}
     if reasoning not in (None, "", "off"):
         extra["reasoning"] = {"effort": api_effort(reasoning)}
     yield {"type": "meta", "model": model}
-    async for ev in _cc_tool_loop(_u("openrouter", OPENROUTER_URL), headers, model or "openai/gpt-4o-mini", messages, mcp_tools, mcp_route, extra, "OpenRouter",
+    async for ev in _cc_tool_loop(_u("openrouter", OPENROUTER_URL), headers, model, messages, mcp_tools, mcp_route, extra, "OpenRouter",
                                   cache_system=_is_claude_model(model)):
         yield ev
 

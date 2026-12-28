@@ -40,7 +40,6 @@ import asyncio
 import json
 import os
 import re
-import shutil
 import sys
 import winproc         # lệnh con câm lặng trên Windows
 import time
@@ -598,8 +597,9 @@ class RemindersFeature:
             return "", str(e), -1
         runner = list(_SCRIPT_RUNNERS.get(rp.suffix.lower(), []))
         if runner:
-            exe = shutil.which(runner[0]) or runner[0]
-            if not (shutil.which(runner[0]) or Path(runner[0]).exists()):
+            found = winproc.which_cached(runner[0])   # nhớ sẵn: chỗ này chạy trên event loop
+            exe = found or runner[0]
+            if not (found or Path(runner[0]).exists()):
                 return "", f"thiếu trình chạy '{runner[0]}' cho {rp.suffix}", -1
             argv = [exe] + runner[1:] + [str(rp)]
         else:
@@ -613,6 +613,11 @@ class RemindersFeature:
                 **winproc.kwargs_no_window())
         except Exception as e:
             return "", f"không chạy được script: {type(e).__name__}: {e}", -1
+        try:   # script hẹn giờ là việc nền: dưới mức ưu tiên CPU của web server (cpu_yield.py)
+            import cpu_yield
+            cpu_yield.lower(proc.pid)
+        except Exception:  # noqa: BLE001
+            pass
         try:
             out_b, err_b = await asyncio.wait_for(proc.communicate(), timeout=SCRIPT_TIMEOUT_S)
         except asyncio.TimeoutError:

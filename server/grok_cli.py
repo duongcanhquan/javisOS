@@ -73,7 +73,7 @@ import uuid
 from pathlib import Path
 from typing import AsyncIterator, Optional
 
-from claude_cli import _home_dir, _no_window, tim_binary
+from claude_cli import _home_dir, _no_window, _yield_cpu, find_binary
 
 try:                       # Python 3.11+ có sẵn; đọc TOML, KHÔNG ghi được.
     import tomllib
@@ -135,7 +135,7 @@ def find_grok_cli() -> Optional[str]:
                 return envp
         except Exception:
             pass
-    cli = tim_binary("grok")
+    cli = find_binary("grok")
     if cli:
         return cli
     home = _home_dir()
@@ -167,7 +167,8 @@ def _moi_truong() -> dict:
     trường thì bản nào cũng nhận hoặc lặng lẽ bỏ qua - không bao giờ làm CLI thoát lỗi. Hai lớp
     phủ cho nhau.
     """
-    env = dict(os.environ)
+    import child_env
+    env = child_env.for_engine()   # bỏ khoá riêng của Javis: `env` agent in ra không lộ mật khẩu admin
     env.setdefault("GROK_DISABLE_AUTOUPDATER", "1")
     return env
 
@@ -182,12 +183,23 @@ _HELP_TTL_LOI = 120.0  # kết quả RỖNG cũng nhớ (TTL ngắn hơn): binar
                        # 20s mỗi lượt là biến một CLI hỏng thành cả app chậm theo.
 
 
+def _binary_sig(cli: str):
+    try:
+        st = os.stat(cli)
+        return (cli, st.st_size, st.st_mtime_ns)
+    except OSError:
+        return None
+
+
 def _help_text() -> str:
     """Nội dung `grok --help`, nhớ trong RAM. Rỗng nếu không chạy được."""
     cli = find_grok_cli()
     if not cli:
         return ""
     now = time.time()
+    sig = _binary_sig(cli)
+    if sig and _HELP_CACHE["text"] and _HELP_CACHE["ts"] and _HELP_CACHE.get("sig") == sig:
+        return _HELP_CACHE["text"]     # cùng binary thì cùng câu trả lời: code của lượt chat hỏi trên event loop
     if _HELP_CACHE["path"] == cli and now - _HELP_CACHE["ts"] < (
             _HELP_TTL if _HELP_CACHE["text"] else _HELP_TTL_LOI):
         return _HELP_CACHE["text"]
@@ -200,7 +212,7 @@ def _help_text() -> str:
         txt = (r.stdout or "") + "\n" + (r.stderr or "")
     except Exception:
         txt = ""
-    _HELP_CACHE.update(path=cli, text=txt, ts=now)
+    _HELP_CACHE.update(path=cli, text=txt, ts=now, sig=sig)
     return txt
 
 
@@ -1017,6 +1029,9 @@ class GrokCLI:
     nơi gọi (chat dashboard, Telegram, việc nền) không phải biết đây là engine nào.
     """
 
+    # Chạy dưới mức ưu tiên CPU của web server (cpu_yield.py). Cuộc gọi thoại tắt: câu trả lời đọc trực tiếp.
+    yield_cpu = True
+
     def __init__(self, cwd: Optional[str] = None, tag: str = "chat", model: Optional[str] = None,
                  instructions: Optional[str] = None):
         self.cli_path = find_grok_cli()
@@ -1173,6 +1188,8 @@ class GrokCLI:
                     errors="replace", bufsize=1, creationflags=_no_window(),
                     env=_moi_truong(), start_new_session=(os.name != "nt"),
                 )
+                if self.yield_cpu:
+                    _yield_cpu(proc)
 
                 def cat():
                     """Giết tiến trình khi quá giờ, để vòng readline dưới kia thoát ra được.

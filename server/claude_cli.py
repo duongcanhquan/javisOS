@@ -66,6 +66,15 @@ def cancel_all(tag=None):
     return n
 
 
+def _yield_cpu(p) -> None:
+    """Tiến trình engine vừa mở chạy dưới mức ưu tiên CPU của web server (cpu_yield.py)."""
+    try:
+        import cpu_yield
+        cpu_yield.lower(p.pid)
+    except Exception:  # noqa: BLE001 - không bao giờ đáng một lượt hỏng
+        pass
+
+
 def _kill_tree(p, grace_s: float = 2.0):
     """Giết 1 tiến trình claude/codex VÀ TOÀN BỘ cây con (node) - dùng cho watchdog idle-timeout.
     Tiến trình treo (kẹt auth / flail trên path không tồn tại) nếu không giết sẽ sống mãi, ngốn
@@ -151,9 +160,55 @@ def tim_binary(ten: str) -> Optional[str]:
     return shutil.which(ten) or shutil.which(ten, path=_duong_dan_tim_binary())
 
 
+# `shutil.which` stat mọi thư mục PATH nhân mọi đuôi PATHEXT, hai lần (PATH thật, rồi PATH nới), nên
+# một lần dò là hàng trăm lời gọi hệ thống. Trang Models và mỗi lần đổi engine của việc nền đều dò vài
+# binary ngay trên event loop; 2026-12-06 một máy nghẽn bộ nhớ treo một lần dò `grok` 92,9s và cả
+# server đứng theo. Thấy thì nhớ 5 phút (file mất là bỏ); không thấy thì nhớ 30 giây, để cài xong bấm
+# Kiểm tra lại là thấy.
+_BIN_CACHE: dict = {}
+_BIN_CACHE_HIT_TTL = 300.0
+_BIN_CACHE_MISS_TTL = 30.0
+_BIN_CACHE_LOCK = threading.Lock()
+
+
+def forget_binaries(misses_only: bool = False) -> None:
+    """Quên các lần dò binary đã nhớ (sau khi cài, hoặc trong test). `misses_only`: chỉ quên câu
+    "chưa cài", cho trạng thái thẻ mà người dùng đọc ngay sau khi cài."""
+    with _BIN_CACHE_LOCK:
+        for key in [k for k, (_ts, path) in _BIN_CACHE.items() if path is None or not misses_only]:
+            del _BIN_CACHE[key]
+
+
+def find_binary(ten: str) -> Optional[str]:
+    """`tim_binary` có nhớ trong RAM (xem `_BIN_CACHE`). Cho các đường nóng."""
+    try:
+        home = str(_home_dir())
+    except Exception:
+        home = ""
+    key = (ten, os.environ.get("PATH", ""), home)
+    now = time.monotonic()
+    with _BIN_CACHE_LOCK:
+        hit = _BIN_CACHE.get(key)
+    if hit is not None:
+        ts, path = hit
+        if path is None:
+            if now - ts < _BIN_CACHE_MISS_TTL:
+                return None
+        elif now - ts < _BIN_CACHE_HIT_TTL:
+            try:
+                if os.path.isfile(path):
+                    return path
+            except Exception:
+                pass
+    path = tim_binary(ten)
+    with _BIN_CACHE_LOCK:
+        _BIN_CACHE[key] = (time.monotonic(), path)
+    return path
+
+
 def find_claude_cli() -> Optional[str]:
     """Tìm claude CLI trên máy."""
-    cli = tim_binary("claude")
+    cli = find_binary("claude")
     if cli:
         return cli
     if os.name == "nt":
@@ -344,28 +399,87 @@ def list_models() -> Optional[list]:
 _CO_CACHE = {"sig": None, "help": ""}
 
 
-def _help_text() -> str:
-    """`claude --help`, nhớ theo (đường dẫn, cỡ file, mtime) nên cập nhật CLI là dò lại."""
+_HELP_TIMEOUT = 20.0
+_HELP_RETRY_S = 120.0     # lần dò không có câu trả lời (máy bận, binary hỏng) thì hỏi lại sau ngần này
+_HELP_WARMING = {"thread": None}
+_HELP_LOCK = threading.Lock()
+
+
+def _on_event_loop() -> bool:
+    """True khi người gọi đang ở thread có asyncio loop đang chạy (loop của server)."""
+    try:
+        asyncio.get_running_loop()
+        return True
+    except RuntimeError:
+        return False
+
+
+def _help_sig():
     cli = find_claude_cli()
     if not cli:
-        return ""
+        return None
     try:
         st = Path(cli).stat()
-        sig = (cli, st.st_size, st.st_mtime_ns)
+        return (cli, st.st_size, st.st_mtime_ns)
     except OSError:
-        sig = (cli, 0, 0)
-    if _CO_CACHE["sig"] == sig:
-        return _CO_CACHE["help"]
-    txt = ""
+        return (cli, 0, 0)
+
+
+def _probe_help(sig) -> str:
+    """Chạy `claude --help` (có trần, hết giờ giết cả cây) rồi nhớ theo `sig`."""
+    import winproc
     try:
-        r = subprocess.run([cli, "--help"], capture_output=True, text=True, encoding="utf-8",
-                           errors="replace", timeout=20, creationflags=_no_window(),
-                           stdin=subprocess.DEVNULL)
-        txt = (r.stdout or "") + (r.stderr or "")
+        rc, txt = winproc.run_capture([sig[0], "--help"], timeout=_HELP_TIMEOUT)
+        if rc is None:
+            txt = ""        # bị cắt: nửa bản help sẽ nói một cờ thiếu mãi mãi
     except Exception:
         txt = ""
-    _CO_CACHE.update(sig=sig, help=txt)
+    _CO_CACHE.update(sig=sig, help=txt, ts=time.monotonic())
     return txt
+
+
+def _help_known(sig) -> bool:
+    """Bản đã nhớ còn đúng cho binary này. Bản rỗng chỉ đúng một lúc, để khởi động trên máy bận
+    không tắt mọi cờ mới cho tới lần khởi động sau."""
+    return _CO_CACHE["sig"] == sig and bool(
+        _CO_CACHE["help"] or time.monotonic() - (_CO_CACHE.get("ts") or 0.0) < _HELP_RETRY_S)
+
+
+def warm_help() -> None:
+    """Điền cache `--help` ngay. CHẶN: gọi từ worker thread (lúc server khởi động)."""
+    sig = _help_sig()
+    if sig and not _help_known(sig):
+        _probe_help(sig)
+
+
+def _warm_help_in_background() -> None:
+    with _HELP_LOCK:
+        t = _HELP_WARMING["thread"]
+        if t is not None and t.is_alive():
+            return
+        t = threading.Thread(target=warm_help, name="claude-help-warm", daemon=True)
+        _HELP_WARMING["thread"] = t
+        t.start()
+
+
+def _help_text() -> str:
+    """`claude --help`, nhớ theo (đường dẫn, cỡ file, mtime) nên cập nhật CLI là dò lại.
+
+    Không bao giờ chạy lệnh dò trên event loop: `co_co` được hỏi từ code của lượt chat, và
+    2026-12-06 cache nguội ở đó làm server đứng 61s. Trên loop mà cache nguội thì dò trong thread
+    và trả "" ngay (không truyền cờ, dùng đường lui cho CLI cũ); server làm ấm cache lúc khởi động
+    nên bình thường lượt chat không gặp cache nguội."""
+    sig = _help_sig()
+    if not sig:
+        return ""
+    if _help_known(sig):
+        return _CO_CACHE["help"]
+    if _on_event_loop():
+        _warm_help_in_background()
+        # CLI vừa tự cập nhật: help của bản trước biết gần đủ mọi cờ, nên trong lúc chờ dò vẫn
+        # giữ được mức suy nghĩ thay vì mất `--effort`.
+        return _CO_CACHE["help"] if _CO_CACHE["sig"] and _CO_CACHE["sig"][0] == sig[0] else ""
+    return _probe_help(sig)
 
 
 def co_co(co: str) -> bool:
@@ -786,6 +900,13 @@ def claude_engine(system_prompt=None, cwd=None, tag="chat", allowed_tools=None, 
         print(f"[claude engine] JAVIS_CLAUDE_ENGINE={mode} đã gỡ từ v0.9.37 - engine Claude "
               "luôn chạy Agent SDK. Gặp lỗi hãy báo issue kèm log.", file=sys.stderr)
     try:
+        # CLI của lượt Claude chạy dưới mức ưu tiên CPU của web server (cpu_yield). Cài TRƯỚC
+        # lớp giải thích mã thoát: lớp đó chỉ soi dấu của nó ở đỉnh chuỗi `query`.
+        import cpu_yield
+        cpu_yield.install()
+    except Exception as e:  # noqa: BLE001 - báo lỗi, không được làm hỏng lượt
+        print(f"[cpu yield] không gắn được lớp nhường CPU cho Claude: {type(e).__name__}: {e}", file=sys.stderr)
+    try:
         # Claude thoát trước khi trả lời thì nêu đúng câu nó in ra, thay cho câu
         # "Check stderr output for details" của SDK.
         import claude_exit_reason
@@ -850,7 +971,7 @@ def find_codex_cli() -> Optional[str]:
     # service/tiến trình nền không được quyền chạy alias đó (WinError 5). Bản
     # executable Codex Desktop xuất trong ~/.codex chạy được thật, nên ưu tiên
     # nó trên Windows. POSIX vẫn tôn trọng PATH trước như thông lệ.
-    cli = tim_binary("codex")
+    cli = find_binary("codex")
     if cli and (os.name != "nt" or "windowsapps" not in cli.lower()):
         return cli
     for p in cands:
@@ -1167,13 +1288,16 @@ class CodexCLI:
                            "tool_call", "local_shell_call", "web_search_call")
             try:
                 creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+                import child_env
                 proc = subprocess.Popen(
                     args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                     cwd=self.cwd, text=True, encoding="utf-8", errors="replace", bufsize=1,
                     creationflags=creationflags, start_new_session=(os.name != "nt"),
+                    env=child_env.for_engine(),   # Codex chạy lệnh model chọn: không lộ khoá riêng của Javis
                 )
                 with _PROC_LOCK:
                     _ACTIVE_PROCS[proc] = self.tag
+                _yield_cpu(proc)
 
                 def _feed_stdin():
                     try:

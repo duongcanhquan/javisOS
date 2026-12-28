@@ -210,7 +210,7 @@ check("CANARY: đường bot CÓ TOOL không tự dựng engine, chỉ gọi đ�
 check("bot không nhận block kênh, kể cả ở mức có tool",
       "build_channel_block" not in _ham_tool)
 check("tool của bot lấy từ hub, cắm vào ĐÚNG brain của bot",
-      "discover_all(muc_quyen, vault_root=_brain_root(brain))" in _ham_tool)
+      "discover_all(muc_quyen, vault_root=_brain_root(brain), for_bot=True)" in _ham_tool)
 check("mức quyền đi thẳng xuống hub, không qua bảng dịch nào",
       "discover_all(muc_quyen" in _ham_tool)
 

@@ -43,7 +43,7 @@ import uuid
 from pathlib import Path
 from typing import AsyncIterator, Optional
 
-from claude_cli import _home_dir, _no_window, tim_binary
+from claude_cli import _home_dir, _no_window, _yield_cpu, find_binary
 
 # Model mặc định khi người dùng chưa chọn gì. KHÔNG phải bảng model: chỉ là hạt giống để lượt
 # đầu chạy được nếu `agy models` chưa kịp trả lời. Danh sách thật luôn lấy từ CLI.
@@ -75,7 +75,7 @@ def find_antigravity_cli() -> Optional[str]:
                 return envp
         except Exception:
             pass
-    cli = tim_binary("agy")
+    cli = find_binary("agy")
     if cli:
         return cli
     home = _home_dir()
@@ -107,12 +107,23 @@ _HELP_TTL_LOI = 120.0  # kết quả RỖNG cũng phải nhớ: binary hỏng m�
                        # 2026-08-30: mọi trang cùng đứng hình khi `agy` treo).
 
 
+def _binary_sig(cli: str):
+    try:
+        st = os.stat(cli)
+        return (cli, st.st_size, st.st_mtime_ns)
+    except OSError:
+        return None
+
+
 def _help_text() -> str:
     """Nội dung `agy --help`, nhớ trong RAM. Rỗng nếu không chạy được."""
     cli = find_antigravity_cli()
     if not cli:
         return ""
     now = time.time()
+    sig = _binary_sig(cli)
+    if sig and _HELP_CACHE["text"] and _HELP_CACHE["ts"] and _HELP_CACHE.get("sig") == sig:
+        return _HELP_CACHE["text"]     # cùng binary thì cùng câu trả lời: code của lượt chat hỏi trên event loop
     # Cache CẢ kết quả rỗng (TTL ngắn hơn): điều kiện cũ đòi text khác rỗng nên một binary
     # hỏng là `--help` chạy lại đủ 20s ở MỌI lượt gọi - đúng lỗ đã góp phần treo cả dashboard.
     if _HELP_CACHE["path"] == cli and now - _HELP_CACHE["ts"] < (
@@ -127,7 +138,7 @@ def _help_text() -> str:
         txt = (r.stdout or "") + "\n" + (r.stderr or "")
     except Exception:
         txt = ""
-    _HELP_CACHE.update(path=cli, text=txt, ts=now)
+    _HELP_CACHE.update(path=cli, text=txt, ts=now, sig=sig)
     return txt
 
 
@@ -993,7 +1004,8 @@ def hub_entry(url: str, headers: Optional[dict] = None) -> dict:
     else:
         e = {"serverUrl": url, "url": url}
     if headers:
-        e["headers"] = dict(headers)
+        # X-Javis-Engine: hub biết `agy` chuyển schema thẳng cho Gemini (tool_schema.for_gemini).
+        e["headers"] = {**dict(headers), "X-Javis-Engine": "antigravity"}
     e["disabled"] = False
     return e
 
@@ -1424,11 +1436,14 @@ class AntigravityCLI:
         def doc_luong():
             proc = None
             try:
+                import child_env
                 proc = subprocess.Popen(
                     args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                     cwd=self.cwd, text=True, encoding="utf-8", errors="replace", bufsize=1,
                     creationflags=_no_window(), start_new_session=(os.name != "nt"),
+                    env=child_env.for_engine(),   # không lộ khoá riêng của Javis cho `env` agent chạy
                 )
+                _yield_cpu(proc)
                 try:
                     if qua_stdin:
                         _ghi_stdin(proc, full)

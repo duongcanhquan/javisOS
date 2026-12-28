@@ -61,9 +61,9 @@ BRAIN_PROVIDERS = {
     "claude": {"label": "Claude Code (gói Claude)", "key_field": "", "default_model": "haiku"},
     "grok": {"label": "Grok Build (gói SuperGrok / X Premium+)", "key_field": "", "default_model": ""},
     "groq": {"label": "Groq (API)", "key_field": "groq_api_key", "default_model": "llama-3.3-70b-versatile"},
-    "gemini": {"label": "Google Gemini (API)", "key_field": "gemini_api_key", "default_model": "gemini-2.5-flash"},
+    "gemini": {"label": "Google Gemini (API)", "key_field": "gemini_api_key", "default_model": "gemini-3.6-flash"},
     "openai": {"label": "OpenAI (API)", "key_field": "openai_api_key", "default_model": "gpt-4o-mini"},
-    "openrouter": {"label": "OpenRouter", "key_field": "openrouter_key", "default_model": "google/gemini-2.5-flash"},
+    "openrouter": {"label": "OpenRouter", "key_field": "openrouter_key", "default_model": "google/gemini-3.6-flash"},
 }
 
 STT_PROVIDERS = {
@@ -694,6 +694,7 @@ class GrokVoiceBrain(VoiceBrain):
             self.cli.mode = "suggest"
             self.cli.max_turns = 1
             self.cli.timeout = TURN_TIMEOUT_S
+            self.cli.yield_cpu = False   # đọc trực tiếp: giữ mức ưu tiên CPU của server
 
     async def stream(self, text: str, history: List[dict]) -> AsyncIterator[str]:
         self.last_used = time.time()

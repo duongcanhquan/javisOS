@@ -39,6 +39,14 @@ def _norm_domain(d):
     return d
 
 
+def public_base_url() -> str:
+    """Địa chỉ https public của Javis này khi không có request trong tay, "" khi chưa biết. Thứ tự: tên miền đặt ở
+    Cài đặt, rồi DOMAIN_NAME. Dùng chỗ link phải rời dashboard, như link đăng nhập OAuth gửi trong chat."""
+    d = _norm_domain((cfgmod.read_settings().get("domain") or {}).get("custom") or "") \
+        or _norm_domain(os.getenv("DOMAIN_NAME", ""))
+    return f"https://{d}" if d else ""
+
+
 def _domain_deploy_target(request: Request = None):
     """Phân biệt Hostinger (Traefik do hPanel quản lý) với VPS Docker/Caddy.
 

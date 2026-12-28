@@ -51,6 +51,7 @@ MIEN_TRU = {
     "server/lang_registry.py",
     "server/engine.py",
     "server/memory_index.py",
+    "server/agent_recall.py",
     "server/context_compiler.py",
     "server/chatbot_grounding.py",
     # Mẫu CẤM nhật ký "Em sẽ…" / ví dụ xấu gửi user, không phải Javis tự xưng em với người dùng.
