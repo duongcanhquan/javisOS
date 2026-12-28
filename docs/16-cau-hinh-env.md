@@ -151,13 +151,16 @@ Ghi chú: `JAVIS_ENABLE_USER_PLUGINS` cũng là biến nâng cao nhưng vì nó 
 
 ## Khối `media` trong settings.json (không có giao diện)
 
-Thư mục `attachments/` và `inbox/` của mỗi brain là **vùng cache**, không phải kho tri thức: ảnh là nguyên liệu đi qua, đọc xong rút thành `.md` là đủ. Vì thế Javis tự dọn chúng theo tuổi và theo dung lượng, sáu tiếng quét một lần. Thư mục stage tạm (nơi tệp bạn dán vào khung chat rơi xuống) có hạn riêng, ngắn hơn hẳn.
+Javis quét media sáu tiếng một lần. Mặc định nó dọn video, âm thanh nặng trong `exports/`, thư mục stage tạm (nơi tệp bạn dán vào khung chat rơi xuống) và thư mục `video-work`.
+
+Thư mục `attachments/` và `inbox/` của mỗi brain **không bị dọn mặc định**, vì ảnh trong đó hay được nhúng trong ghi chú và nguồn, mà luật dọn không kiểm ảnh còn được dùng hay không. Muốn dọn chúng theo tuổi và dung lượng thì đặt `cache_sweep` thành `true`.
 
 Luật dọn này **chưa có ô nào trong Cài đặt**. Muốn đổi, mở `settings.json` trong thư mục state (máy cá nhân: `server/settings.json`; Docker: `/data/state/settings.json`) và sửa khối `media`:
 
 ```json
 "media": {
   "enabled": true,
+  "cache_sweep": false,
   "max_age_days": 30,
   "max_mb": 300,
   "staging_days": 3,
@@ -170,8 +173,9 @@ Luật dọn này **chưa có ô nào trong Cài đặt**. Muốn đổi, mở `
 | Khoá | Ý nghĩa | Mặc định |
 |---|---|---|
 | `enabled` | `false` = không dọn gì cả | `true` |
-| `max_age_days` | Tệp media cũ hơn số ngày này bị xoá. Đặt `0` hoặc số âm = tắt luật tuổi | `30` |
-| `max_mb` | Trần dung lượng vùng media của mỗi brain, tính bằng MB. Đặt `0` hoặc số âm = tắt luật dung lượng | `300` |
+| `cache_sweep` | `true` = dọn cả `attachments/` và `inbox/` theo hai luật dưới | `false` |
+| `max_age_days` | Khi bật `cache_sweep`: tệp trong `attachments/`, `inbox/` cũ hơn số ngày này bị xoá. Đặt `0` hoặc số âm = tắt luật tuổi | `30` |
+| `max_mb` | Khi bật `cache_sweep`: trần dung lượng `attachments/` + `inbox/` của mỗi brain, tính bằng MB. Đặt `0` hoặc số âm = tắt luật dung lượng | `300` |
 | `staging_days` | Hạn riêng cho thư mục stage tạm trong thư mục state | `3` |
 | `heavy_days` | Video, âm thanh, GIF nặng trong `exports/` của mỗi brain (và `~/ffmpeg-mcp-output`) bị xoá sau số ngày này. Thư mục có file `.javis-keep` được chừa. `0` = tắt | `7` |
 | `heavy_min_mb` | Chỉ tính là "nặng" từ cỡ này trở lên, MB | `20` |

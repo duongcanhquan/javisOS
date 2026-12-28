@@ -30,7 +30,7 @@ echo
 echo "--- Phiên bản Javis từng container + lần dọn media gần nhất"
 for c in $(docker ps --format '{{.Names}}' 2>/dev/null | grep -E '^javis' | grep -vE '^javis-(proxy|park)$|-guard$'); do
   v=$(docker exec "$c" cat /app/VERSION 2>/dev/null | head -1)
-  [ -n "$v" ] || continue
+  [[ "$v" =~ ^[0-9]+\.[0-9]+ ]] || continue
   gc=$(docker logs --since 168h "$c" 2>&1 | grep -F '[media gc]' | tail -1)
   echo "  $c: $v ${gc:+| $gc}"
 done

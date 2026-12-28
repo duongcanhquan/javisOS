@@ -118,6 +118,7 @@ check("config mac dinh tran 300MB", _m.get("max_mb") == 300)
 check("config mac dinh staging 3 ngay", _m.get("staging_days") == 3)
 check("config mac dinh video nang 7 ngay, tu 20MB, video-work 2 ngay",
       (_m.get("heavy_days"), _m.get("heavy_min_mb"), _m.get("work_days")) == (7, 20, 2))
+check("config mac dinh KHONG don attachments/inbox", _m.get("cache_sweep") is False)
 
 # ---- 9b. Staging: khong chua .md, chi co luat tuoi ----
 check("keep_md=False thi .md cung bi xoa",
@@ -264,6 +265,19 @@ with tempfile.TemporaryDirectory() as _td:
     check("sweep_heavy xoá đúng 1 file cũ", kq["files"] == 1 and not os.path.exists(cu))
     check("thư mục có .javis-keep được giữ nguyên", os.path.exists(giu))
     check("file mới chưa tới hạn được giữ", os.path.exists(moi))
+
+# scheduler_brains() trả TÊN brain ("brain" = brain mặc định), không phải đường dẫn. Quét thẳng
+# tên đó là scandir tương đối theo cwd /app: không thấy gì, nuốt lỗi, không bao giờ dọn.
+_main_src = (SERVER / "main.py").read_text(encoding="utf-8")
+check("scheduler dọn cache theo đường dẫn brain, không theo tên",
+      "media_gc.sweep, _brain_root(_mb)" in _main_src
+      and "media_gc.sweep, _mb," not in _main_src)
+_i_khoa = _main_src.find('if not mcfg.get("cache_sweep", False):')
+check("dọn attachments/inbox chỉ chạy khi bật cache_sweep",
+      0 < _i_khoa < _main_src.find("media_gc.sweep, _brain_root(_mb)"))
+check("scheduler dọn video nặng theo đường dẫn brain, không theo tên",
+      "media_gc.heavy_dirs(_brain_root(_mb))" in _main_src
+      and "media_gc.heavy_dirs(_mb)" not in _main_src)
 
 print()
 if _fails:

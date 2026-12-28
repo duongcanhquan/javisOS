@@ -12358,7 +12358,9 @@ async def _start_scheduler():
                                     for _goc in (str(_files_root(_mb)), _brain_root(_mb)):
                                         _giu_file.add(os.path.join(_goc, _r.replace("\\", "/")))
                                 _giu_all |= _giu_file
-                                kq = await asyncio.to_thread(media_gc.sweep, _mb, tuoi, tran,
+                                if not mcfg.get("cache_sweep", False):
+                                    continue
+                                kq = await asyncio.to_thread(media_gc.sweep, _brain_root(_mb), tuoi, tran,
                                                              None, not _giu_anh, _giu_file)
                                 if kq.get("files"):
                                     print(f"[media gc] {_mb}: dọn {kq['files']} tệp, "
@@ -12373,7 +12375,7 @@ async def _start_scheduler():
                             # Video/âm thanh nặng Javis xuất ra: exports/ của mọi brain + thư mục
                             # xuất mặc định của ffmpeg-mcp. Một tuần là đủ để tải về hoặc đẩy Drive.
                             _heavy = [_d for _mb in loop_feature.scheduler_brains()
-                                      for _d in media_gc.heavy_dirs(_mb)]
+                                      for _d in media_gc.heavy_dirs(_brain_root(_mb))]
                             _heavy.append(str(Path.home() / "ffmpeg-mcp-output"))
                             kqh = await asyncio.to_thread(
                                 media_gc.sweep_heavy, _heavy, int(mcfg.get("heavy_days", 7)),

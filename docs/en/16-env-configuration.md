@@ -146,13 +146,16 @@ Note: `JAVIS_ENABLE_USER_PLUGINS` is also an advanced variable, but because it i
 
 ## The `media` block in settings.json (no interface)
 
-Each brain's `attachments/` and `inbox/` folders are a **cache**, not a knowledge store: images are material passing through, and once read and reduced to `.md` that is enough. So Javis clears them by age and by size, sweeping every six hours. The temporary stage folder (where a file you paste into the chat box lands) has its own, much shorter limit.
+Javis sweeps media every six hours. By default it clears heavy video and audio in `exports/`, the temporary stage folder (where a file you paste into the chat box lands) and the `video-work` folder.
+
+Each brain's `attachments/` and `inbox/` folders are **not cleared by default**: images there are often embedded in notes and sources, and the rule does not check whether an image is still in use. To clear them by age and size, set `cache_sweep` to `true`.
 
 These clearing rules **have no field in Settings**. To change them, open `settings.json` in the state folder (personal machine: `server/settings.json`; Docker: `/data/state/settings.json`) and edit the `media` block:
 
 ```json
 "media": {
   "enabled": true,
+  "cache_sweep": false,
   "max_age_days": 30,
   "max_mb": 300,
   "staging_days": 3,
@@ -165,8 +168,9 @@ These clearing rules **have no field in Settings**. To change them, open `settin
 | Key | Meaning | Default |
 |---|---|---|
 | `enabled` | `false` = clear nothing at all | `true` |
-| `max_age_days` | Media files older than this many days are deleted. `0` or negative = the age rule is off | `30` |
-| `max_mb` | The size ceiling of each brain's media area, in MB. `0` or negative = the size rule is off | `300` |
+| `cache_sweep` | `true` = also clear `attachments/` and `inbox/` by the two rules below | `false` |
+| `max_age_days` | With `cache_sweep` on: files in `attachments/` and `inbox/` older than this many days are deleted. `0` or negative = the age rule is off | `30` |
+| `max_mb` | With `cache_sweep` on: the size ceiling of each brain's `attachments/` + `inbox/`, in MB. `0` or negative = the size rule is off | `300` |
 | `staging_days` | The separate limit for the temporary stage folder in the state folder | `3` |
 | `heavy_days` | Heavy video, audio and GIF files in each brain's `exports/` (and `~/ffmpeg-mcp-output`) are deleted after this many days. Folders holding a `.javis-keep` file are spared. `0` = off | `7` |
 | `heavy_min_mb` | Only files at least this size count as heavy, in MB | `20` |

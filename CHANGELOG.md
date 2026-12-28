@@ -1,5 +1,11 @@
 # Nhật ký cập nhật
 
+## [0.56.115] - 2026-12-28
+### Sửa
+- **Tự dọn video nặng giờ chạy thật trên VPS:** trước đây Javis tìm sai thư mục nên chưa xoá được gì. Video, âm thanh từ 20MB trong `exports/` quá 7 ngày sẽ được xoá; muốn giữ thư mục nào thì đặt file `.javis-keep` vào đó.
+- **Ảnh trong `attachments/` không còn bị dọn mặc định**, vì ghi chú hay nhúng ảnh ở đó. Muốn dọn thì bật `cache_sweep` trong cài đặt.
+- **Cập nhật VPS ổn định hơn:** hai bản vá cũ không còn tự khởi động lại máy giữa lúc đang cập nhật.
+
 ## [0.56.114] - 2026-12-28
 ### Mới
 - **Video bài giảng 16:9:** đưa dàn ý và lời giảng, Javis dựng video 1920x1080 có giọng đọc. Mỗi slide dài đúng bằng lời đọc. Có thể đọc bằng giọng thật của giảng viên khi được đồng ý (chỉ dùng phi thương mại).

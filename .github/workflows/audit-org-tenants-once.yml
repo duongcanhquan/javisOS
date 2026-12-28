@@ -6,9 +6,6 @@ on:
     paths:
       - ".github/workflows/audit-org-tenants-once.yml"
       - "scripts/audit-org-tenants-vps.sh"
-      - "server/main.py"
-      - "server/org_docker.py"
-      - "server/org_coord.py"
   workflow_dispatch:
 
 concurrency:

@@ -5,9 +5,6 @@ on:
   push:
     paths:
       - ".github/workflows/fix-auth-login-once.yml"
-      - "server/config.py"
-      - "server/main.py"
-      - "dashboard/app.js"
 concurrency:
   group: vps-ssh
   cancel-in-progress: false
