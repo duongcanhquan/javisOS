@@ -57,7 +57,10 @@ def test_the_hub_fills_them_for_antigravity_only(monkeypatch):
         ask = mcp_hub._handle_one({"id": 1, "method": "tools/list"}, "full", include_ambient=ambient,
                                   gemini_schema=gemini_schema)
         return asyncio.run(ask)["result"]["tools"][0]["inputSchema"]["properties"]["product"]["properties"]["variants"]
-    assert listed(True) == {"type": "array", "items": TEXT}
+    # variants là mảng chữ nên Antigravity vẫn nhận mảng. product là object nên bị đổi thành chuỗi JSON.
+    ask = mcp_hub._handle_one({"id": 1, "method": "tools/list"}, "full", gemini_schema=True)
+    product = asyncio.run(ask)["result"]["tools"][0]["inputSchema"]["properties"]["product"]
+    assert product["type"] == "string"
     assert listed(False) == listed(False, ambient=True) == {"type": "array"}
 
 

@@ -808,7 +808,10 @@ def _lazy_tools_and_route(visible_tools, visible_route, pool, full_route, top_k,
             payload["tools"] = [{"name": t.get("fn"), "description": (t.get("description") or "")[:400],
                                  "schema": t.get("schema") or {"type": "object", "properties": {}}}
                                 for t in hits]
-            payload["goi_the_nao"] = f"Gọi tool bằng {_LAZY_RUN}(name=<name>, args={{...}})."
+            payload["goi_the_nao"] = (
+                f"Gọi tool bằng {_LAZY_RUN}(name=<name>, args={{...}}). "
+                "Nếu cổng làm mất mảng hoặc object lồng trong args, dùng args_json "
+                "là chuỗi JSON object thay args.")
         if amb:
             # Connector tài khoản Claude: tool native đã có sẵn trong danh sách tool của engine.
             payload["tai_khoan_claude"] = [
@@ -822,10 +825,20 @@ def _lazy_tools_and_route(visible_tools, visible_route, pool, full_route, top_k,
     async def _run(args):
         name = str((args or {}).get("name") or "").strip()
         targs = (args or {}).get("args")
+        encoded_args = (args or {}).get("args_json")
+        if encoded_args is not None:
+            # Chuỗi JSON đi qua cổng MCP dạng chữ, không bị Antigravity làm hỏng mảng lồng nhau.
+            if not isinstance(encoded_args, str):
+                return "ERROR: args_json phải là chuỗi JSON object."
+            if targs not in (None, {}):
+                return "ERROR: chỉ dùng args hoặc args_json, không dùng cả hai."
+            targs = encoded_args
         if isinstance(targs, str):          # vài model gói args thành chuỗi JSON
             try:
                 targs = json.loads(targs)
             except (ValueError, TypeError):
+                if encoded_args is not None:
+                    return "ERROR: args_json không phải JSON object hợp lệ."
                 targs = {}
         if not isinstance(targs, dict):
             targs = {}
@@ -853,10 +866,13 @@ def _lazy_tools_and_route(visible_tools, visible_route, pool, full_route, top_k,
     tools.append({"fn": _LAZY_RUN, "server": "javis", "name": _LAZY_RUN,
                   "description": (f"GỌI một tool MCP đã tìm được qua {_LAZY_SEARCH}. name = tên tool (đúng "
                                   "y hệt kết quả tìm), args = tham số (object). Quyền/audit/giới hạn tần "
-                                  "suất áp y như gọi trực tiếp."),
+                                  "suất áp y như gọi trực tiếp. Nếu cổng làm mất mảng hoặc object lồng "
+                                  "trong args, dùng args_json là chuỗi JSON đầy đủ."),
                   "schema": {"type": "object", "properties": {
                       "name": {"type": "string", "description": f"Tên tool lấy từ {_LAZY_SEARCH}"},
-                      "args": {"type": "object", "description": "Tham số tool (object)"}},
+                      "args": {"type": "object", "description": "Tham số tool (object)"},
+                      "args_json": {"type": "string",
+                                    "description": "Tham số tool dưới dạng chuỗi JSON object. Dùng thay args khi tham số có mảng hoặc object lồng nhau."}},
                       "required": ["name"]}})
     route[_LAZY_SEARCH] = {"call": _search}
     route[_LAZY_RUN] = {"call": _run}
@@ -1124,6 +1140,23 @@ def invalidate_cache(*, drop_sessions: bool = True, conn_id: str | None = None):
 # ============================================================
 # HTTP endpoint /hub/mcp (main.py mount) - Streamable HTTP tối giản
 # ============================================================
+def _antigravity_search_result(result):
+    """Kết quả tìm tool cũng phải khai object và mảng lồng là chuỗi, không thì model gửi lại kiểu cũ."""
+    try:
+        payload = json.loads(result) if isinstance(result, str) else None
+    except (ValueError, TypeError):
+        return result
+    if not isinstance(payload, dict) or not isinstance(payload.get("tools"), list):
+        return result
+    for item in payload["tools"]:
+        if isinstance(item, dict) and isinstance(item.get("schema"), dict):
+            item["schema"] = tool_schema.for_antigravity(tool_schema.for_gemini(item["schema"]))
+    payload["goi_the_nao"] = (
+        f"Gọi tool bằng {_LAZY_RUN}(name=<name>, args=<chuỗi JSON>). "
+        "args là chuỗi JSON, không phải object. Ví dụ args=\"{\\\"values\\\":[[\\\"a\\\"]]}\".")
+    return json.dumps(payload, ensure_ascii=False)
+
+
 def _rpc_error(mid, code, message):
     return {"jsonrpc": "2.0", "id": mid, "error": {"code": code, "message": message}}
 
@@ -1157,15 +1190,33 @@ async def _handle_one(msg, mode, include_plugins=True, include_ambient=False, va
                                       include_ambient=include_ambient)   # Claude/Codex có tool file native → không builtin file
         # Antigravity CLI chuyển schema nguyên vẹn sang Gemini.
         fit = tool_schema.for_gemini if gemini_schema else (lambda s: s)
-        return {"jsonrpc": "2.0", "id": mid, "result": {"tools": [
-            {"name": t["fn"], "description": (t.get("description") or t["fn"]),
-             "inputSchema": fit(t.get("schema") or {"type": "object", "properties": {}})}
-            for t in tools]}}
+        listed = []
+        for t in tools:
+            schema = fit(t.get("schema") or {"type": "object", "properties": {}})
+            # Chỉ Antigravity đi qua call_mcp_tool. Đổi object và mảng lồng thành chuỗi
+            # để cổng đó không biến [[...]] thành [true].
+            if gemini_schema:
+                schema = tool_schema.for_antigravity(schema)
+            listed.append({"name": t["fn"], "description": (t.get("description") or t["fn"]),
+                           "inputSchema": schema})
+        return {"jsonrpc": "2.0", "id": mid, "result": {"tools": listed}}
     if method == "tools/call":
-        _, route = await discover_all(mode, vault_root=vault_root, include_plugins=include_plugins,
-                                      include_ambient=include_ambient)
+        tools, route = await discover_all(mode, vault_root=vault_root, include_plugins=include_plugins,
+                                          include_ambient=include_ambient)
         name = params.get("name") or ""
-        result = await mcp_client.call_route(route, name, params.get("arguments") or {})
+        arguments = params.get("arguments") or {}
+        if gemini_schema:
+            schema = next((t.get("schema") for t in tools if t.get("fn") == name), None)
+            arguments, loi = tool_schema.restore_antigravity_args(
+                schema or {"type": "object", "properties": {}}, arguments)
+            if loi:
+                return {"jsonrpc": "2.0", "id": mid, "result": {
+                    "content": [{"type": "text", "text": loi}],
+                    "isError": True,
+                }}
+        result = await mcp_client.call_route(route, name, arguments)
+        if gemini_schema and name == _LAZY_SEARCH:
+            result = _antigravity_search_result(result)
         return {"jsonrpc": "2.0", "id": mid, "result": {
             "content": [{"type": "text", "text": str(result)}],
             "isError": str(result).startswith("ERROR:"),

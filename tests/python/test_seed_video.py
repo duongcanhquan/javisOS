@@ -61,6 +61,8 @@ check("agent nghiên cứu CẤM giả định brief", "CẤM giả định" in 
 check("agent nghiên cứu có ngoại lệ Remotion", "NGOẠI LỆ REMOTION" in ag)
 check("skill deep-research tồn tại", (ROOT / ".claude/skills/deep-research/SKILL.md").is_file())
 check("agy nhắc render Remotion", "npx remotion render" in main.antigravity_cli._GHI_CHU_TOOL_AGY)
+check("agy nhắc gửi mảng lồng dạng chuỗi JSON",
+      "chuỗi JSON" in main.antigravity_cli._GHI_CHU_TOOL_AGY)
 _agy = main.antigravity_cli.AntigravityCLI(cwd=str(_tmp), instructions="luat")
 check("prompt agy có chú thích tool", "run_command" in _agy._gop_prompt("lam video"))
 

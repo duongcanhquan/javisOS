@@ -1,5 +1,10 @@
 # Nhật ký cập nhật
 
+## [0.56.118] - 2026-12-29
+### Sửa
+- **Antigravity ghi Google Sheets không còn làm hỏng dữ liệu:** mảng lồng như danh sách ô bị đổi thành giá trị sai. Javis giờ nhận tham số dạng chuỗi JSON rồi tự mở lại trước khi ghi.
+- **Nếu dữ liệu đã bị hỏng trên đường đi, Javis dừng lại và báo gọi lại**, không ghi tiếp vào bảng tính.
+
 ## [0.56.117] - 2026-12-28
 ### Mới
 - **Xem Excel, Word và video ngay trong Javis:** bấm file .xlsx, .docx hay .mp4 là xem được tại chỗ, không phải tải về. Video tua được tới bất kỳ đoạn nào.

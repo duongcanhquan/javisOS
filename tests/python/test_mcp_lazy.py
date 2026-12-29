@@ -263,6 +263,27 @@ async def _dispatch_tests():
     await mcp_client_call(lr, mcp_hub._LAZY_RUN, {"name": "pos__pos_stock", "args": "{\"x\":\"1\"}"})
     check("dispatch run: args chuỗi JSON được parse", _calls and _calls[0][1] == {"x": "1"})
 
+    # Antigravity làm hỏng mảng lồng trong object tự do. args_json là chuỗi nên đi qua nguyên.
+    run_spec = next(t for t in _lt if t["fn"] == mcp_hub._LAZY_RUN)
+    check("schema javis_run_tool có args_json dạng chuỗi",
+          (run_spec.get("schema") or {}).get("properties", {}).get("args_json", {}).get("type") == "string")
+    _calls.clear()
+    await mcp_client_call(lr, mcp_hub._LAZY_RUN, {
+        "name": "pos__pos_order",
+        "args_json": "{\"values\":[[\"a\",\"b\"],[\"c\",\"d\"]]}",
+    })
+    check("dispatch run: args_json giữ nguyên mảng lồng",
+          _calls and _calls[0][1] == {"values": [["a", "b"], ["c", "d"]]})
+    _calls.clear()
+    r_both = await mcp_client_call(lr, mcp_hub._LAZY_RUN, {
+        "name": "pos__pos_order", "args": {"x": "1"}, "args_json": "{\"x\":\"2\"}"})
+    check("dispatch run: không nhận cả args lẫn args_json",
+          str(r_both).startswith("ERROR:") and not _calls)
+    r_bad_json = await mcp_client_call(lr, mcp_hub._LAZY_RUN, {
+        "name": "pos__pos_order", "args_json": "{khong-phai-json"})
+    check("dispatch run: args_json hỏng thì báo lỗi, không gọi tool",
+          str(r_bad_json).startswith("ERROR:") and not _calls)
+
     # run: tên sai / meta / thiếu → ERROR rõ, KHÔNG dispatch
     _calls.clear()
     r_bad = await mcp_client_call(lr, mcp_hub._LAZY_RUN, {"name": "khong_co", "args": {}})
