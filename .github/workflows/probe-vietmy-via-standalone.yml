@@ -1,5 +1,5 @@
 # Jump từ standalone → kiểm tra VPS VietMy College
-# bump: 2026-12-14T03:36Z vietmy-jump-fresh
+# bump: 2027-01-02T04:35Z vietmy-jump-readonly
 name: Probe vietmy via standalone
 
 on:
@@ -70,8 +70,6 @@ jobs:
             echo
             echo ===tenants===
             docker exec javis-manager python -c 'import sys;sys.path.insert(0,"/app/server");import org_tenants as ot,org_docker as od,org_coord as oc;ts=ot.load().get("tenants") or [];print("tenants",len(ts)); [print(" -",t.get("slug"),"paused",bool(t.get("paused")),"del",bool(t.get("deleted_at")),"st",t.get("status"),"c",t.get("container")) for t in ts];run=od.people_running();print("people_running",len(run),[x.get("slug") for x in run]);c=oc.coord();print("ram",c.get("host_ram_mb"),"avail",c.get("host_avail_mb"),"max",c.get("max_running"),"eff",oc.effective_max())'
-            for c in $(docker ps -a --format '{{.Names}}' | grep -iE 'caddy|traefik|nginx' || true); do echo restart $c; docker restart $c || true; done
-            sleep 3
             curl -fsS -m 8 -H 'Host: javis-manager.vietmycollege.com' http://127.0.0.1/health | head -c 200 || true
             echo
             echo INNER_DONE
