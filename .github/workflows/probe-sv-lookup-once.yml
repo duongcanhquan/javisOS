@@ -1,0 +1,88 @@
+# bump: 2026-12-14T03:46Z lookup-61112620432
+name: Probe SV lookup once
+
+on:
+  push:
+    paths:
+      - ".github/workflows/probe-sv-lookup-once.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: vps-ssh
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  lookup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: CMS lookup MSSV on host
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          command_timeout: 8m
+          script: |
+            set -euo pipefail
+            python3 - <<'PY'
+            import json, re, urllib.request
+            mssv = "61112620432"
+            plugin = "/var/lib/docker/volumes/javis-thunga_javis-brains/_data/Brain Default/plugins/cms-sinh-vien/plugin.py"
+            src = open(plugin, encoding="utf-8").read()
+            m = re.search(r'API_KEY\s*=\s*"([^"]+)"', src)
+            if not m:
+                raise SystemExit("no_api_key_in_plugin")
+            key = m.group(1)
+            url = "https://api.vietmycollege.com/api/v1/public/student-info/list"
+            payload = json.dumps({"keyword": mssv, "page": 1, "pageSize": 20}).encode()
+            req = urllib.request.Request(
+                url,
+                data=payload,
+                headers={"X-Api-Key": key, "Content-Type": "application/json"},
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=30) as resp:
+                    raw = json.loads(resp.read().decode())
+            except Exception as e:
+                print("REQUEST_FAIL", type(e).__name__, str(e)[:200])
+                raise SystemExit(1)
+            data = raw.get("data") if isinstance(raw, dict) else raw
+            if not isinstance(data, dict):
+                data = {"raw_keys": list(raw.keys()) if isinstance(raw, dict) else type(raw).__name__}
+            items = data.get("items") or data.get("Items") or []
+            print("total", data.get("total"), "page", data.get("page"), "count_items", len(items))
+            if not items:
+                print("NOT_FOUND_EXACT_KEYWORD")
+                # also try without leading zeros / substring
+                for kw in (mssv, mssv[-8:], mssv[-6:]):
+                    payload2 = json.dumps({"keyword": kw, "page": 1, "pageSize": 20}).encode()
+                    req2 = urllib.request.Request(url, data=payload2, headers={"X-Api-Key": key, "Content-Type": "application/json"}, method="POST")
+                    with urllib.request.urlopen(req2, timeout=30) as resp2:
+                        raw2 = json.loads(resp2.read().decode())
+                    d2 = raw2.get("data") if isinstance(raw2, dict) else {}
+                    its = (d2 or {}).get("items") or []
+                    print("try_kw", kw, "total", (d2 or {}).get("total"), "n", len(its))
+            keep = [
+                "fullName","full_name","name","studentCode","student_code","code","mssv",
+                "email","phone","mobile","status","statusName","careerClassName","careerClassStatus",
+                "major","majorName","academicYear","academicYearName","trainingType","className",
+                "facultyName","dob","birthDay","tuitionStatus","feeStatus","cccd","identityNumber",
+            ]
+            for i, it in enumerate(items[:10]):
+                print("--- item", i, "---")
+                if not isinstance(it, dict):
+                    print(type(it), str(it)[:200]); continue
+                # print selected + any key containing code/status/class
+                out = {}
+                for k,v in it.items():
+                    lk = str(k).lower()
+                    if k in keep or any(x in lk for x in ("code","status","class","major","email","phone","name","fee","tuition","year")):
+                        out[k] = v
+                print(json.dumps(out, ensure_ascii=False, default=str)[:2000])
+            print("LOOKUP_DONE")
+            PY

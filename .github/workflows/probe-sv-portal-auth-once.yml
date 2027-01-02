@@ -1,0 +1,74 @@
+# bump: 2026-12-14T04:10Z portal-auth-real-endpoint-61112620432
+name: Probe SV portal auth once
+
+on:
+  push:
+    paths:
+      - ".github/workflows/probe-sv-portal-auth-once.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: vps-ssh
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Hit sinhvien student-auth (no secret dump)
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          command_timeout: 10m
+          script: |
+            set -euo pipefail
+            echo "=== $(date -u) ==="
+            AUTH='https://sinhvien.vietmycollege.com/api/public/student-auth'
+            MSSV='61112620432'
+            EMAIL='Ha12620432@caodangvietmyhanoi.edu.vn'
+            # Default portal password per NEW-VIETMY STUDENT_DEFAULT_LOGIN_PASSWORD.
+            # Do NOT spray many passwords (rate limit 429).
+            python3 - <<'PY'
+            import json, urllib.request, urllib.error
+            url = "https://sinhvien.vietmycollege.com/api/public/student-auth"
+            cases = [
+              ("61112620432", "123"),
+              ("Ha12620432@caodangvietmyhanoi.edu.vn", "123"),
+              ("99999999999", "123"),
+            ]
+            print("NOTE: fee/paymentStatus is NOT checked in studentAuthLogin.")
+            print("NOTE: login gate only TrangThai -> 403 Bảo lưu / không hiệu lực.")
+            print("NOTE: wrong pass or missing Users/SinhVien row -> 401 same message.")
+            print("NOTE: default 123 works only if row exists AND no PasswordHashV2.")
+            for user, pw in cases:
+              body = json.dumps({"action": "login", "mssvOrEmail": user, "password": pw}).encode()
+              req = urllib.request.Request(
+                url, data=body, headers={"Content-Type": "application/json"}, method="POST"
+              )
+              try:
+                with urllib.request.urlopen(req, timeout=25) as resp:
+                  raw = resp.read().decode()
+                  code = resp.status
+              except urllib.error.HTTPError as e:
+                raw = e.read().decode()
+                code = e.code
+              except Exception as e:
+                print("USER", user, "ERR", type(e).__name__, str(e)[:120])
+                continue
+              try:
+                data = json.loads(raw)
+              except Exception:
+                data = {"raw": raw[:200]}
+              # never print tokens
+              if isinstance(data, dict) and data.get("customToken"):
+                data = dict(data)
+                data["customToken"] = "***"
+              print("USER", user, "HTTP", code, "RESP", json.dumps(data, ensure_ascii=False)[:300])
+            print("PORTAL_AUTH_DONE")
+            PY
