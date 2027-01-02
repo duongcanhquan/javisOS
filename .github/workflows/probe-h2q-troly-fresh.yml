@@ -1,5 +1,5 @@
 # One-shot: public Contabo H2Q + thử SSH Contabo
-# bump: 2026-11-19T03:50Z troly-fresh-fix-yaml
+# bump: 2027-01-02T04:35Z troly-fresh
 name: Probe h2q troly fresh
 
 on:
