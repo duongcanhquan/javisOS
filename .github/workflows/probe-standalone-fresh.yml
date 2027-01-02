@@ -1,5 +1,5 @@
 # One-shot: standalone 221.132.19.203 / .197
-# bump: 2027-01-02T04:35Z standalone-fresh
+# bump: 2027-01-02T04:38Z standalone-fresh-rerun
 name: Probe standalone fresh
 
 on:
@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: vps-ssh
+  group: vps-ssh-standalone
   cancel-in-progress: false
 
 permissions:

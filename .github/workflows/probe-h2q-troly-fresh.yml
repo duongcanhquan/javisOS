@@ -1,5 +1,5 @@
 # One-shot: public Contabo H2Q + thử SSH Contabo
-# bump: 2027-01-02T04:35Z troly-fresh
+# bump: 2027-01-02T04:38Z troly-fresh-rerun
 name: Probe h2q troly fresh
 
 on:
@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: vps-ssh
+  group: vps-ssh-h2q
   cancel-in-progress: false
 
 permissions:
